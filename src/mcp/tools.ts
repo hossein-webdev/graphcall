@@ -108,7 +108,7 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
-  loneNameQuery, writtenNameQuery, hookQuestion,
+  loneNameQuery, writtenNameQuery, hookQuestion, sentenceNames,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
@@ -4997,7 +4997,7 @@ export class ToolHandler {
       }
       // Names written like code, none of them in the index: nothing to show.
       // Searched by their parts they filled the budget with unrelated files.
-      const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, matchQuery, query);
+      const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, projectRoot, matchQuery, query);
       if (unknown) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no name of the query is indexed');
         return { ...this.textResult(unknown), [EXPLORE_EMISSION_KEY]: {
@@ -8780,14 +8780,19 @@ export class ToolHandler {
   }
 
   /**
-   * The answer for a query of code names the index has none of: said plainly,
-   * with the nearest names and no source. Null when any of them is indexed, or
-   * the query holds anything else, which the general path answers.
+   * The answer for a query whose code names the index has none of: said
+   * plainly, with the nearest names and no source. Null when any of them is
+   * indexed or written in a file, or the query names other code, which the
+   * general path answers.
    */
-  private unknownNamesAnswer(cg: GraphCall, matchQuery: string, query: string): string | null {
-    const names = codeOnlyQueryNames(matchQuery);
-    if (!names) return null;
+  private unknownNamesAnswer(cg: GraphCall, projectRoot: string, matchQuery: string, query: string): string | null {
     try {
+      let names = codeOnlyQueryNames(matchQuery);
+      if (!names) {
+        // A sentence: its words are worth searching only if a file writes the name.
+        names = sentenceNames(cg, matchQuery);
+        if (!names || names.some((name) => this.textMentions(cg, projectRoot, name).hits.length > 0)) return null;
+      }
       // The whole string as written may be a name (a constant, a route).
       if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
       if (this.missingNames(cg, names).length < names.length) return null;

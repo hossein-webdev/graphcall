@@ -130,6 +130,23 @@ export function writtenNameQuery(query: string): string | null {
 /** A query that asks a question, rather than listing names. */
 const SENTENCE = /(?:^|\s)(?:how|what|where|who|which|why|when|does|is|are)\s/i;
 
+/** A word no sentence writes by accident: `a_b`, `camelCase`, `a::b` (`iOS` and `GitHub` are none). */
+const IDENTIFIER = /[\p{L}\p{N}]_[\p{L}\p{N}]|^\p{Ll}{2,}[\p{L}\p{N}]*\p{Lu}\p{Ll}|::/u;
+
+/**
+ * The identifiers of a sentence that holds no other code the index defines
+ * (`which callbacks hang on the order_lost hook`), or null. When the index has
+ * none of them, the sentence asks about something it does not hold.
+ */
+export function sentenceNames(cg: GraphCall, query: string): string[] | null {
+  const tokens = queryNameTokens(query);
+  const names = tokens.filter((token) => IDENTIFIER.test(token));
+  if (names.length === 0 || !SENTENCE.test(query)) return null;
+  const other = tokens.some((token) => !names.includes(token)
+    && (WRITTEN_AS_CODE.test(token) || CODE_ONLY.test(token)) && cg.getNodesByName(token).length > 0);
+  return other ? null : names;
+}
+
 /**
  * `AcmeLinkService unlink`, in either order and with question words beside:
  * one type and one member of it name that member. Null for any other query.

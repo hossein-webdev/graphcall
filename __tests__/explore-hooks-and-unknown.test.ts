@@ -1,5 +1,6 @@
 /**
- * A question about a hook answers with its listeners, however it is worded.
+ * A question about a hook answers with its listeners, however it is worded, and
+ * a sentence whose only code name is unknown answers as short as the bare name.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
@@ -40,5 +41,12 @@ describe('hook questions and unknown names in a sentence', () => {
     expect(text).toContain('`demo_send_alert`');
     expect(text).not.toContain('Demo_Report');
     expect(text.length).toBeLessThan(1500);
+  });
+
+  it('answers a sentence about an unknown name as short as the bare name', async () => {
+    const text = await explore('which callbacks hang on the demo_no_such hook');
+    expect(text).toContain('**Not in the index:** `demo_no_such`');
+    expect(text).not.toContain('```');
+    expect(text.length).toBeLessThan(900);
   });
 });
