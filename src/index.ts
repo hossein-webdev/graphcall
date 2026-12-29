@@ -2628,8 +2628,8 @@ export class GraphCall {
    * line order, plus how many there are. Imports are left out: a failed import
    * of a same-named package export names someone else's symbol.
    */
-  getUnlinkedReferencesNamed(name: string, limit: number): { refs: UnresolvedReference[]; total: number } {
-    return this.queries.getFailedReferencesByTail(name, ['imports'], limit);
+  getUnlinkedReferencesNamed(name: string, limit: number, languages?: readonly string[]): { refs: UnresolvedReference[]; total: number } {
+    return this.queries.getFailedReferencesByTail(name, ['imports'], limit, languages);
   }
 
   /**

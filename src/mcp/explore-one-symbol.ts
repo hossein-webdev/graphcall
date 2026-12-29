@@ -28,6 +28,7 @@ import {
   type SymbolReferences,
   type TextMentions,
 } from '../graph/symbol-references';
+import { languageFamily } from '../graph/language-family';
 import type { CallSiteRow } from '../graph/traversal';
 import type { UnresolvedReference } from '../types';
 import { commentedRegistrationNote } from '../graph/commented-registration';
@@ -782,7 +783,9 @@ function renderFooter(
   // listed caller is one the reader is already pointed at.
   const listed = siblings.flatMap((s) => [s.def, ...s.refs.sites.map((site) => site.owner)])
     .filter((n): n is Node => n !== null && n.kind !== 'file' && n.kind !== 'module');
-  const others = mentions.hits.filter((h) => !h.comment && !known.has(`${h.filePath}\0${h.line}`)
+  // Another language's code (`m.get(` for a PHP `get`) is another name; its strings may name this one.
+  const family = languageFamily(def.language);
+  const others = mentions.hits.filter((h) => !h.comment && (h.quoted || family.includes(h.language)) && !known.has(`${h.filePath}\0${h.line}`)
     && !listed.some((n) => n.filePath === h.filePath && n.startLine <= h.line && h.line <= (n.endLine ?? n.startLine)));
   const unlinkedPart = refs.unlinkedTotal > 0 ? ', plus the same-named references it could not tie to a definition' : '';
   const elsewhere = others.length === 0 ? '' : ` The name is also written on these lines, with no link in the index (a string, or code it could not tie): ${

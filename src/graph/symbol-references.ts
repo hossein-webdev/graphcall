@@ -22,6 +22,7 @@ import type GraphCall from '../index';
 import type { Edge, EdgeKind, Node, NodeKind, UnresolvedReference } from '../types';
 import { goPackageReaderFor } from './go-package';
 import type { CallSiteRow } from './traversal';
+import { languageFamily } from './language-family';
 
 /** How a site depends on the definition, in the order an answer lists them. */
 export type ReferenceRelation =
@@ -239,11 +240,17 @@ const MAX_SEARCHED_BYTES = 40_000_000;
 const MAX_MENTIONS = 2000;
 
 export interface TextMentions {
-  /** `comment`: the name is written only in a comment or docstring on that line. */
-  hits: Array<{ filePath: string; line: number; comment: boolean }>;
+  /**
+   * `comment`: the name is written only in a comment or docstring on that line.
+   * `quoted`: only in a string (or a comment), not as code.
+   */
+  hits: Array<{ filePath: string; line: number; language: string; comment: boolean; quoted: boolean }>;
   /** False when a bound stopped the search before every file was read. */
   searched: boolean;
 }
+
+/** A string literal on one line. */
+const QUOTED = /(['"`])(?:\\.|(?!\1)[^\\])*\1/g;
 
 /**
  * Every line of the given files that writes `name` as a whole word, comments
@@ -272,7 +279,9 @@ export function findTextMentions(
       const text = lines[i]!;
       // Every line that can open or close a comment is tracked, not only hits.
       const code = syntax ? codeOf(text, syntax, state, true) : text;
-      if (text.includes(name) && pattern.test(text)) hits.push({ filePath, line: i + 1, comment: !pattern.test(code) });
+      if (text.includes(name) && pattern.test(text)) {
+        hits.push({ filePath, line: i + 1, language, comment: !pattern.test(code), quoted: !pattern.test(code.replace(QUOTED, '')) });
+      }
     }
   }
   return { hits, searched };
@@ -645,7 +654,9 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
     try {
       // One that is already a site (linked one way, parked another, or written
       // as this definition's) is not unlinked.
-      const found = cg.getUnlinkedReferencesNamed(def.name, Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length));
+      // A same-named call in another language reaches no definition of this one.
+      const found = cg.getUnlinkedReferencesNamed(def.name, Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length),
+        languageFamily(def.language));
       const isSite = (r: UnresolvedReference) => byLine.has(keyOf(r.filePath ?? '', r.line));
       unlinked = found.refs.filter((r) => !isSite(r)).slice(0, opts.unlinkedLimit);
       unlinkedTotal = Math.max(unlinked.length, found.total - found.refs.filter(isSite).length);

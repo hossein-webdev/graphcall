@@ -104,6 +104,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- Possible callers that `graphcall_explore` and `graphcall callers` could not tie to a definition are only listed and counted from the same language, so a PHP method no longer shows Python calls.
 - A file heading in `graphcall_explore` lists each name once, with no empty entries like `(imports)`.
 - `graphcall_explore` puts both files first when you name two of them, and answers a name that is only written in a string or comment with the lines that write it instead of unrelated code.
 - Asking `graphcall_explore` about one exact name keeps the short, focused answer when a stray word or a name that does not exist is written beside it.

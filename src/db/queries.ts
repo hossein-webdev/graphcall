@@ -3920,6 +3920,7 @@ export class QueryBuilder {
     tail: string,
     excludeKinds: readonly string[],
     limit: number,
+    languages: readonly string[] = [],
   ): { refs: UnresolvedReference[]; total: number } {
     // An index an older release built records no failures to count.
     if (!tail || !this.hasSchema('unresolved_refs', 'status') || !this.hasSchema('unresolved_refs', 'name_tail')) {
@@ -3928,14 +3929,17 @@ export class QueryBuilder {
     const kindFilter = excludeKinds.length > 0
       ? ` AND reference_kind NOT IN (${excludeKinds.map(() => '?').join(',')})`
       : '';
-    const where = `WHERE status = 'failed' AND name_tail = ?${kindFilter}`;
+    const languageFilter = languages.length > 0
+      ? ` AND language IN (${languages.map(() => '?').join(',')})`
+      : '';
+    const where = `WHERE status = 'failed' AND name_tail = ?${kindFilter}${languageFilter}`;
     const total = (this.db
       .prepare(`SELECT COUNT(*) AS n FROM unresolved_refs ${where}`)
-      .get(tail, ...excludeKinds) as { n: number }).n;
+      .get(tail, ...excludeKinds, ...languages) as { n: number }).n;
     if (total === 0 || limit <= 0) return { refs: [], total };
     const rows = this.db
       .prepare(`SELECT * FROM unresolved_refs ${where} ORDER BY file_path, line, col LIMIT ?`)
-      .all(tail, ...excludeKinds, limit) as UnresolvedRefRow[];
+      .all(tail, ...excludeKinds, ...languages, limit) as UnresolvedRefRow[];
     return {
       total,
       refs: rows.map((row) => ({
