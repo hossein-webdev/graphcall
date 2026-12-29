@@ -243,6 +243,32 @@ export function stripCommentsForRegex(content: string, lang: CommentLang): strin
   }
 }
 
+/** Inline HTML, heredocs, strings and comments, each as one token: a quote in one of the others opens no string. */
+export const PHP_TOKEN = /\?>[\s\S]*?(?:<\?(?:php\b|=)?|$)|<<<[ \t]*(["']?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?!\w)|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|\/\/(?:(?!\?>)[^\n])*|#(?!\[)(?:(?!\?>)[^\n])*|\/\*[\s\S]*?(?:\*\/|$)/g;
+
+let phpStrings: { source: string; spans: Array<[number, number]> } | null = null;
+
+/** Whether `index` of a PHP source lies in a quoted string or a heredoc: text there runs nothing. */
+export function inPhpString(source: string, index: number): boolean {
+  if (phpStrings?.source !== source) {
+    const spans: Array<[number, number]> = [];
+    // The file opens as inline HTML.
+    for (const m of `?>${source}`.matchAll(PHP_TOKEN)) {
+      if (/^(?:<<<|['"])/.test(m[0])) spans.push([m.index - 2, m.index - 2 + m[0].length]);
+    }
+    phpStrings = { source, spans };
+  }
+  const { spans } = phpStrings;
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid]![0] <= index) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && index < spans[lo - 1]![1];
+}
+
 /**
  * A source with ranges blanked, keeping newlines so line numbers computed
  * downstream remain valid. The strippers scan forward, so ranges arrive in

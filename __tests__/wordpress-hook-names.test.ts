@@ -104,6 +104,27 @@ function acme_start(Acme_Page $page) { init(); $page->body_class(); }
     cg.close();
   });
 
+  it('counts no registration written inside a string or a heredoc', async () => {
+    fx.write('writer.php', `<?php
+?><p>Don't stop</p><?php
+function acme_cb() {}
+function acme_write() {
+    return <<<PHP
+<?php
+add_action('acme_ghost', 'acme_cb');
+do_action('acme_ghost_fired');
+PHP;
+}
+function acme_quote() { return "add_filter('acme_quoted', 'acme_cb');"; }
+add_action('acme_real', 'acme_cb');
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    for (const hook of ['acme_ghost', 'acme_ghost_fired', 'acme_quoted']) expect(cg.getNodesByName(hook)).toEqual([]);
+    expect(around(cg, 'acme_real')).toEqual(['listens to acme_cb']);
+    cg.close();
+  });
+
   it('places the node on the plugin line, not on a test that names it', async () => {
     fx.write('a-tests/CronTest.php', `<?php
 function acme_check() { wp_next_scheduled('acme_nightly'); do_action('acme_saved'); }

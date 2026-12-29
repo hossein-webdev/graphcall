@@ -6,7 +6,7 @@
 import fs from 'fs';
 import type GraphCall from '../index';
 import { isTestFile } from '../search/query-utils';
-import { DISPATCH, PHP_FILE, REGISTER, callRe, restEndpoints } from '../resolution/frameworks/wordpress';
+import { DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, restEndpoints } from '../resolution/frameworks/wordpress';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 import { argumentsAt } from '../resolution/tier-synthesizer';
 import { makeLineAt } from '../resolution/synth-utils';
@@ -208,14 +208,14 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
       const hook = literal(firstArg(m));
       if (hook) count(hook, -1);
     }
-    for (const m of safe.matchAll(REGISTER)) {
+    for (const m of codeCalls(safe, REGISTER)) {
       const arg = firstArg(m);
       const hook = literal(arg);
       if (hook === null) dynamicRegistered.push(literalStart(arg));
-      else if (!registered.has(hook) && mine) registered.set(hook, { name: hook, file, line: lineOf(m.index) });
+      else if (!registered.has(hook) && mine) registered.set(hook, { name: hook, file, line: lineOf(m.index!) });
       else if (!registered.has(hook)) registered.set(hook, { name: hook, file: '', line: 0 });
     }
-    for (const m of safe.matchAll(DISPATCH)) {
+    for (const m of codeCalls(safe, DISPATCH)) {
       const arg = firstArg(m);
       const hook = literal(arg);
       if (hook === null) {
@@ -223,7 +223,7 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
         if (start) dynamicFired.push(start);
         else dynamicDispatches++;
       } else if (mine && m[0].startsWith('do_action') && !fired.has(hook)) {
-        fired.set(hook, { name: hook, file, line: lineOf(m.index) });
+        fired.set(hook, { name: hook, file, line: lineOf(m.index!) });
       }
     }
     if (!mine) continue;
