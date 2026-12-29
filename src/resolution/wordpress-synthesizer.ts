@@ -29,7 +29,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
-import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
@@ -210,11 +210,11 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
-    for (const m of safe.matchAll(REGISTER)) {
-      const args = argumentsAt(safe, m.index + m[0].length - 1);
+    for (const m of codeCalls(safe, REGISTER)) {
+      const args = argumentsAt(safe, m.index! + m[0].length - 1);
       const hook = literal(args?.[0]);
       if (!hook || !args![1]) continue;
-      const line = php.lineOf(m.index);
+      const line = php.lineOf(m.index!);
       const target = callableNode(ctx, php, args![1], line);
       // A closure has no node: the code that registers it stands for it.
       const listener = target ?? sourceAt(php.nodes, line);
@@ -285,10 +285,10 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
         if (target) add(source, target, 'references', line, { synthesizedBy: 'wp-template', event: path, registeredAt: `${file}:${line}` });
       }
     }
-    for (const m of safe.matchAll(DISPATCH)) {
-      const hook = literal(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+    for (const m of codeCalls(safe, DISPATCH)) {
+      const hook = literal(argumentsAt(safe, m.index! + m[0].length - 1)?.[0]);
       if (!hook) continue;
-      const line = php.lineOf(m.index);
+      const line = php.lineOf(m.index!);
       const source = sourceAt(php.nodes, line);
       if (source) dispatches.push({ hook, source, line });
     }

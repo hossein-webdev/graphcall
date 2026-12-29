@@ -18,6 +18,16 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- `graphcall wp-report` no longer lists as unused a method registered from a literal array in a loop, or a public method of a class or object given to `WP_CLI::add_command`.
+- An `add_action`, `add_filter` or `do_action` written inside a PHP string or heredoc, such as the source of a file a test writes, is no longer counted.
+- A WordPress hook named like one of your functions or methods, such as `init` or `body_class`, now has its own entry listing its listeners; no link is made to the function. Run `graphcall index` to pick this up.
+- A WordPress hook is now listed on your plugin's own `add_action`, `do_action` or `wp_schedule_event` line rather than on a test file that only names it. Run `graphcall index` to pick this up.
+- A `keyMethods` entry in `graphcall.json` now also counts calls on a typed or injected variable, such as `$settings->get('foo_key')`. Keys only, never values. Run `graphcall index` to pick this up.
+- Laravel global and group middleware and jobs built with `new` for `Bus::chain` or `Bus::batch` now reach `handle`, and a job dispatched twice in one function shows both call sites. Run `graphcall index` to pick this up.
+- A call through an alias such as `const A = API.admin.foo; client.get(A.list)`, and a WordPress script's `fetch(base + '/lead/verify')` when only one REST route ends that way, now link to the route. Run `graphcall index` to pick this up.
+- In PHP, a call on a parameter typed with a leading backslash, such as `run(\App\Services\FooService $foo)`, now links to that class's method.
+- A `window.openCart = function () {}` written inside an IIFE or a ready callback is now indexed by name. Run `graphcall index` to pick this up.
+- In Python, a module constant read as `settings.FEATURE_X`, or patched by name in a test, now counts in `callers` and `impact`. Run `graphcall index` to pick this up.
 - Laravel keys written as plain strings are searchable: `graphcall callers services.stripe.key` shows what reads and writes a `config`, `env` or `Cache` key, and `keyMethods` in `graphcall.json` names your own readers and writers, such as `SettingsService::get`. Only keys are stored, never values. Run `graphcall index` to pick this up.
 - A React or TypeScript app now links to the API routes in the same repository when it names paths in a constant object (`API.invoices`, `API.invoice(id)`) or calls through an `axios.create` client whose base URL, such as `/api/v1`, comes from the environment. A path that could mean more than one route links to none. Run `graphcall index` to pick this up.
 - `GRAPHCALL_EXPLORE_MAX_CHARS` is now a hard limit on the whole answer, headings included (never below 6,000); weaker files are left out before the code you named is cut.

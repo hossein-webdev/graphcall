@@ -26255,7 +26255,8 @@ function buildLocalReceiverTypePatterns(language: Language, r: string): RegExp[]
         // `\\App\\Logger $lg`, `&$lg` by-ref) and a typed `catch (E $e)` — the
         // type sits before the `$`-variable (#1125). Namespace `\\` allowed.
         // Not a statement's keyword: `echo $lg` would otherwise make `$lg` an `echo`.
-        new RegExp(`\\b(?!(?:echo|print|clone|throw|instanceof|and|or|xor|include|require|include_once|require_once|global|static)\\b)([A-Za-z_\\\\][\\w\\\\]*)\\s+&?\\$${r}\\b`), // Logger $lg  (typed param)
+        // Not `\b`: it sits between a leading `\` and the name, which would drop the `\`.
+        new RegExp(`(?<![\\w\\\\])(?!(?:echo|print|clone|throw|instanceof|and|or|xor|include|require|include_once|require_once|global|static)\\b)([A-Za-z_\\\\][\\w\\\\]*)\\s+&?\\$${r}\\b`), // Logger $lg  (typed param)
       ];
     case 'lua':
     case 'luau':

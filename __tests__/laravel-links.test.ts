@@ -428,3 +428,54 @@ describe('a typed parameter read further down a long method', () => {
     expect(left).toEqual([]);
   });
 });
+
+describe('global middleware, chained jobs and a job sent twice', () => {
+  const handle = (ns: string, name: string) => `<?php
+namespace ${ns};
+class ${name} {
+  public function handle() {}
+}
+`;
+
+  it('reaches each handle, and not a middleware that is removed', async () => {
+    project.write('artisan', '');
+    project.write('app/Http/Middleware/Stamp.php', handle('App\\Http\\Middleware', 'Stamp'));
+    project.write('app/Http/Middleware/Old.php', handle('App\\Http\\Middleware', 'Old'));
+    project.write('app/Jobs/Pack.php', handle('App\\Jobs', 'Pack'));
+    project.write('app/Jobs/Ship.php', handle('App\\Jobs', 'Ship'));
+    project.write('bootstrap/app.php', `<?php
+use App\\Http\\Middleware\\Stamp;
+use App\\Http\\Middleware\\Old;
+
+return Application::configure()
+  ->withMiddleware(function ($middleware) {
+    $middleware->append(Stamp::class);
+    $middleware->web(remove: [Old::class]);
+  })->create();
+`);
+    project.write('app/Orders.php', `<?php
+namespace App;
+use App\\Jobs\\Pack;
+use App\\Jobs\\Ship;
+
+class Orders {
+  public function all($ids) {
+    $jobs = [];
+    foreach ($ids as $id) {
+      $jobs[] = new Pack($id);
+    }
+    Bus::chain($jobs)->dispatch();
+  }
+  public function twice() {
+    Ship::dispatch(1);
+    Ship::dispatch(2);
+  }
+}
+`);
+    const sent = (await edges('calls')).filter((e) => e.endsWith('::handle')).map((e) => e.replace(/\S*?(\w+::\w+)$/, '$1').replace(/^\S*::(?=\w+::\w+ ->)/, ''));
+    expect(sent.filter((e) => e.includes('Ship::handle'))).toHaveLength(2);
+    expect(sent.filter((e) => e.includes('Pack::handle'))).toHaveLength(1);
+    expect(sent.filter((e) => e.includes('Stamp::handle'))).toEqual([expect.stringContaining('app.php')]);
+    expect(sent.filter((e) => e.includes('Old::handle'))).toEqual([]);
+  });
+});

@@ -8275,6 +8275,21 @@ export class TreeSitterExtractor {
       if (nodeType === 'variable_declarator' && this.extractLocalObjectOwner(node)) return;
       if (nodeType === 'assignment_expression' && this.extractAssignedObjectOwner(node, false)) return;
 
+      // `window.NAME = function () {}` in an IIFE or a ready callback is as
+      // global as at the top of a script.
+      if (nodeType === 'assignment_expression') {
+        const fn = getChildByField(node, 'right');
+        const object = getChildByField(node, 'left')?.namedChild(0);
+        if (
+          fn && OBJECT_MEMBER_FUNCTION_TYPES.has(fn.type) &&
+          object && /^(?:window|globalThis)$/.test(getNodeText(object, this.source)) &&
+          this.commonJsExportName(node, fn)
+        ) {
+          this.extractFunction(fn);
+          return;
+        }
+      }
+
       // Rocket route-registration macros (`routes![…]` / `catchers![…]`): the
       // handler paths live in a raw token tree the call walker can't see. So
       // do the calls in an expression macro's arguments (`format!`, #3251).

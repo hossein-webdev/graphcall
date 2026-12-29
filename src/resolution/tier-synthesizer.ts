@@ -276,6 +276,8 @@ interface FileFacts {
   defaultClient: ClientBinding | null;
   /** Top-level `const` names → where their value starts; built on first use. */
   consts?: Map<string, number>;
+  /** Indented `const A = some.path` declarations, by name; built on first use. */
+  aliases?: Map<string, Array<{ index: number; target: string }>>;
   /** The entries of the constant objects read so far, by dotted path. */
   objects: Map<string, Map<string, string>>;
   /** Local names bound to a named queue (`new Queue('email')`, `@InjectQueue('email') x`). */
@@ -424,10 +426,14 @@ function constantSource(
   if (names.length === 1) return { facts, text: valueAt(facts.safe, start) };
   let path = head;
   let text: string | null = null;
-  for (const key of names.slice(1)) {
+  for (let i = 1; i < names.length; i++) {
+    const key = names[i]!;
     let entries = facts.objects.get(path);
     if (!entries) {
       const object: string = text ?? valueAt(facts.safe, start);
+      // `const A = API.admin.foo` then `A.list`: read on from what it names.
+      const alias = ALIAS_VALUE.exec(object);
+      if (alias && depth < 3) return constantSource(ctx, facts, [...alias[1]!.split('.'), ...names.slice(i)], cache, depth + 1);
       entries = new Map();
       for (const entry of (object.startsWith('{') && argumentsAt(object, 0)) || []) {
         const m = /^(?:(['"])(.*?)\1|([\w$]+))\s*:\s*([\s\S]+)$/.exec(entry);
@@ -442,6 +448,32 @@ function constantSource(
   }
   return { facts, text: text! };
 }
+
+/** A value that only names another: `API.admin.foo`, `API.admin as const`. */
+const ALIAS_VALUE = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:\s+as\s+const)?\s*$/;
+const LOCAL_ALIAS = /^[ \t]+const\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\s*;?[ \t\r]*$/gm;
+
+/** `text` with a head that is a local alias of this function written out. */
+function throughLocalAlias(facts: FileFacts, fn: Node, index: number, text: string): string {
+  const head = /^\s*([A-Za-z_$][\w$]*)(?=\s*\.)/.exec(text);
+  if (!head) return text;
+  if (!facts.aliases) {
+    facts.aliases = new Map();
+    for (const m of facts.safe.matchAll(LOCAL_ALIAS)) {
+      const list = facts.aliases.get(m[1]!) ?? [];
+      list.push({ index: m.index, target: m[2]! });
+      facts.aliases.set(m[1]!, list);
+    }
+  }
+  const list = facts.aliases.get(head[1]!) ?? [];
+  let i = list.length - 1;
+  while (i >= 0 && list[i]!.index >= index) i--;
+  const nearest = list[i];
+  return nearest && facts.lineOf(nearest.index) >= fn.startLine ? nearest.target + text.slice(head[0].length) : text;
+}
+
+/** `base + '/x'`: one name and one literal path after it. */
+const BASE_PLUS_PATH = /^\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\+\s*(['"])(\/[^'"]*)\2\s*$/;
 
 /** The path a call's first argument spells, through the constants it names; holes kept. */
 function pathLiteral(
@@ -543,6 +575,8 @@ interface HttpSite {
   suffix: boolean;
   /** The hole is a client instance's base URL: one segment of tail is enough, one prefix only. */
   based?: boolean;
+  /** Written after a base held in a variable: only the one WordPress REST route ending so. */
+  wpTail?: boolean;
   display: string;
 }
 
@@ -629,6 +663,18 @@ function scorePath(client: readonly string[], route: readonly string[]): number 
 }
 
 function matchHttp(site: HttpSite, routes: readonly HttpRoute[]): HttpRoute | null {
+  if (site.wpTail) {
+    // One segment (`base + '/send'`) says too little about which server is meant.
+    if (site.segs.length < 2) return null;
+    const ending = routes.filter(
+      (r) =>
+        r.segs[0] === 'wp-json' &&
+        (r.method === 'ALL' || r.method === 'ANY' || r.method === site.method) &&
+        r.segs.length > site.segs.length &&
+        scorePath(site.segs, r.segs.slice(-site.segs.length)) !== null
+    );
+    return ending.length === 1 ? ending[0]! : null;
+  }
   let best: HttpRoute | null = null;
   let bestScore = -1;
   let tied = false;
@@ -761,8 +807,8 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     const line = lineOf(index);
     const callee = safe.slice(index, open).replace(/\s+/g, '').replace(/<.*>$/, '');
     if (facts.routeLines.has(line)) return; // a registration the resolver already read
-    const fn = enclosingFn(facts.nodes, line);
-    if (!fn) return;
+    // An arrow stored in an object (`{ queryFn: async () => … }`) has no node; the constant holding it does.
+    const fn = enclosingFn(facts.nodes, line) ?? enclosingValue(facts.nodes, line);
     const args = argumentsAt(safe, open);
     if (!args || !args[0]) return;
     let first = args[0];
@@ -778,13 +824,23 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     } else if (method === null) {
       method = methodIn(args.slice(1).join(',')) ?? 'GET';
     }
+    if (fn) first = throughLocalAlias(facts, fn, index, first);
+    let wpTail = false;
     let literal = pathLiteral(ctx, facts, first, cache);
-    if (literal === null) return;
+    const concat = literal === null ? BASE_PLUS_PATH.exec(first) : null;
+    if (concat) {
+      const base = pathLiteral(ctx, facts, concat[1]!, cache);
+      wpTail = base === null || base.includes(HOLE);
+      literal = wpTail ? concat[3]! : base!.replace(/\/$/, '') + concat[3]!;
+    }
+    // A script's own code, outside any function, sends its requests from the file.
+    const source = fn ?? (wpTail ? facts.nodes.find((n) => n.kind === 'file') : undefined);
+    if (literal === null || !source) return;
     if (apiFetch) literal = `/wp-json/${literal.replace(/^\//, '')}`;
-    const path = clientPath(literal, baseURL);
+    const path = clientPath(literal, wpTail ? null : baseURL);
     if (!path) return;
-    const based = baseURL !== null && path.suffix;
-    sites.push({ fn, file: facts.file, line, column: facts.columnOf(index), callee, method, segs: path.segs, suffix: path.suffix, based, display: path.display });
+    const based = !wpTail && baseURL !== null && path.suffix;
+    sites.push({ fn: source, wpTail, file: facts.file, line, column: facts.columnOf(index), callee, method, segs: path.segs, suffix: path.suffix, based, display: path.display });
   };
 
   BARE_CLIENT_CALL.lastIndex = 0;

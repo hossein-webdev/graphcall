@@ -3,9 +3,8 @@ import * as path from 'path';
 import type GraphCall from '../index';
 import type { Node } from '../types';
 import { PHP_WP_CALLABLE_ARG } from '../extraction/function-ref';
+import { PHP_TOKEN } from '../resolution/strip-comments';
 
-// Inline HTML, heredocs and strings are consumed first, so a `//` inside them is not a comment.
-const PHP_TOKEN = /\?>[\s\S]*?(?:<\?(?:php\b|=)?|$)|<<<[ \t]*(["']?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?!\w)|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|\/\/(?:(?!\?>)[^\n])*|#(?!\[)(?:(?!\?>)[^\n])*|\/\*[\s\S]*?(?:\*\/|$)/g;
 const blank = (s: string) => s.replace(/[^\n]/g, ' ');
 
 /** The source twice, offsets unchanged: without its comments, and with nothing but their text. */
