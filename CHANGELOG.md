@@ -99,6 +99,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 ### Fixes
 
 - A project that has a `codegraph.json` and no `graphcall.json` keeps its settings, such as excluded folders.
+- A WordPress callback wrapped in a helper, such as `add_shortcode('card', my_guard('render_card'))`, is now linked.
 - Commands start faster: the app is loaded once instead of twice, and `graphcall --version` answers without loading it at all.
 - The prompt hook adds source only when a question names a symbol, or one symbol holds two of its uncommon words; single-word matches get a short list of names. Pasted text and session delivery notices are ignored.
 - `graphcall wp-report` now marks a public REST route whose callback checks access itself, and a route in a file nothing includes.

@@ -425,6 +425,20 @@ function isPhpWpCallableArg(node: SyntaxNode, callee: string): boolean {
   return false;
 }
 
+/**
+ * Whether `node`, a string, is the first argument of a helper call that sits in
+ * a registry's callback slot: `add_shortcode('card', my_guard('render_card'))`.
+ */
+function isPhpWrappedWpCallback(node: SyntaxNode): boolean {
+  const arg = node.parent;
+  const args = arg?.parent;
+  const wrapper = args?.parent;
+  if (!arg || !args || !wrapper || !/^(function|member|scoped)_call_expression$/.test(wrapper.type)) return false;
+  if (args.namedChildren.find((c) => c?.type === 'argument')?.startIndex !== arg.startIndex) return false;
+  const outer = phpEnclosingCallName(wrapper);
+  return outer !== null && isPhpWpCallableArg(wrapper, outer);
+}
+
 const PHP_SPEC: FnRefSpec = {
   // PHP has no bare-identifier function values (the first-class callable
   // `fn(...)` already extracts as a `calls` edge). What qualifies:
@@ -843,8 +857,8 @@ function normalizeSpecial(
     case 'encapsed_string':
     case 'string': {
       const callee = phpEnclosingCallName(node);
-      if (!callee) return [];
-      if (!PHP_CALLABLE_HOFS.has(callee.replace(/^\\/, '')) && !isPhpWpCallableArg(node, callee)) return [];
+      const named = callee !== null && (PHP_CALLABLE_HOFS.has(callee.replace(/^\\/, '')) || isPhpWpCallableArg(node, callee));
+      if (!named && !isPhpWrappedWpCallback(node)) return [];
       const content = phpStringContent(node, source);
       if (!content) return [];
       if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(content)) {

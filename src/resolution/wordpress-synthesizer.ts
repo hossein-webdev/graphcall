@@ -149,6 +149,9 @@ const STRING_CALLABLE = /^['"]\\?(?:([A-Za-z_][\w\\]*)::)?([A-Za-z_]\w*)['"]$/;
 const ARRAY_CALLABLE = /^(?:\[|array\s*\()\s*(\$this|__CLASS__|(?:\\?[\w\\]+)::class|['"][\w\\]+['"])\s*,\s*['"](\w+)['"]\s*,?\s*[\])]$/;
 
 /** The project function or method a callable argument names; null unless exactly one. */
+/** `my_guard('render_card', …)`: a helper wrapping the callback, named by its first argument. */
+const WRAPPED_CALLABLE = /^(?!array\s*\()(?:\$this->|[\w\\]+::)?\\?[\w\\]+\s*\(\s*('[\w:]+'|"[\w:]+")\s*[,)]/;
+
 function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: number): Node | null {
   const str = STRING_CALLABLE.exec(arg);
   if (str && !str[1]) {
@@ -156,7 +159,10 @@ function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: n
     return only(found.filter((n) => n.filePath === php.file)) ?? only(found);
   }
   const arr = str ? null : ARRAY_CALLABLE.exec(arg);
-  if (!str && !arr) return null;
+  if (!str && !arr) {
+    const wrapped = WRAPPED_CALLABLE.exec(arg.trim());
+    return wrapped ? callableNode(ctx, php, wrapped[1]!, line) : null;
+  }
   const receiver = str ? str[1]! : arr![1]!;
   const method = str ? str[2]! : arr![2]!;
   let cls: Node | null | undefined;

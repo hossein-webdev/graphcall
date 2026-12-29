@@ -45,3 +45,19 @@ function demo_other($kind) {
     ]);
   });
 });
+
+describe('WordPress wrapped callbacks', () => {
+  const fx = wordpressFixture();
+  beforeEach(fx.setup);
+  afterEach(fx.teardown);
+
+  it('links a dispatch to the callback a helper wraps', async () => {
+    fx.write('a.php', `<?php
+function demo_guard($fn, $label = '') { return $fn; }
+function demo_render() {}
+add_action('demo_show', demo_guard('demo_render', 'label'));
+function demo_go() { do_action('demo_show'); }
+`);
+    expect(await fx.edges('wp-hook')).toContain('demo_go -> demo_render');
+  });
+});

@@ -167,6 +167,19 @@ function wpcb_parts($p) {
     expect(edges).not.toContain('wpcb_parts -> My');
   });
 
+  it('links a callback a helper wraps, and only its first argument', async () => {
+    write('targets.php', targets + `function wpcb_guard_fn($f) { return $f; }
+`);
+    write('wrapped.php', `<?php
+function wpcb_wrapped() {
+  add_shortcode('card', wpcb_guard_fn('wpcb_render', 'wpcb_exists'));
+}
+`);
+    const edges = await load();
+    expect(edges).toContain('wpcb_wrapped -> wpcb_render');
+    expect(edges).not.toContain('wpcb_wrapped -> wpcb_exists');
+  });
+
   it('links a fully-qualified core callable call', async () => {
     // Mutation: drop the leading-backslash strip at the core-list check.
     write('targets.php', targets);
