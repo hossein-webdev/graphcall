@@ -44,6 +44,7 @@ import { svelteKitLinkEdges, svelteKitPageComponentEdges } from './sveltekit-syn
 import { createYielder, type MaybeYield } from './cooperative-yield';
 import { crossTierEdges, hasCrossTierPattern, hasTestRequestPattern, testRequestEdges } from './tier-synthesizer';
 import { wordpressEdges } from './wordpress-synthesizer';
+import { pythonModuleAttrEdges, PY_MODULE_ATTR_RE } from './python-module-attr-synthesizer';
 import { laravelEdges, LARAVEL_DISPATCH_RE } from './laravel-synthesizer';
 import { hasTauriPattern, tauriEdges } from './tauri-synthesizer';
 import { enclosingFn, makeLineAt, releaseLineAtTexts } from './synth-utils';
@@ -5185,6 +5186,8 @@ export function hasSynthesisPattern(filePath: string, source: string): boolean {
   // A wrapper renders the component it wraps (jsxEdges), in a file with no markup of its own too.
   if (WRAPPER_CALL_RE.test(content)) return true;
   if (hasConstAliasShape(filePath, content)) return true;
+  // A Python module constant read through its module, or patched by a test.
+  if (filePath.endsWith('.py') && PY_MODULE_ATTR_RE.test(content)) return true;
   // Laravel's route files, alias lists and scheduler need no class of their own.
   if (/\.php$/.test(filePath) && /\bmiddleware\b|\$listen\b/i.test(content)) return true;
   if (/\.(?:forEach|append|add|push|insert|fire|dispatchEvent|addListener|Use|GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|Any|Handle)\s*\(/.test(content)) return true;
@@ -5275,6 +5278,7 @@ export const SYNTH_PASSES: SynthPassDef[] = [
   { name: 'celeryEdges', gate: (has) => has('python'), run: (_q, c, y) => celeryDispatchEdges(c, y) },
   { name: 'springEdges', gate: (has) => has('java'), run: (_q, c, y) => springEventEdges(c, y) },
   { name: 'mediatrEdges', gate: (has) => has('csharp'), run: (_q, c, y) => mediatrDispatchEdges(c, y) },
+  { name: 'pythonModuleAttrEdges', gate: (has) => has('python'), run: (_q, c, y) => pythonModuleAttrEdges(c, y) },
   { name: 'sidekiqEdges', gate: (has) => has('ruby'), run: (_q, c, y) => sidekiqDispatchEdges(c, y) },
   {
     name: 'erlangBehaviourEdges',
