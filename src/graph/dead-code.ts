@@ -427,6 +427,8 @@ export interface DeadCodeReport {
 }
 
 export interface DeadCodeQuery {
+  /** Files something outside the source loads, so nothing linking to them says nothing. */
+  loadedFiles?: ReadonlySet<string>;
   kinds?: readonly NodeKind[];
   /** Include symbols something outside the index could import. Default false. */
   includeExported?: boolean;
@@ -555,7 +557,7 @@ export function buildDeadCodeReport(cg: GraphCall, query: DeadCodeQuery = {}): D
   // an island: its symbols' zero fan-in describes the file, not the symbol.
   const unreachableFiles = filesNothingReaches(cg, surviving.map((row) => row.node.filePath));
   const reachable = surviving.filter((row) => {
-    if (!unreachableFiles.has(row.node.filePath)) return true;
+    if (!unreachableFiles.has(row.node.filePath) || query.loadedFiles?.has(row.node.filePath)) return true;
     excluded.unreachableFile += 1;
     return false;
   });

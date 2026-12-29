@@ -55,4 +55,14 @@ add_action('rest_api_init', 'demo_routes');
     expect(report.unreferenced.map((f) => f.name)).toEqual(['demo_forgotten']);
     expect(report.notChecked).toMatchObject({ dynamicDispatches: 1, unreadableRoutes: 1 });
   });
+
+  it('judges a file WordPress loads, though nothing includes it', async () => {
+    fx.write('main.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_forgotten() {}\n");
+    fx.write('script.php', '<?php\nfunction demo_run_by_hand() {}\n');
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const report = buildWpReport(cg);
+    cg.close();
+    expect(report.unreferenced.map((f) => f.name)).toEqual(['demo_forgotten']);
+  });
 });

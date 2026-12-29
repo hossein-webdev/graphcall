@@ -49,6 +49,9 @@ const SHARED_PREFIXES = new Set(
 /** Hooks core builds from a post type or taxonomy name: `demo_book_row_actions`. */
 const CORE_SUFFIX = /_(?:row_actions|add_form|pre_add_form|add_form_fields|edit_form|edit_form_fields|rewrite_rules|custom_column|sortable_columns|posts_columns)$/;
 
+/** A file WordPress runs: it registers something, or guards against being opened directly. */
+const RUN_BY_WORDPRESS = /\b(?:add_action|add_filter|add_shortcode|register_rest_route|register_\w+_hook)\s*\(|\bABSPATH\b/;
+
 /** Calls whose hook-name argument does not fire the hook. */
 const MENTIONS = callRe('add_action|add_filter|remove_action|remove_filter|has_action|has_filter|did_action|doing_action');
 
@@ -143,7 +146,8 @@ export function buildWpReport(cg: GraphCall): WpReport {
     ({ name }) => isOwn(name) && !registered.has(name) && !startsWithAny(name, dynamicRegistered),
   );
 
-  const dead = buildDeadCodeReport(cg, { kinds: ['function', 'method'], includeExported: true, limit: Number.MAX_SAFE_INTEGER });
+  const loadedFiles = new Set([...own].filter(([, safe]) => RUN_BY_WORDPRESS.test(safe)).map(([path]) => path));
+  const dead = buildDeadCodeReport(cg, { kinds: ['function', 'method'], includeExported: true, limit: Number.MAX_SAFE_INTEGER, loadedFiles });
   const unreferenced = dead.entries
     .filter(({ node }) => node.language === 'php')
     .map(({ node }) => ({ name: node.qualifiedName.split('::').slice(-2).join('::'), file: node.filePath, line: node.startLine }));
