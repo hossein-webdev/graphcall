@@ -113,6 +113,7 @@ import {
   type OneSymbolAnswer,
   type OneSymbolContext,
 } from './explore-one-symbol';
+import { findTextMentions, type TextMentions } from '../graph/symbol-references';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -8900,6 +8901,7 @@ export class ToolHandler {
         elidedNote: elidedBodyNote,
         testsThroughCallers: (dependents) => this.indirectTestNote(cg, dependents, rel, isTest).replace(/^;\s*/, ''),
         nodeServed: this.isToolServed('node'),
+        textMentions: (name) => this.textMentions(cg, projectRoot, name),
       });
     } catch {
       return null; // never fail an explore call: the general path answers instead
@@ -8926,6 +8928,18 @@ export class ToolHandler {
       responseBytes: answer.text.length,
     };
     return result;
+  }
+
+  /** Where the indexed files write `name`, as they are on disk now. */
+  private textMentions(cg: GraphCall, projectRoot: string, name: string): TextMentions {
+    return findTextMentions(cg.getFiles(), (filePath) => {
+      try {
+        const abs = validatePathWithinRoot(projectRoot, filePath);
+        return abs ? readFileSync(abs, 'utf-8') : null;
+      } catch {
+        return null; // deleted since indexing
+      }
+    }, name);
   }
 
   /**

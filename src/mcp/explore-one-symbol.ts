@@ -26,6 +26,7 @@ import {
   type ReferenceRelation,
   type ReferenceSite,
   type SymbolReferences,
+  type TextMentions,
 } from '../graph/symbol-references';
 import type { CallSiteRow } from '../graph/traversal';
 import type { UnresolvedReference } from '../types';
@@ -293,6 +294,8 @@ export interface OneSymbolContext {
   testsThroughCallers: (dependents: Node[]) => string;
   /** Whether graphcall_node is on the tool list, so a follow-up may name it. */
   nodeServed: boolean;
+  /** Every line of the indexed files that writes `name`. */
+  textMentions: (name: string) => TextMentions;
 }
 
 /** What one rendered answer holds. */
@@ -446,7 +449,7 @@ function compose(
   }
   for (const [i, { def, refs }] of collected.entries()) {
     if (i > 0) out.push('---', '');
-    renderDefinition(ctx, memo, def, refs, perDefCaps, perDefBody, out, shown, files);
+    renderDefinition(ctx, memo, def, refs, perDefCaps, perDefBody, out, shown, files, collected);
   }
   return { text: out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd(), shown, files: [...files] };
 }
@@ -461,10 +464,12 @@ function renderDefinition(
   out: string[],
   shown: OneSymbolAnswer['shown'],
   files: Set<string>,
+  /** Every definition of the answer with its references: their lines are not other mentions. */
+  siblings: readonly Collected[],
 ): void {
   renderBody(ctx, def, refs, bodyChars, caps.members, out, shown, files);
-  renderDependents(ctx, memo, def, refs, caps, out, files);
-  renderFooter(def, refs, out, isTestSiteOf(ctx));
+  const cut = renderDependents(ctx, memo, def, refs, caps, out, files);
+  renderFooter(ctx, def, refs, cut, siblings, out);
 }
 
 const isEntry = (s: ReferenceSite) => s.relation === 'imports' || s.relation === 'exports';
@@ -551,7 +556,8 @@ function renderDependents(
   caps: Caps,
   out: string[],
   files: Set<string>,
-): void {
+): boolean {
+  let cut = false;
   const cg = ctx.cg;
   const { production, tests, usageSites } = splitSites(refs, isTestSiteOf(ctx));
   const bare = isConfigLeafNode(def);
@@ -580,6 +586,7 @@ function renderDependents(
     out.push('');
   }
   if (usageSites.length > listed.length) {
+    cut = true;
     const rest = usageSites.slice(listed.length);
     const byFile = countByFile(rest);
     out.push(`+${plural(rest.length, 'more site')} in ${plural(byFile.size, 'file')}: ${[...byFile].slice(0, 12).map(([f, n]) => `\`${f}\` (${n})`).join(', ')}${byFile.size > 12 ? ', …' : ''}`, '');
@@ -589,6 +596,7 @@ function renderDependents(
   const entries = production.filter((s) => s.relation === 'imports' || s.relation === 'exports');
   if (entries.length > 0) {
     const shownEntries = entries.slice(0, caps.sites);
+    cut ||= entries.length > shownEntries.length;
     out.push(`**Imported or re-exported in** ${shownEntries.map((s) => `\`${s.filePath}${s.line > 0 ? `:${s.line}` : ''}\``).join(', ')}${entries.length > shownEntries.length ? `, +${entries.length - shownEntries.length} more` : ''}`, '');
   }
 
@@ -622,9 +630,11 @@ function renderDependents(
         .filter(Boolean)
         .join(', ');
       const rest = entries.length - shownEntries.length;
+      cut ||= rest > 0 || shownEntries.some((e) => e.lines.length > MAX_LINES_PER_TEST);
       const more = rest > 0 ? `${shown ? ', ' : ''}+${rest} more` : '';
       out.push(`- \`${filePath}\`${shown || more ? `: ${shown}${more}` : ''}`);
     }
+    cut ||= byFile.size > caps.testFiles;
     if (byFile.size > caps.testFiles) out.push(`- +${plural(byFile.size - caps.testFiles, 'more file')}`);
     out.push('');
   } else if (usageSites.length > 0) {
@@ -659,7 +669,7 @@ function renderDependents(
       out.push('');
     }
   }
-
+  return cut || refs.unlinkedTotal > Math.min(caps.unlinked, refs.unlinked.length);
 }
 
 /** `name` `signature` — `file:line`: a related symbol without its source. */
@@ -679,15 +689,55 @@ function holdsSecrets(ctx: OneSymbolContext, memo: Memo, filePath: string): bool
   return secret;
 }
 
-function renderFooter(def: Node, refs: SymbolReferences, out: string[], isTestSite: (s: ReferenceSite) => boolean): void {
-  const { tests, usageSites } = splitSites(refs, isTestSite);
+/** Unlinked mentions listed before "+N more". */
+const MAX_MENTIONS_LISTED = 10;
+
+/**
+ * What the lists above cover. "These are all the places" is said only when
+ * every place is listed and no other indexed line writes the name.
+ */
+function renderFooter(
+  ctx: OneSymbolContext,
+  def: Node,
+  refs: SymbolReferences,
+  cut: boolean,
+  siblings: readonly Collected[],
+  out: string[],
+): void {
+  const { tests, usageSites } = splitSites(refs, isTestSiteOf(ctx));
   const total = usageSites.length + tests.length;
+  const name = `\`${def.name}\``;
+  if (cut) {
+    out.push(`> Not every place that refers to ${name} is listed above: search for the name for the rest.`, '');
+    return;
+  }
+  const mentions = ctx.textMentions(def.name);
+  const known = new Set<string>();
+  for (const s of siblings) {
+    for (const site of s.refs.sites) known.add(`${site.filePath}\0${site.line}`);
+    for (const r of s.refs.unlinked) known.add(`${r.filePath ?? ''}\0${r.line}`);
+  }
+  // A comment about it is no use of it, and a line inside a definition or a
+  // listed caller is one the reader is already pointed at.
+  const listed = siblings.flatMap((s) => [s.def, ...s.refs.sites.map((site) => site.owner)])
+    .filter((n): n is Node => n !== null && n.kind !== 'file' && n.kind !== 'module');
+  const others = mentions.hits.filter((h) => !h.comment && !known.has(`${h.filePath}\0${h.line}`)
+    && !listed.some((n) => n.filePath === h.filePath && n.startLine <= h.line && h.line <= (n.endLine ?? n.startLine)));
   const unlinkedPart = refs.unlinkedTotal > 0 ? ', plus the same-named references it could not tie to a definition' : '';
-  out.push(total === 0 && refs.unlinkedTotal === 0
-    ? `> The index holds no reference to \`${def.name}\` anywhere in the code.`
+  const elsewhere = others.length === 0 ? '' : ` The name is also written on these lines, with no link in the index (a string, or code it could not tie): ${
+    others.slice(0, MAX_MENTIONS_LISTED).map((h) => `\`${h.filePath}:${h.line}\``).join(', ')}${
+    others.length > MAX_MENTIONS_LISTED ? `, +${others.length - MAX_MENTIONS_LISTED} more` : ''}.`;
+  const unsearched = mentions.searched ? '' : ' Not every indexed file was searched for other mentions of the name.';
+  const complete = others.length === 0 && mentions.searched;
+  const held = total === 0 && refs.unlinkedTotal === 0
+    ? `The index holds no reference to ${name} anywhere in the code.`
     : total === 1
-      ? `> This is the one place the index holds that refers to \`${def.name}\`, with its line${unlinkedPart}. Treat this as the grep for the name and a Read of the site.`
-      : `> These are all ${total} places the index holds that refer to \`${def.name}\`, each with its line${unlinkedPart}. Treat this as the grep for the name and a Read of every site.`, '');
+      ? `This is the one place the index ${complete ? 'holds that refers to' : 'links to'} ${name}, with its line${unlinkedPart}.`
+      : complete
+        ? `These are all ${total} places the index holds that refer to ${name}, each with its line${unlinkedPart}.`
+        : `These are the ${total} places the index links to ${name}, each with its line${unlinkedPart}.`;
+  const advice = complete && total > 0 ? ` Treat this as the grep for the name and a Read of ${total === 1 ? 'the' : 'every'} site.` : '';
+  out.push(`> ${held}${advice}${elsewhere}${unsearched}`, '');
 }
 
 /**

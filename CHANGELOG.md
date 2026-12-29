@@ -104,6 +104,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- `graphcall_explore` now says it lists every place only when it does, and names the lines that write the name with no link in the index.
 - `graphcall_explore` for a query that names several functions now shows every one of them, short ones whole, and says what it cut or left out, also under `GRAPHCALL_EXPLORE_MAX_CHARS`.
 - A project that has a `codegraph.json` and no `graphcall.json` keeps its settings, such as excluded folders.
 - A WordPress callback wrapped in a helper, such as `add_shortcode('card', my_guard('render_card'))`, is now linked.

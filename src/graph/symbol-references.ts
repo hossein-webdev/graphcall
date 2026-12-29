@@ -192,7 +192,7 @@ function codeMentionLines(
 }
 
 /** `line` with its comments and strings blanked, given the block `state` it starts in. */
-function codeOf(line: string, syntax: Syntax, state: { close: string | null }): string {
+function codeOf(line: string, syntax: Syntax, state: { close: string | null }, keepStrings = false): string {
   let out = '';
   let i = 0;
   scan: while (i < line.length) {
@@ -212,9 +212,10 @@ function codeOf(line: string, syntax: Syntax, state: { close: string | null }): 
     if (syntax.quotes.includes(ch)) {
       let j = i + 1;
       while (j < line.length && line[j] !== ch) j += line[j] === '\\' ? 2 : 1;
-      if (j >= line.length) return out; // an unclosed string runs to the end of the line
+      // An unclosed string runs to the end of the line.
+      if (j >= line.length) return keepStrings ? out + line.slice(i) : out;
+      out += keepStrings ? line.slice(i, j + 1) : ' ';
       i = j + 1;
-      out += ' ';
       continue;
     }
     out += ch;
@@ -227,6 +228,51 @@ function codeOf(line: string, syntax: Syntax, state: { close: string | null }): 
 export function wholeNamePattern(name: string): RegExp {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'u');
+}
+
+/** Most indexed files, and bytes of them, searched for unlinked mentions of a name. */
+const MAX_SEARCHED_FILES = 4000;
+const MAX_SEARCHED_BYTES = 40_000_000;
+const MAX_MENTIONS = 2000;
+
+export interface TextMentions {
+  /** `comment`: the name is written only in a comment or docstring on that line. */
+  hits: Array<{ filePath: string; line: number; comment: boolean }>;
+  /** False when a bound stopped the search before every file was read. */
+  searched: boolean;
+}
+
+/**
+ * Every line of the given files that writes `name` as a whole word, comments
+ * and strings included: what grep would find, so an answer built from edges can
+ * say what it has no edge for. Costs in proportion to the bytes read.
+ */
+export function findTextMentions(
+  files: ReadonlyArray<{ path: string; language: string }>,
+  read: (filePath: string) => string | null,
+  name: string,
+): TextMentions {
+  const pattern = wholeNamePattern(name);
+  const hits: TextMentions['hits'] = [];
+  let bytes = 0;
+  let searched = files.length <= MAX_SEARCHED_FILES;
+  for (const { path: filePath, language } of files.slice(0, MAX_SEARCHED_FILES)) {
+    const content = read(filePath);
+    if (content === null) continue;
+    bytes += content.length;
+    if (bytes > MAX_SEARCHED_BYTES || hits.length >= MAX_MENTIONS) return { hits, searched: false };
+    if (!content.includes(name)) continue;
+    const lines = content.split('\n');
+    const syntax = SYNTAX[language];
+    const state: { close: string | null } = { close: null };
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i]!;
+      // Every line that can open or close a comment is tracked, not only hits.
+      const code = syntax ? codeOf(text, syntax, state, true) : text;
+      if (text.includes(name) && pattern.test(text)) hits.push({ filePath, line: i + 1, comment: !pattern.test(code) });
+    }
+  }
+  return { hits, searched };
 }
 
 /** `->` reaches a member here; elsewhere it opens a return type or a lambda's body. */
