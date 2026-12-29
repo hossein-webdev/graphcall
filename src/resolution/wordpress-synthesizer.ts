@@ -17,6 +17,10 @@
  *    A Laravel config, env or cache key is one too (frameworks/laravel-keys.ts).
  *  - `wp-widget`: `->register(new X())` → X's `register_controls` and `render`.
  *
+ *  - `wp-data` again, for the node named after a hook: `fires` from the code
+ *    that runs it, `listens to` from each registered callback, or from where a
+ *    closure is registered.
+ *
  * Only a literal name pairs; a name built at run time links nothing.
  */
 
@@ -25,24 +29,18 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
-import { DATA_HINT, controlUses, dataNodeId, dataUses, restRoutes, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, controlUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
 import { appKeyId, appKeyUses } from './frameworks/laravel-keys';
 
-export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 /** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
 const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
 /** `action: 'x'`, `formData.append('action', 'x')`, `…?action=x`; group 1, 2 or 3 is the name. */
 const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)\(\s*['"]action['"]\s*,\s*['"]([\w-]+)['"]|[?&]action=([\w-]+)/g;
 /** shortcut: a hook with more callbacks than this links the first ones only; raise if a real plugin hits it. */
 const MAX_PER_NAME = 40;
-
-/** A call of a plain (not member, not declared) function; match ends on its `(`. */
-export const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
-export const REGISTER = callRe('add_action|add_filter');
-export const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
 
 const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
 
@@ -183,6 +181,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
 
   const hooks = new Map<string, Array<{ target: Node; at: string }>>();
   const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
+  const listeners: Array<{ hook: string; source: Node; line: number; at: string }> = [];
 
   const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; access: Set<string> }>();
 
@@ -210,6 +209,9 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       if (!hook || !args![1]) continue;
       const line = php.lineOf(m.index);
       const target = callableNode(ctx, php, args![1], line);
+      // A closure has no node: the code that registers it stands for it.
+      const listener = target ?? sourceAt(php.nodes, line);
+      if (listener) listeners.push({ hook, source: listener, line, at: `${file}:${line}` });
       if (!target) continue;
       if (!hooks.has(hook)) hooks.set(hook, []);
       hooks.get(hook)!.push({ target, at: `${file}:${line}` });
@@ -289,7 +291,13 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access: [...access].sort().join(' and '), ...(target.id.startsWith(APP_KEY_PREFIX) ? { app: true } : {}) });
   }
 
+  const named = (hook: string, source: Node, kind: Edge['kind'], line: number, access: string, at?: string): void => {
+    const node = ctx.getNodesByName(hook).find((n) => n.id === hookNodeId(hook));
+    if (node) add(source, node, kind, line, { synthesizedBy: 'wp-data', event: hook, store: 'hook', access, registeredAt: at });
+  };
+  for (const { hook, source, line, at } of listeners) named(hook, source, 'references', line, 'listens to', at);
   for (const { hook, source, line } of dispatches) {
+    named(hook, source, 'calls', line, 'fires');
     for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {
       add(source, target, 'calls', line, { synthesizedBy: 'wp-hook', event: hook, registeredAt: at });
     }

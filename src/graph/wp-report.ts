@@ -6,11 +6,11 @@
 import fs from 'fs';
 import type GraphCall from '../index';
 import { isTestFile } from '../search/query-utils';
-import { restEndpoints } from '../resolution/frameworks/wordpress';
+import { DISPATCH, PHP_FILE, REGISTER, callRe, restEndpoints } from '../resolution/frameworks/wordpress';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 import { argumentsAt } from '../resolution/tier-synthesizer';
 import { makeLineAt } from '../resolution/synth-utils';
-import { DISPATCH, PHP_FILE, REGISTER, callRe, literal } from '../resolution/wordpress-synthesizer';
+import { literal } from '../resolution/wordpress-synthesizer';
 import { lexicalPathWithinRoot } from '../utils';
 import { buildDeadCodeReport, isVendoredPath } from './dead-code';
 
@@ -36,6 +36,10 @@ export interface WpReport {
   }>;
   /** The prefixes a hook name must start with to count as the project's own. */
   ownPrefixes: string[];
+  /** False without a prefix: the two hook lists are then empty because nothing was checked. */
+  hooksChecked: boolean;
+  /** The plugin and theme folders looked at; empty when none was found and the whole project was. */
+  wordpressRoots: string[];
   notChecked: {
     /** `do_action($hook)`: may fire any hook listed as unfired. */
     dynamicDispatches: number;
@@ -61,6 +65,11 @@ const RUN_BY_WORDPRESS = /\b(?:add_action|add_filter|add_shortcode|register_rest
 /** A check a callback can make on its own when its route is public. */
 const ACCESS_CHECK = /\b(?:hash_equals|wp_verify_nonce|check_ajax_referer|current_user_can)\s*\(/;
 
+/** The line that makes a file a plugin's main file, or a style.css a theme's. */
+const PLUGIN_HEADER = /^(?:[ \t]*<\?php)?[ \t/*#@]*Plugin Name:/im;
+const THEME_HEADER = /^[ \t/*#@]*Theme Name:/im;
+const WP_CONTENT = /^(?:.*?\/)??wp-content\/(?:mu-plugins|plugins|themes)(?=\/)/;
+
 /** Files WordPress loads by their name. */
 const LOADED_BY_NAME = /(?:^|\/)(?:functions|uninstall)\.php$/;
 
@@ -83,7 +92,34 @@ function isNotIncluded(root: string, sources: ReadonlyMap<string, string>, file:
   if ([...sources].some(([other, source]) => other !== file && written.test(source))) return false;
   const absolute = lexicalPathWithinRoot(root, file);
   // A plugin's main file is loaded for its header.
-  return !!absolute && !/^[ \t/*#@]*Plugin Name:/mi.test(fs.readFileSync(absolute, 'utf8'));
+  return !!absolute && !PLUGIN_HEADER.test(fs.readFileSync(absolute, 'utf8'));
+}
+
+/** The start of a file, where WordPress looks for a header; '' when unreadable. */
+function head(root: string, file: string): string {
+  const absolute = lexicalPathWithinRoot(root, file);
+  try {
+    return absolute ? fs.readFileSync(absolute, 'utf8').slice(0, 8192) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The folders of the project's plugins and themes; `''` is the project root itself. */
+function wordpressRoots(root: string, files: Iterable<string>): string[] {
+  const roots = new Set<string>();
+  const dirs = new Set<string>();
+  const folder = (file: string): string => file.slice(0, Math.max(0, file.lastIndexOf('/')));
+  for (const file of files) {
+    const content = WP_CONTENT.exec(file)?.[0];
+    if (content) roots.add(content);
+    if (PLUGIN_HEADER.test(head(root, file))) roots.add(folder(file));
+    for (let dir = folder(file); !dirs.has(dir); dir = folder(dir)) dirs.add(dir);
+  }
+  for (const dir of dirs) {
+    if (THEME_HEADER.test(head(root, dir ? `${dir}/style.css` : 'style.css'))) roots.add(dir);
+  }
+  return [...roots].sort();
 }
 
 /** Calls whose hook-name argument does not fire the hook. */
@@ -103,12 +139,30 @@ function ownPrefixes(cg: GraphCall, sources: ReadonlyMap<string, string>): Set<s
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   for (const safe of sources.values()) {
-    for (const m of safe.matchAll(/^\s*(?:<\?php\s+)?namespace\s+(\w+)/gm)) counts.set(m[1]!.toLowerCase(), 2);
+    for (const m of safe.matchAll(/^\s*(?:<\?php\s+)?namespace\s+(\w+)/gm)) {
+      const word = m[1]!.toLowerCase();
+      counts.set(word, Math.max(counts.get(word) ?? 0, 2));
+    }
   }
-  return new Set([...counts].filter(([word, n]) => n >= 2 && word.length >= 3 && !SHARED_PREFIXES.has(word)).map(([word]) => word));
+  // A two-letter word is a prefix only when much of the code carries it.
+  const enough = (word: string, n: number): boolean => (word.length >= 3 ? n >= 2 : word.length === 2 && n >= 10);
+  return new Set([...counts].filter(([word, n]) => enough(word, n) && !SHARED_PREFIXES.has(word)).map(([word]) => word));
 }
 
-export function buildWpReport(cg: GraphCall): WpReport {
+/** Whether `hook` starts with `prefix` as a whole word: `ab` takes `ab_x`, not `abc_x`. */
+const hasPrefix = (hook: string, prefix: string): boolean => {
+  const h = hook.toLowerCase();
+  return h === prefix || (h.startsWith(prefix) && /[_/.:\\-]/.test(prefix.slice(-1) + h[prefix.length]));
+};
+
+export interface WpReportOptions {
+  /** The project's own hook prefixes, in place of the ones read from its names. */
+  prefixes?: string[];
+  /** List only findings in this folder or file, relative to the project; hooks still match project-wide. */
+  within?: string;
+}
+
+export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpReport {
   const root = cg.getProjectRoot();
   // Comment-stripped PHP the project owns; `all` adds tests and vendored code, which can fire a hook.
   const all = new Map<string, string>();
@@ -121,9 +175,14 @@ export function buildWpReport(cg: GraphCall): WpReport {
       // Gone since it was indexed.
     }
   }
-  const own = new Map([...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path)));
-  const prefixes = ownPrefixes(cg, own);
-  const isOwn = (hook: string): boolean => prefixes.has(firstWord(hook)) && !CORE_SUFFIX.test(hook);
+  const code = [...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path));
+  // A repository can hold another app beside the plugin; only WordPress code is judged.
+  const roots = wordpressRoots(root, code.map(([path]) => path));
+  const inWordPress = (file: string): boolean => !roots.length || roots.some((dir) => !dir || file.startsWith(`${dir}/`));
+  const own = new Map(code.filter(([path]) => inWordPress(path)));
+  const given = (options.prefixes ?? []).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const prefixes = given.length ? given : [...ownPrefixes(cg, own)];
+  const isOwn = (hook: string): boolean => prefixes.some((p) => hasPrefix(hook, p)) && !CORE_SUFFIX.test(hook);
 
   /** Times each quoted word is written, less the times it only registers or asks about a hook. */
   const written = new Map<string, number>();
@@ -192,16 +251,21 @@ export function buildWpReport(cg: GraphCall): WpReport {
   const loadedFiles = new Set([...own].filter(([, safe]) => RUN_BY_WORDPRESS.test(safe)).map(([path]) => path));
   const dead = buildDeadCodeReport(cg, { kinds: ['function', 'method'], includeExported: true, limit: Number.MAX_SAFE_INTEGER, loadedFiles });
   const unreferenced = dead.entries
-    .filter(({ node }) => node.language === 'php')
+    .filter(({ node }) => node.language === 'php' && inWordPress(node.filePath))
     .map(({ node }) => ({ name: node.qualifiedName.split('::').slice(-2).join('::'), file: node.filePath, line: node.startLine }));
 
   const byPlace = (a: WpFinding, b: WpFinding): number => a.file.localeCompare(b.file) || a.line - b.line;
+  const { within } = options;
+  const listed = <T extends WpFinding>(rows: T[]): T[] =>
+    rows.filter((r) => !within || r.file === within || r.file.startsWith(`${within}/`)).sort(byPlace);
   return {
-    unreferenced: unreferenced.sort(byPlace),
-    unfiredHooks: unfiredHooks.sort(byPlace),
-    unheardHooks: unheardHooks.sort(byPlace),
-    openRoutes: openRoutes.sort(byPlace),
+    unreferenced: listed(unreferenced),
+    unfiredHooks: listed(unfiredHooks),
+    unheardHooks: listed(unheardHooks),
+    openRoutes: listed(openRoutes),
     ownPrefixes: [...prefixes].sort(),
+    hooksChecked: prefixes.length > 0,
+    wordpressRoots: roots,
     notChecked: { dynamicDispatches, unreadableRoutes, unreachableFiles: dead.excluded.unreachableFile },
   };
 }

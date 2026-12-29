@@ -1,8 +1,12 @@
 /** `wp-report`: hooks with one side missing, open REST routes, unused functions. */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'child_process';
+import * as path from 'path';
 import { GraphCall } from '../src';
 import { buildWpReport } from '../src/graph/wp-report';
 import { wordpressFixture } from './wordpress-fixture';
+
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 describe('WordPress report', () => {
   const fx = wordpressFixture();
@@ -54,6 +58,64 @@ add_action('rest_api_init', 'demo_routes');
     ]);
     expect(report.unreferenced.map((f) => f.name)).toEqual(['demo_forgotten']);
     expect(report.notChecked).toMatchObject({ dynamicDispatches: 1, unreadableRoutes: 1 });
+  });
+
+  it('takes a two-letter prefix that many functions share, or the one it is given', async () => {
+    const helpers = Array.from({ length: 10 }, (_, i) => `function ab_helper_${i}() {}`).join('\n');
+    fx.write('plugin.php', `<?php\n${helpers}\nadd_action('ab_never', 'ab_helper_0');\nadd_action('abc_never', 'ab_helper_1');\nadd_action('zz_never', 'ab_helper_2');\n`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const found = buildWpReport(cg);
+    const given = buildWpReport(cg, { prefixes: ['zz_'] });
+    cg.close();
+    expect(found.ownPrefixes).toEqual(['ab']);
+    expect(found.unfiredHooks.map((f) => f.name)).toEqual(['ab_never']);
+    expect(given.unfiredHooks.map((f) => f.name)).toEqual(['zz_never']);
+  });
+
+  it('says the hook checks were skipped when no prefix can be found', async () => {
+    fx.write('plugin.php', "<?php\nfunction ab_boot() {}\nadd_action('ab_never', 'ab_boot');\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    expect(buildWpReport(cg)).toMatchObject({ hooksChecked: false, unfiredHooks: [] });
+    cg.close();
+    const out = execFileSync(process.execPath, [BIN, 'wp-report', fx.dir()], {
+      encoding: 'utf-8',
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_WASM_RELAUNCHED: '1' },
+    });
+    expect(out).toContain('Hook checks skipped');
+    expect(out).not.toContain('never fired here');
+  });
+
+  it('looks only at plugins and themes when the repository holds another app too', async () => {
+    fx.write('app/Models/Order.php', "<?php\nnamespace Acme\\Models;\nrequire_once __DIR__ . '/helpers.php';\n");
+    fx.write('app/Models/helpers.php', '<?php\nfunction demo_laravel_unused() {}\n');
+    fx.write('web/acme-shop/acme-shop.php', "<?php\n/* Plugin Name: Acme Shop */\ndefined('ABSPATH') || exit;\nfunction demo_plugin_unused() {}\n");
+    fx.write('web/demo-skin/style.css', '/*\nTheme Name: Demo Skin\n*/\n');
+    fx.write('web/demo-skin/functions.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_theme_unused() {}\n");
+    fx.write('site/wp-content/mu-plugins/demo-loader.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_mu_unused() {}\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const report = buildWpReport(cg);
+    cg.close();
+    expect(report.wordpressRoots).toEqual(['site/wp-content/mu-plugins', 'web/acme-shop', 'web/demo-skin']);
+    expect(report.unreferenced.map((f) => f.name).sort()).toEqual(['demo_mu_unused', 'demo_plugin_unused', 'demo_theme_unused']);
+    expect(report.ownPrefixes).toEqual(['demo']);
+  });
+
+  it('narrows the lists to a folder of the project, and says so', async () => {
+    fx.write('one/a.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_in_one() {}\n");
+    fx.write('two/b.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_in_two() {}\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    cg.close();
+    const out = execFileSync(process.execPath, [BIN, 'wp-report', path.join(fx.dir(), 'one')], {
+      encoding: 'utf-8',
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_WASM_RELAUNCHED: '1' },
+    });
+    expect(out).toContain('Only what is under one is listed');
+    expect(out).toContain('demo_in_one');
+    expect(out).not.toContain('demo_in_two');
   });
 
   it('judges a file WordPress loads, though nothing includes it', async () => {

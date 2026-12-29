@@ -12,14 +12,24 @@
  *
  * An Elementor `$this->add_control('x', …)` → a node named after the control,
  * which the synthesizer links its `get_settings_for_display()['x']` readers to.
+ *
+ * A literal hook name → one node named after it, which the synthesizer links
+ * the code that fires it and the listeners registered on it to.
  */
 
 import type { Node } from '../../types';
-import type { FrameworkResolver } from '../types';
+import type { FrameworkResolver, ResolutionContext } from '../types';
 import { stripCommentsForRegex } from '../strip-comments';
 import { argumentsAt } from '../tier-synthesizer';
 import { makeLineAt } from '../synth-utils';
 import { scanCall } from './express';
+
+export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+
+/** A call of a plain (not member, not declared) function; match ends on its `(`. */
+export const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
+export const REGISTER = callRe('add_action|add_filter');
+export const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
 
 export interface RestRoute {
   line: number;
@@ -208,6 +218,54 @@ function dataNodes(filePath: string, safe: string, now: number): Node[] {
 /** What a file must contain to be worth reading for keys. */
 export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|add_(?:responsive_)?control\s*\(/;
 
+const HOOK_HINT = /add_action|add_filter|do_action|apply_filters/;
+
+/** Under `DATA_NODE_PREFIX`, so name matching never lands on a hook either. */
+export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${name}`;
+
+/**
+ * One node per literal hook name, in the first file that fires it, else the
+ * first that registers on it. A hook only registered on, and sharing its name
+ * with a function or class (core's `init`), gets none: the two would read as one.
+ */
+function hookNodes(context: ResolutionContext): Node[] {
+  type Place = { file: string; line: number };
+  const fired = new Map<string, Place>();
+  const registered = new Map<string, Place>();
+  for (const file of [...context.getAllFiles()].sort()) {
+    const content = PHP_FILE.test(file) ? context.readFile(file) : null;
+    if (!content || !HOOK_HINT.test(content)) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    const lineOf = makeLineAt(safe, 1);
+    for (const [calls, found] of [[DISPATCH, fired], [REGISTER, registered]] as const) {
+      for (const m of safe.matchAll(calls)) {
+        const name = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+        if (name && !found.has(name)) found.set(name, { file, line: lineOf(m.index) });
+      }
+    }
+  }
+  for (const name of registered.keys()) {
+    if (!fired.has(name) && context.getNodesByName(name).some((n) => n.kind === 'function' || n.kind === 'method' || n.kind === 'class')) {
+      registered.delete(name);
+    }
+  }
+  const now = Date.now();
+  return [...new Map([...registered, ...fired])].map(([name, { file, line }]): Node => ({
+    id: hookNodeId(name),
+    kind: 'constant',
+    name,
+    qualifiedName: `${file}::hook:${name}`,
+    signature: `WordPress hook '${name}'`,
+    filePath: file,
+    startLine: line,
+    endLine: line,
+    startColumn: 0,
+    endColumn: 0,
+    language: 'php',
+    updatedAt: now,
+  }));
+}
+
 export const wordpressResolver: FrameworkResolver = {
   name: 'wordpress',
   languages: ['php'],
@@ -215,11 +273,18 @@ export const wordpressResolver: FrameworkResolver = {
   detect(context) {
     return context.getAllFiles().some((f) => {
       const content = f.endsWith('.php') ? context.readFile(f) : null;
-      return !!content && (content.includes('register_rest_route') || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
+      return !!content && (content.includes('register_rest_route') || HOOK_HINT.test(content) || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
     });
   },
 
   resolve: () => null,
+
+  crossFileNodes: (context) => ({
+    nodes: hookNodes(context),
+    references: [],
+    kind: 'constant',
+    owns: (node) => node.id.startsWith(hookNodeId('')),
+  }),
 
   extract(filePath, content) {
     const rest = content.includes('register_rest_route');

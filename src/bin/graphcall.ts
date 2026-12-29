@@ -277,6 +277,20 @@ program.hook('preAction', (_thisCommand, actionCommand) => {
  * Walks up parent directories to find nearest initialized GraphCall project
  * (must have .graphcall/graphcall.db, not just .graphcall/lessons.db)
  */
+/**
+ * Git Bash on Windows turns an argument that starts with `/` into a path under
+ * its own install folder, so a route arrives as `C:/Program Files/Git/wp-json/x`.
+ * Give the route back, unless that file is really there.
+ */
+function restoreRoute(arg: string): string {
+  if (!process.env.MSYSTEM) return arg;
+  return arg.replace(/[A-Za-z]:\/(?:[^/:"'*?<>|]+\/)*?(?:Git|PortableGit|msys64|msys32)(\/[^\s"']+)/g, (full, route: string) => {
+    if (fs.existsSync(full)) return full;
+    console.error(`Git Bash rewrote ${route} into a file path; searching for ${route}.`);
+    return route;
+  });
+}
+
 function resolveProjectPath(pathArg?: string): string {
   const absolutePath = path.resolve(pathArg || process.cwd());
 
@@ -1911,7 +1925,8 @@ program
   .option('-l, --limit <number>', 'Maximum results', '10')
   .option('-k, --kind <kind>', 'Filter by node kind (function, class, etc.)')
   .option('-j, --json', 'Output as JSON')
-  .action(async (search: string, options: { path?: string; limit?: string; kind?: string; json?: boolean }) => {
+  .action(async (searchArg: string, options: { path?: string; limit?: string; kind?: string; json?: boolean }) => {
+    const search = restoreRoute(searchArg);
     const projectPath = resolveProjectPath(options.path);
 
     try {
@@ -2011,7 +2026,7 @@ program
       const { ToolHandler } = await import('../mcp/tools');
       const handler = new ToolHandler(cg);
 
-      const args: Record<string, unknown> = { query: queryParts.join(' ') };
+      const args: Record<string, unknown> = { query: queryParts.map(restoreRoute).join(' ') };
       if (options.maxFiles) args.maxFiles = parseInt(options.maxFiles, 10);
       const result = await handler.execute('graphcall_explore', args);
 
@@ -3630,8 +3645,9 @@ const CLI_WP_ROWS_SHOWN = 30;
 program
   .command('wp-report [path]')
   .description('WordPress things to check: unused functions, hooks with one side missing, open REST routes')
+  .option('--prefix <prefixes>', 'Your hook prefixes, comma-separated, when the detected ones are wrong or missing')
   .option('-j, --json', 'Output as JSON')
-  .action(async (pathArg: string | undefined, options: { json?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { json?: boolean; prefix?: string }) => {
     const projectPath = resolveProjectPath(pathArg);
 
     try {
@@ -3643,7 +3659,17 @@ program
       const cg = await openIndexToRead(projectPath);
       try {
         const { buildWpReport } = await import('../graph/wp-report');
-        const report = buildWpReport(cg);
+        // A folder inside an indexed project narrows the lists to it. `.native` gives the on-disk case.
+        let within = '';
+        if (pathArg) {
+          const asked = path.resolve(pathArg);
+          if (!fs.existsSync(asked)) {
+            error(`No such file or folder: ${asked}`);
+            process.exit(1);
+          }
+          within = path.relative(fs.realpathSync.native(projectPath), fs.realpathSync.native(asked)).replace(/\\/g, '/');
+        }
+        const report = buildWpReport(cg, { prefixes: options.prefix?.split(','), within });
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
@@ -3658,16 +3684,25 @@ program
           }
         };
         console.log('Candidates to check, not certainties: WordPress can call code by names the source does not contain.');
+        if (within) console.log(chalk.yellow(`Only what is under ${within} is listed. Hooks are still matched across the whole project at ${projectPath}.`));
         section('Possibly unused functions and methods', report.unreferenced);
-        section('Your hooks registered but never fired here', report.unfiredHooks);
-        section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
+        if (report.hooksChecked) {
+          section('Your hooks registered but never fired here', report.unfiredHooks);
+          section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
+        } else {
+          console.log(chalk.yellow('\nHook checks skipped: no hook prefix of your own was found. Name yours with --prefix.'));
+        }
         section('REST routes open to anyone', report.openRoutes, (row) => [
           row.reason,
           ...(row.checksAccess ? ['public route, but the callback appears to check access'] : []),
           ...(row.notIncluded ? ['no include of this file found'] : []),
         ].join('; '));
         const { dynamicDispatches, unreadableRoutes, unreachableFiles } = report.notChecked;
-        console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found, so no hooks are listed'}`));
+        const folders = report.wordpressRoots.filter(Boolean);
+        if (folders.length && folders.length === report.wordpressRoots.length) {
+          console.log(chalk.dim(`\nOnly plugin and theme folders were looked at: ${folders.join(', ')}`));
+        }
+        console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found'}`));
         console.log(chalk.dim(`Not checked: ${dynamicDispatches} hook calls named at run time, ${unreadableRoutes} REST routes with options built at run time, ${unreachableFiles} unreferenced symbols in files nothing links to.`));
       } finally {
         cg.destroy();
