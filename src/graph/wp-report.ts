@@ -36,6 +36,8 @@ export interface WpReport {
   }>;
   /** The prefixes a hook name must start with to count as the project's own. */
   ownPrefixes: string[];
+  /** False without a prefix: the two hook lists are then empty because nothing was checked. */
+  hooksChecked: boolean;
   notChecked: {
     /** `do_action($hook)`: may fire any hook listed as unfired. */
     dynamicDispatches: number;
@@ -103,12 +105,28 @@ function ownPrefixes(cg: GraphCall, sources: ReadonlyMap<string, string>): Set<s
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   for (const safe of sources.values()) {
-    for (const m of safe.matchAll(/^\s*(?:<\?php\s+)?namespace\s+(\w+)/gm)) counts.set(m[1]!.toLowerCase(), 2);
+    for (const m of safe.matchAll(/^\s*(?:<\?php\s+)?namespace\s+(\w+)/gm)) {
+      const word = m[1]!.toLowerCase();
+      counts.set(word, Math.max(counts.get(word) ?? 0, 2));
+    }
   }
-  return new Set([...counts].filter(([word, n]) => n >= 2 && word.length >= 3 && !SHARED_PREFIXES.has(word)).map(([word]) => word));
+  // A two-letter word is a prefix only when much of the code carries it.
+  const enough = (word: string, n: number): boolean => (word.length >= 3 ? n >= 2 : word.length === 2 && n >= 10);
+  return new Set([...counts].filter(([word, n]) => enough(word, n) && !SHARED_PREFIXES.has(word)).map(([word]) => word));
 }
 
-export function buildWpReport(cg: GraphCall): WpReport {
+/** Whether `hook` starts with `prefix` as a whole word: `ab` takes `ab_x`, not `abc_x`. */
+const hasPrefix = (hook: string, prefix: string): boolean => {
+  const h = hook.toLowerCase();
+  return h === prefix || (h.startsWith(prefix) && /[_/.:\\-]/.test(prefix.slice(-1) + h[prefix.length]));
+};
+
+export interface WpReportOptions {
+  /** The project's own hook prefixes, in place of the ones read from its names. */
+  prefixes?: string[];
+}
+
+export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpReport {
   const root = cg.getProjectRoot();
   // Comment-stripped PHP the project owns; `all` adds tests and vendored code, which can fire a hook.
   const all = new Map<string, string>();
@@ -122,8 +140,9 @@ export function buildWpReport(cg: GraphCall): WpReport {
     }
   }
   const own = new Map([...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path)));
-  const prefixes = ownPrefixes(cg, own);
-  const isOwn = (hook: string): boolean => prefixes.has(firstWord(hook)) && !CORE_SUFFIX.test(hook);
+  const given = (options.prefixes ?? []).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const prefixes = given.length ? given : [...ownPrefixes(cg, own)];
+  const isOwn = (hook: string): boolean => prefixes.some((p) => hasPrefix(hook, p)) && !CORE_SUFFIX.test(hook);
 
   /** Times each quoted word is written, less the times it only registers or asks about a hook. */
   const written = new Map<string, number>();
@@ -202,6 +221,7 @@ export function buildWpReport(cg: GraphCall): WpReport {
     unheardHooks: unheardHooks.sort(byPlace),
     openRoutes: openRoutes.sort(byPlace),
     ownPrefixes: [...prefixes].sort(),
+    hooksChecked: prefixes.length > 0,
     notChecked: { dynamicDispatches, unreadableRoutes, unreachableFiles: dead.excluded.unreachableFile },
   };
 }

@@ -3624,8 +3624,9 @@ const CLI_WP_ROWS_SHOWN = 30;
 program
   .command('wp-report [path]')
   .description('WordPress things to check: unused functions, hooks with one side missing, open REST routes')
+  .option('--prefix <prefixes>', 'Your hook prefixes, comma-separated, when the detected ones are wrong or missing')
   .option('-j, --json', 'Output as JSON')
-  .action(async (pathArg: string | undefined, options: { json?: boolean }) => {
+  .action(async (pathArg: string | undefined, options: { json?: boolean; prefix?: string }) => {
     const projectPath = resolveProjectPath(pathArg);
 
     try {
@@ -3637,7 +3638,7 @@ program
       const cg = await openIndexToRead(projectPath);
       try {
         const { buildWpReport } = await import('../graph/wp-report');
-        const report = buildWpReport(cg);
+        const report = buildWpReport(cg, { prefixes: options.prefix?.split(',') });
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
@@ -3653,15 +3654,19 @@ program
         };
         console.log('Candidates to check, not certainties: WordPress can call code by names the source does not contain.');
         section('Possibly unused functions and methods', report.unreferenced);
-        section('Your hooks registered but never fired here', report.unfiredHooks);
-        section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
+        if (report.hooksChecked) {
+          section('Your hooks registered but never fired here', report.unfiredHooks);
+          section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
+        } else {
+          console.log(chalk.yellow('\nHook checks skipped: no hook prefix of your own was found. Name yours with --prefix.'));
+        }
         section('REST routes open to anyone', report.openRoutes, (row) => [
           row.reason,
           ...(row.checksAccess ? ['public route, but the callback appears to check access'] : []),
           ...(row.notIncluded ? ['no include of this file found'] : []),
         ].join('; '));
         const { dynamicDispatches, unreadableRoutes, unreachableFiles } = report.notChecked;
-        console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found, so no hooks are listed'}`));
+        console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found'}`));
         console.log(chalk.dim(`Not checked: ${dynamicDispatches} hook calls named at run time, ${unreadableRoutes} REST routes with options built at run time, ${unreachableFiles} unreferenced symbols in files nothing links to.`));
       } finally {
         cg.destroy();

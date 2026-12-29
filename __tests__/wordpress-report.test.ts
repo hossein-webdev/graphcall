@@ -1,8 +1,12 @@
 /** `wp-report`: hooks with one side missing, open REST routes, unused functions. */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'child_process';
+import * as path from 'path';
 import { GraphCall } from '../src';
 import { buildWpReport } from '../src/graph/wp-report';
 import { wordpressFixture } from './wordpress-fixture';
+
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 describe('WordPress report', () => {
   const fx = wordpressFixture();
@@ -54,6 +58,33 @@ add_action('rest_api_init', 'demo_routes');
     ]);
     expect(report.unreferenced.map((f) => f.name)).toEqual(['demo_forgotten']);
     expect(report.notChecked).toMatchObject({ dynamicDispatches: 1, unreadableRoutes: 1 });
+  });
+
+  it('takes a two-letter prefix that many functions share, or the one it is given', async () => {
+    const helpers = Array.from({ length: 10 }, (_, i) => `function ab_helper_${i}() {}`).join('\n');
+    fx.write('plugin.php', `<?php\n${helpers}\nadd_action('ab_never', 'ab_helper_0');\nadd_action('abc_never', 'ab_helper_1');\nadd_action('zz_never', 'ab_helper_2');\n`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const found = buildWpReport(cg);
+    const given = buildWpReport(cg, { prefixes: ['zz_'] });
+    cg.close();
+    expect(found.ownPrefixes).toEqual(['ab']);
+    expect(found.unfiredHooks.map((f) => f.name)).toEqual(['ab_never']);
+    expect(given.unfiredHooks.map((f) => f.name)).toEqual(['zz_never']);
+  });
+
+  it('says the hook checks were skipped when no prefix can be found', async () => {
+    fx.write('plugin.php', "<?php\nfunction ab_boot() {}\nadd_action('ab_never', 'ab_boot');\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    expect(buildWpReport(cg)).toMatchObject({ hooksChecked: false, unfiredHooks: [] });
+    cg.close();
+    const out = execFileSync(process.execPath, [BIN, 'wp-report', fx.dir()], {
+      encoding: 'utf-8',
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_WASM_RELAUNCHED: '1' },
+    });
+    expect(out).toContain('Hook checks skipped');
+    expect(out).not.toContain('never fired here');
   });
 
   it('judges a file WordPress loads, though nothing includes it', async () => {
