@@ -87,6 +87,22 @@ add_action('rest_api_init', 'demo_routes');
     expect(out).not.toContain('never fired here');
   });
 
+  it('looks only at plugins and themes when the repository holds another app too', async () => {
+    fx.write('app/Models/Order.php', "<?php\nnamespace Acme\\Models;\nrequire_once __DIR__ . '/helpers.php';\n");
+    fx.write('app/Models/helpers.php', '<?php\nfunction demo_laravel_unused() {}\n');
+    fx.write('web/acme-shop/acme-shop.php', "<?php\n/* Plugin Name: Acme Shop */\ndefined('ABSPATH') || exit;\nfunction demo_plugin_unused() {}\n");
+    fx.write('web/demo-skin/style.css', '/*\nTheme Name: Demo Skin\n*/\n');
+    fx.write('web/demo-skin/functions.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_theme_unused() {}\n");
+    fx.write('site/wp-content/mu-plugins/demo-loader.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_mu_unused() {}\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const report = buildWpReport(cg);
+    cg.close();
+    expect(report.wordpressRoots).toEqual(['site/wp-content/mu-plugins', 'web/acme-shop', 'web/demo-skin']);
+    expect(report.unreferenced.map((f) => f.name).sort()).toEqual(['demo_mu_unused', 'demo_plugin_unused', 'demo_theme_unused']);
+    expect(report.ownPrefixes).toEqual(['demo']);
+  });
+
   it('judges a file WordPress loads, though nothing includes it', async () => {
     fx.write('main.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_forgotten() {}\n");
     fx.write('script.php', '<?php\nfunction demo_run_by_hand() {}\n');

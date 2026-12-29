@@ -38,6 +38,8 @@ export interface WpReport {
   ownPrefixes: string[];
   /** False without a prefix: the two hook lists are then empty because nothing was checked. */
   hooksChecked: boolean;
+  /** The plugin and theme folders looked at; empty when none was found and the whole project was. */
+  wordpressRoots: string[];
   notChecked: {
     /** `do_action($hook)`: may fire any hook listed as unfired. */
     dynamicDispatches: number;
@@ -63,6 +65,11 @@ const RUN_BY_WORDPRESS = /\b(?:add_action|add_filter|add_shortcode|register_rest
 /** A check a callback can make on its own when its route is public. */
 const ACCESS_CHECK = /\b(?:hash_equals|wp_verify_nonce|check_ajax_referer|current_user_can)\s*\(/;
 
+/** The line that makes a file a plugin's main file, or a style.css a theme's. */
+const PLUGIN_HEADER = /^(?:[ \t]*<\?php)?[ \t/*#@]*Plugin Name:/im;
+const THEME_HEADER = /^[ \t/*#@]*Theme Name:/im;
+const WP_CONTENT = /^(?:.*?\/)??wp-content\/(?:mu-plugins|plugins|themes)(?=\/)/;
+
 /** Files WordPress loads by their name. */
 const LOADED_BY_NAME = /(?:^|\/)(?:functions|uninstall)\.php$/;
 
@@ -85,7 +92,34 @@ function isNotIncluded(root: string, sources: ReadonlyMap<string, string>, file:
   if ([...sources].some(([other, source]) => other !== file && written.test(source))) return false;
   const absolute = lexicalPathWithinRoot(root, file);
   // A plugin's main file is loaded for its header.
-  return !!absolute && !/^[ \t/*#@]*Plugin Name:/mi.test(fs.readFileSync(absolute, 'utf8'));
+  return !!absolute && !PLUGIN_HEADER.test(fs.readFileSync(absolute, 'utf8'));
+}
+
+/** The start of a file, where WordPress looks for a header; '' when unreadable. */
+function head(root: string, file: string): string {
+  const absolute = lexicalPathWithinRoot(root, file);
+  try {
+    return absolute ? fs.readFileSync(absolute, 'utf8').slice(0, 8192) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The folders of the project's plugins and themes; `''` is the project root itself. */
+function wordpressRoots(root: string, files: Iterable<string>): string[] {
+  const roots = new Set<string>();
+  const dirs = new Set<string>();
+  const folder = (file: string): string => file.slice(0, Math.max(0, file.lastIndexOf('/')));
+  for (const file of files) {
+    const content = WP_CONTENT.exec(file)?.[0];
+    if (content) roots.add(content);
+    if (PLUGIN_HEADER.test(head(root, file))) roots.add(folder(file));
+    for (let dir = folder(file); !dirs.has(dir); dir = folder(dir)) dirs.add(dir);
+  }
+  for (const dir of dirs) {
+    if (THEME_HEADER.test(head(root, dir ? `${dir}/style.css` : 'style.css'))) roots.add(dir);
+  }
+  return [...roots].sort();
 }
 
 /** Calls whose hook-name argument does not fire the hook. */
@@ -139,7 +173,11 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
       // Gone since it was indexed.
     }
   }
-  const own = new Map([...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path)));
+  const code = [...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path));
+  // A repository can hold another app beside the plugin; only WordPress code is judged.
+  const roots = wordpressRoots(root, code.map(([path]) => path));
+  const inWordPress = (file: string): boolean => !roots.length || roots.some((dir) => !dir || file.startsWith(`${dir}/`));
+  const own = new Map(code.filter(([path]) => inWordPress(path)));
   const given = (options.prefixes ?? []).map((p) => p.trim().toLowerCase()).filter(Boolean);
   const prefixes = given.length ? given : [...ownPrefixes(cg, own)];
   const isOwn = (hook: string): boolean => prefixes.some((p) => hasPrefix(hook, p)) && !CORE_SUFFIX.test(hook);
@@ -211,7 +249,7 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
   const loadedFiles = new Set([...own].filter(([, safe]) => RUN_BY_WORDPRESS.test(safe)).map(([path]) => path));
   const dead = buildDeadCodeReport(cg, { kinds: ['function', 'method'], includeExported: true, limit: Number.MAX_SAFE_INTEGER, loadedFiles });
   const unreferenced = dead.entries
-    .filter(({ node }) => node.language === 'php')
+    .filter(({ node }) => node.language === 'php' && inWordPress(node.filePath))
     .map(({ node }) => ({ name: node.qualifiedName.split('::').slice(-2).join('::'), file: node.filePath, line: node.startLine }));
 
   const byPlace = (a: WpFinding, b: WpFinding): number => a.file.localeCompare(b.file) || a.line - b.line;
@@ -222,6 +260,7 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
     openRoutes: openRoutes.sort(byPlace),
     ownPrefixes: [...prefixes].sort(),
     hooksChecked: prefixes.length > 0,
+    wordpressRoots: roots,
     notChecked: { dynamicDispatches, unreadableRoutes, unreachableFiles: dead.excluded.unreachableFile },
   };
 }

@@ -3666,6 +3666,10 @@ program
           ...(row.notIncluded ? ['no include of this file found'] : []),
         ].join('; '));
         const { dynamicDispatches, unreadableRoutes, unreachableFiles } = report.notChecked;
+        const folders = report.wordpressRoots.filter(Boolean);
+        if (folders.length && folders.length === report.wordpressRoots.length) {
+          console.log(chalk.dim(`\nOnly plugin and theme folders were looked at: ${folders.join(', ')}`));
+        }
         console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found'}`));
         console.log(chalk.dim(`Not checked: ${dynamicDispatches} hook calls named at run time, ${unreadableRoutes} REST routes with options built at run time, ${unreachableFiles} unreferenced symbols in files nothing links to.`));
       } finally {
