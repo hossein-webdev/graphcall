@@ -34,6 +34,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - Laravel code the framework starts now has callers: dispatched jobs, events and scheduled commands link to `handle`, and routes link to the middleware they name, by class or alias. Run `graphcall index` to pick this up.
 - Eloquent local scopes now have callers: `Invoice::due()`, `Invoice::query()->…->due()`, a typed `$invoice->due()` and `self::due()` link to `scopeDue`. Run `graphcall index` to pick this up.
 - A Laravel route whose controller is held in a variable (`[$controller, 'show']`) now links to its handler. Run `graphcall index` to pick this up.
+- In PHP, a typed parameter keeps its type after lines such as `echo $settings` or `clone $settings`, so later calls on it link again.
 
 - Svelte components are now read by the native engine, with the same results as before.
 - Vue single-file components are now read by the native engine, with the same results as before.

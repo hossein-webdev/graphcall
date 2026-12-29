@@ -407,3 +407,24 @@ Route::get('/c', [$unknown, 'show']);
     ]);
   });
 });
+
+describe('a typed parameter read further down a long method', () => {
+  it('keeps its type past lines that only mention the variable', async () => {
+    const calls = await runnerCalls(`
+  public function handle(MoneyTool $job) {
+    echo $job->label();
+    $copy = clone $job;
+    $first = (int) $job->run();
+    print $job;
+    $second = $job->run() ? (string) $job->run() : null;
+    if ($copy instanceof $job) { throw $job; }
+    $third = (float) $job->run();
+  }
+`);
+    expect(calls).toContain('Runner::handle -> MoneyTool::run');
+    const cg = await GraphCall.open(project.dir());
+    const left = (cg as any).db.db.prepare(`SELECT reference_name n FROM unresolved_refs WHERE reference_name = 'job.run'`).all();
+    cg.close?.();
+    expect(left).toEqual([]);
+  });
+});
