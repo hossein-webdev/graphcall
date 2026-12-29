@@ -234,8 +234,8 @@ describe('the answer for a list of names', () => {
       '  return brace < 0 ? goStatementEnd(code, at) : brace;',
       'export function goValueIsCall(code: string, at: number, header: boolean): boolean {',
       "  return value.trimEnd().endsWith(')');",
-      // The caller is what the graph adds to the names.
-      "  return goValueIsCall(code, at, false) ? 'call' : 'value';",
+      // The caller is what the graph adds to the names: one line, not its body.
+      "- `readGoLocal` — `src/go-values.ts:17`: `return goValueIsCall(code, at, false) ? 'call' : 'value';`",
     ]) expect(text).toContain(line);
   });
 

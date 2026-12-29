@@ -108,8 +108,10 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
+  renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
+  type OneSymbolContext,
 } from './explore-one-symbol';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
@@ -4269,7 +4271,7 @@ export class ToolHandler {
           '(synthesized — the indirect hops grep/Read would reconstruct; the `@file:line` is the wiring site)',
           '', ...synthLines, '');
         if (boundaries) out.push(boundaries);
-        out.push('> Full source for these symbols is below.\n');
+
         return { text: out.join('\n'), pathNodeIds: new Set(), namedNodeIds: new Set<string>([...named.keys(), ...dynNamed.keys()]), uniqueNamedNodeIds, spineCallSites: new Map<string, number>() };
       }
       // The search itself lives in `../graph/named-symbol-flow`, so the viewer's
@@ -4369,7 +4371,6 @@ export class ToolHandler {
       }
       if (boundaryText) out.push(boundaryText);
       if (polyText) out.push(polyText);
-      out.push('> Full source for these symbols is below — the call flow among them, followed by their bodies.', '');
       // namedNodeIds = every callable the agent explicitly named (a superset of
       // the spine). A file holding one is something the agent asked to SEE, so it
       // must keep full source even if it's an off-spine polymorphic sibling — the
@@ -4982,7 +4983,14 @@ export class ToolHandler {
         anchors = namedSymbolAnchors(cg, matchQuery);
       } catch { /* never fail an explore call: the query keeps the general answer */ }
     }
-    if (anchors) budget = sizedToNamedSymbols(budget, anchors.defs);
+    // Those definitions, whole, with their callers and callees as one line
+    // each. The general path below takes what this can't: a name with more
+    // definitions than one symbol has, or a file changed since indexing.
+    if (anchors) {
+      const focused = this.exploreNamed(cg, anchors, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      if (focused) return focused;
+      budget = sizedToNamedSymbols(budget, anchors.defs);
+    }
     // The files an anchored query's names are defined in ARE its answer: each is
     // kept whatever the score floor and the relevance gate make of it, sorted
     // ahead of every file but a pinned one, never cliffed, and given a slot. The
@@ -8788,6 +8796,74 @@ export class ToolHandler {
     }
     if (!name || !defs) return null;
 
+    return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
+      'one-symbol answer (#3407)', (ctx) => renderOneSymbolAnswer(ctx, name!, defs!));
+  }
+
+  /**
+   * graphcall_explore for a query that names several symbols (see
+   * `renderNamedAnswer`). Null hands it to the general path: a name written
+   * like code that the index defines but not as an anchor (an overloaded name,
+   * which the general path ranks), or a drifted file.
+   */
+  private exploreNamed(
+    cg: GraphCall,
+    anchors: NamedSymbolAnchors,
+    matchQuery: string,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+  ): ToolResult | null {
+    try {
+      const named = new Set(anchors.names);
+      // A plain capitalised word (`Entry`) is a word, not a missing name.
+      const others = anchors.written.filter((token) => !named.has(token)
+        && (isIdentifierShapedToken(token) || cg.getNodesByName(token).length > 0));
+      const unseen = others.length > 0 ? cg.getUnseenNames(others) : [];
+      if (unseen.length < others.length) return null;
+      // A test's namesake is not asked for while the code it tests has the name.
+      const isTest = this.testCodeReading(cg);
+      const production = new Set(anchors.defs.filter((def) => !isTest(def)).map((def) => def.name));
+      const defs = anchors.defs.filter((def) => !isTest(def) || !production.has(def.name));
+      // A file count the caller passed is the caller's to keep.
+      if (new Set(defs.map((def) => def.filePath)).size > maxFiles) return null;
+      const flow = this.buildFlowFromNamedSymbols(cg, matchQuery);
+      const ids = new Set(anchors.defs.map((def) => def.id));
+      const bridges = [...flow.pathNodeIds]
+        .filter((id) => !ids.has(id))
+        .map((id) => cg.getNode(id))
+        .filter((node): node is Node => node !== null && !isConfigLeafNode(node) && !isTest(node));
+      const lead = flow.text.trim();
+      const missing = unseen.length > 0 ? notInIndexNote(unseen, true) : '';
+      const head = [missing, lead].filter(Boolean).join('\n\n');
+      const sized = sizedToNamedSymbols(budget, [...defs, ...bridges]);
+      return this.focusedResult(cg, query, projectRoot, sized, maxFiles, indexedFileCount, driftCache,
+        'named-symbols answer', (ctx) => {
+          const answer = renderNamedAnswer(
+            { ...ctx, maxChars: ctx.maxChars - (head ? head.length + 2 : 0) }, defs, bridges);
+          if (answer && head) answer.text = `${head}\n\n${answer.text}`;
+          return answer;
+        });
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /** An answer built from definitions rather than from ranked files, as a tool result. */
+  private focusedResult(
+    cg: GraphCall,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+    label: string,
+    render: (ctx: OneSymbolContext) => OneSymbolAnswer | null,
+  ): ToolResult | null {
     // Each file read once, and only trusted when it still matches the index:
     // a changed file's indexed line numbers can point at other code (#1474).
     const read = new Map<string, { content: string; lines: string[] } | null>();
@@ -8812,7 +8888,7 @@ export class ToolHandler {
     const rel = (p: string) => p.replace(/\\/g, '/');
     let answer: OneSymbolAnswer | null;
     try {
-      answer = renderOneSymbolAnswer({
+      answer = render({
         cg,
         maxChars: budget.maxOutputChars,
         // A definition is the answer, so it may take half the tier's ceiling,
@@ -8824,13 +8900,13 @@ export class ToolHandler {
         elidedNote: elidedBodyNote,
         testsThroughCallers: (dependents) => this.indirectTestNote(cg, dependents, rel, isTest).replace(/^;\s*/, ''),
         nodeServed: this.isToolServed('node'),
-      }, name, defs);
+      });
     } catch {
       return null; // never fail an explore call: the general path answers instead
     }
     if (!answer) return null;
     ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)
-      ?.finishDirect('one-symbol answer (#3407)', answer.text, budget.maxOutputChars);
+      ?.finishDirect(label, answer.text, budget.maxOutputChars);
 
     const result = this.answerResult(cg, answer.text, answer.files);
     const files: ExploreFileEmission[] = answer.shown.map((s) => {

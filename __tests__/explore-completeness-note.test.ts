@@ -248,6 +248,9 @@ describe('fitExploreEpilogue — the note and the pointer list share what is lef
 });
 
 describe('graphcall_explore — the note follows what the render cut', () => {
+  // These are about the general path's file render; a query of names has its own answer.
+  beforeAll(() => { process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0'; });
+  afterAll(() => { delete process.env.GRAPHCALL_EXPLORE_NAMED_SIZING; });
   let dir: string;
   let cg: GraphCall;
   let handler: ToolHandler;
@@ -347,6 +350,9 @@ describe('graphcall_explore — the note follows what the render cut', () => {
 });
 
 describe('graphcall_explore — a dedup remainder folded into the back-reference is not delivered', () => {
+  // These are about the general path's file render; a query of names has its own answer.
+  beforeAll(() => { process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0'; });
+  afterAll(() => { delete process.env.GRAPHCALL_EXPLORE_NAMED_SIZING; });
   let dir: string;
   let cg: GraphCall;
   let handler: ToolHandler;

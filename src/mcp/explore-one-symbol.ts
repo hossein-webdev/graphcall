@@ -420,6 +420,8 @@ type Collected = { def: Node; refs: SymbolReferences };
 
 /** Lookups that don't depend on the caps, kept across the shrink-to-fit attempts. */
 interface Memo {
+  /** Whether a file holds config keys, whose lines are never quoted (#383). */
+  secretFiles?: Map<string, boolean>;
   holders: Map<string, SymbolReferences | null>;
   testNotes: Map<string, string>;
   callees: Map<string, CallSiteRow[]>;
@@ -460,21 +462,54 @@ function renderDefinition(
   shown: OneSymbolAnswer['shown'],
   files: Set<string>,
 ): void {
+  renderBody(ctx, def, refs, bodyChars, caps.members, out, shown, files);
+  renderDependents(ctx, memo, def, refs, caps, out, files);
+  renderFooter(def, refs, out, isTestSiteOf(ctx));
+}
+
+const isEntry = (s: ReferenceSite) => s.relation === 'imports' || s.relation === 'exports';
+
+function isTestSiteOf(ctx: OneSymbolContext): (s: ReferenceSite) => boolean {
+  return (s) => (s.owner ? ctx.isTest(s.owner) : isTestPath(s.filePath));
+}
+
+/** A definition's sites, split the way both halves of an answer read them. */
+function splitSites(refs: SymbolReferences, isTestSite: (s: ReferenceSite) => boolean) {
+  const production = refs.sites.filter((s) => !isTestSite(s));
+  return {
+    production,
+    // A test file's import of the name says nothing its uses don't.
+    tests: refs.sites.filter((s) => isTestSite(s) && !isEntry(s)),
+    usageSites: production.filter((s) => !isEntry(s)),
+  };
+}
+
+/** The heading and source of one definition. `refs` is null for a symbol only on the path. */
+function renderBody(
+  ctx: OneSymbolContext,
+  def: Node,
+  refs: SymbolReferences | null,
+  bodyChars: number,
+  maxMembers: number,
+  out: string[],
+  shown: OneSymbolAnswer['shown'],
+  files: Set<string>,
+  focusLines: readonly number[] = [],
+  /** One heading line, for an answer of several definitions. */
+  compact = false,
+): void {
   const cg = ctx.cg;
   files.add(def.filePath);
   const end = def.endLine ?? def.startLine;
   const span = end > def.startLine ? `${def.startLine}-${end}` : `${def.startLine}`;
 
-  const isTestSite = (s: ReferenceSite) => (s.owner ? ctx.isTest(s.owner) : isTestPath(s.filePath));
-  const isEntry = (s: ReferenceSite) => s.relation === 'imports' || s.relation === 'exports';
-  const production = refs.sites.filter((s) => !isTestSite(s));
-  // A test file's import of the name says nothing its uses don't.
-  const tests = refs.sites.filter((s) => isTestSite(s) && !isEntry(s));
-  const usageSites = production.filter((s) => !isEntry(s));
-  const usageFiles = new Set(usageSites.map((s) => s.filePath));
   const kindLabel = def.kind.replace(/_/g, ' ');
-  const off = usageSites.length + tests.length === 0 ? commentedRegistrationNote(cg, [def]) : undefined;
-  const summary = off
+  const { tests, usageSites } = splitSites(refs ?? { sites: [], unlinked: [], unlinkedTotal: 0 }, isTestSiteOf(ctx));
+  const usageFiles = new Set(usageSites.map((s) => s.filePath));
+  const off = refs && usageSites.length + tests.length === 0 ? commentedRegistrationNote(cg, [def]) : undefined;
+  const summary = !refs
+    ? 'on the call path between the named symbols'
+    : off
     ? `no active callers. ${off}`
     : usageSites.length > 0
     ? `${plural(usageSites.length, 'site')} in ${plural(usageFiles.size, 'file')} ${usageSites.length === 1 ? 'depends' : 'depend'} on it${tests.length > 0 ? `, plus ${plural(tests.length, 'site')} in tests` : ''}`
@@ -483,21 +518,18 @@ function renderDefinition(
       : refs.unlinkedTotal > 0
         ? `no reference the index could tie to it; same-named ones it could not tie to any definition are listed below`
         : 'nothing in the index refers to it';
-  let memberNames = new Set<string>();
-  if (MEMBER_CONTAINER_KINDS.has(def.kind)) {
-    try { memberNames = new Set(cg.getChildren(def.id).map((c) => c.name)); } catch { /* none */ }
-  }
-  out.push(`**\`${displayName(def)}\`** (${kindLabel}) — defined at \`${def.filePath}:${def.startLine}\`; ${summary}.`, '');
+  if (!compact) out.push(`**\`${displayName(def)}\`** (${kindLabel}) — defined at \`${def.filePath}:${def.startLine}\`; ${summary}.`, '');
 
   // The definition's source.
   const lines = ctx.readLines(def.filePath)!;
-  out.push(`**\`${def.filePath}\`** — \`${def.name}\`, line${end > def.startLine ? 's' : ''} ${span}`, '');
+  const what = compact ? `\`${displayName(def)}\` (${kindLabel}${refs ? '' : ', on the path'}), ` : `\`${def.name}\`, `;
+  out.push(`**\`${def.filePath}\`** — ${what}line${end > def.startLine ? 's' : ''} ${span}`, '');
   // SECURITY (#383): a config key's line, and the lines that use it, carry
   // values (`key = secret`, `env('X', 'sk_…')`): places are listed, text is not.
   const bare = isConfigLeafNode(def);
   const body = bare
     ? { text: def.signature ?? def.name, note: null, cut: false, shownFrom: 1, shownTo: 0 }
-    : definitionSource(ctx, def, lines, bodyChars, caps.members);
+    : definitionSource(ctx, def, lines, bodyChars, maxMembers, focusLines);
   out.push('```' + (def.language || ''), body.text, '```');
   if (body.note) out.push(body.note);
   out.push('');
@@ -506,6 +538,26 @@ function renderDefinition(
   }
   if (body.shownTo >= body.shownFrom) {
     shown.push({ filePath: def.filePath, start: body.shownFrom, end: body.shownTo, chars: body.text.length });
+  }
+
+}
+
+/** Everything that depends on a definition, and what it calls: one line each. */
+function renderDependents(
+  ctx: OneSymbolContext,
+  memo: Memo,
+  def: Node,
+  refs: SymbolReferences,
+  caps: Caps,
+  out: string[],
+  files: Set<string>,
+): void {
+  const cg = ctx.cg;
+  const { production, tests, usageSites } = splitSites(refs, isTestSiteOf(ctx));
+  const bare = isConfigLeafNode(def);
+  let memberNames = new Set<string>();
+  if (MEMBER_CONTAINER_KINDS.has(def.kind)) {
+    try { memberNames = new Set(cg.getChildren(def.id).map((c) => c.name)); } catch { /* none */ }
   }
 
   // Production sites, by relation.
@@ -519,7 +571,7 @@ function renderDefinition(
     out.push(`**${RELATION_TITLE[relation]}** (${plural(total, 'site')}, ${plural(groupFiles, 'file')})`);
     for (const site of group) {
       files.add(site.filePath);
-      out.push(`- ${siteLine(ctx, site, bare)}${redefinedNote(cg, site, memberNames)}`);
+      out.push(`- ${siteLine(ctx, site, bare || holdsSecrets(ctx, memo, site.filePath))}${redefinedNote(cg, site, memberNames)}`);
       if (holders < caps.holders && site.owner && HOLDER_KINDS.has(site.owner.kind) && site.owner.id !== def.id) {
         const next = holderLine(ctx, memo, site.owner, caps.holderSites, files);
         if (next) { out.push(`  - ${next}`); holders++; }
@@ -599,14 +651,36 @@ function renderDefinition(
       memo.callees.set(def.id, callees);
     }
     if (callees.length > 0) {
-      const shownCallees = callees.slice(0, caps.callees).map((r) => {
+      out.push('**Calls**', ...callees.slice(0, caps.callees).map((r) => {
         const synth = ctx.synthNote(r.edges[0]!);
-        return `\`${displayName(r.node)}\` (\`${r.node.filePath}:${r.node.startLine}\`)${synth ? ` [${synth}]` : ''}`;
-      });
-      out.push(`**Calls** ${shownCallees.join(', ')}${callees.length > caps.callees ? `, +${callees.length - caps.callees} more` : ''}`, '');
+        return `- ${relatedLine(r.node)}${synth ? ` [${synth}]` : ''}`;
+      }));
+      if (callees.length > caps.callees) out.push(`- +${callees.length - caps.callees} more`);
+      out.push('');
     }
   }
 
+}
+
+/** `name` `signature` — `file:line`: a related symbol without its source. */
+function relatedLine(node: Node): string {
+  const signature = node.signature && !isConfigLeafNode(node) ? node.signature.replace(/\s+/g, ' ') : '';
+  const cut = signature.length > 140 ? `${signature.slice(0, 139)}…` : signature;
+  return `\`${displayName(node)}\`${cut ? ` ${inlineCode(cut)}` : ''} (\`${node.filePath}:${node.startLine}\`)`;
+}
+
+function holdsSecrets(ctx: OneSymbolContext, memo: Memo, filePath: string): boolean {
+  const held = (memo.secretFiles ??= new Map());
+  let secret = held.get(filePath);
+  if (secret === undefined) {
+    try { secret = ctx.cg.getNodesInFile(filePath).some(isConfigLeafNode); } catch { secret = true; }
+    held.set(filePath, secret);
+  }
+  return secret;
+}
+
+function renderFooter(def: Node, refs: SymbolReferences, out: string[], isTestSite: (s: ReferenceSite) => boolean): void {
+  const { tests, usageSites } = splitSites(refs, isTestSite);
   const total = usageSites.length + tests.length;
   const unlinkedPart = refs.unlinkedTotal > 0 ? ', plus the same-named references it could not tie to a definition' : '';
   out.push(total === 0 && refs.unlinkedTotal === 0
@@ -715,6 +789,7 @@ function definitionSource(
   lines: readonly string[],
   budget: number,
   maxMembers: number,
+  focusLines: readonly number[] = [],
 ): { text: string; note: string | null; cut: boolean; shownFrom: number; shownTo: number } {
   const end = Math.min(def.endLine ?? def.startLine, lines.length);
   const start = Math.max(1, Math.min(def.startLine, end));
@@ -749,15 +824,152 @@ function definitionSource(
     }
   }
   // A long body: as many lines as fit, then — inside the block, where the
-  // body stops — the explore query that returns the rest.
+  // body stops — the explore query that returns the rest. Lines where it calls
+  // another symbol of the answer (`focusLines`) keep a window of their own.
+  const rowSize = (ln: number) => `${ln}\t${lines[ln - 1] ?? ''}`.length + 1;
+  const focus = focusLines.filter((l) => l > start && l <= end).sort((a, b) => a - b);
+  const headBudget = focus.length > 0 ? budget * 0.65 : budget;
   let to = start;
   let size = 0;
   for (let ln = start; ln <= end; ln++) {
-    const row = `${ln}\t${lines[ln - 1] ?? ''}`.length + 1;
-    if (size + row > budget && ln > start) break;
-    size += row;
+    if (size + rowSize(ln) > headBudget && ln > start) break;
+    size += rowSize(ln);
     to = ln;
   }
-  const rest = to < end ? ctx.elidedNote(def.filePath, def.name, to + 1, end) : '';
-  return { text: numbered(start, to) + rest, note: null, cut: to < end, shownFrom: start, shownTo: to };
+  const blocks = [numbered(start, to)];
+  let last = to;
+  for (const line of focus) {
+    const from = Math.max(last + 1, line - 3);
+    const until = Math.min(end, line + 3);
+    if (from > until) continue;
+    let cost = 0;
+    for (let ln = from; ln <= until; ln++) cost += rowSize(ln);
+    if (size + cost > budget) break;
+    size += cost;
+    if (from > last + 1) blocks.push(ctx.elidedNote(def.filePath, def.name, last + 1, from - 1).replace(/^\n/, ''));
+    blocks.push(numbered(from, until));
+    last = until;
+  }
+  const rest = last < end ? ctx.elidedNote(def.filePath, def.name, last + 1, end) : '';
+  return { text: blocks.join('\n') + rest, note: null, cut: to < end, shownFrom: start, shownTo: to };
+}
+
+/** A body given less than this, and not all of it, is listed instead of shown. */
+const MIN_BODY_CHARS = 300;
+/** Room set aside around a body for its fence and, when cut, the note saying so. */
+const CUT_NOTE_CHARS = 100;
+/** What callers and callees keep when a named body has to be cut anyway. */
+const DEPENDENTS_FLOOR_CHARS = 1200;
+
+/**
+ * The answer for a query that names several symbols: every named definition,
+ * whole when it fits, then each one's callers and callees as one line each.
+ *
+ * Short bodies are funded first, so a long function named beside two short ones
+ * is the one that gets cut; one that gets no room at all is listed with its
+ * signature and line range, and said to be. `bridges` are symbols on the call
+ * path between the named ones: their source is part of the flow asked about.
+ * Null when a file changed on disk since indexing.
+ */
+export function renderNamedAnswer(
+  ctx: OneSymbolContext,
+  defs: readonly Node[],
+  bridges: readonly Node[],
+): OneSymbolAnswer | null {
+  const all = [...defs, ...bridges];
+  if (all.some((d) => ctx.readLines(d.filePath) === null)) return null;
+  const refs = new Map(defs.map((def) => [def.id, collectReferenceSites(ctx.cg, def, {
+    readLines: ctx.readLines,
+    unlinkedLimit: FULL_CAPS.unlinked,
+    maxScannedFiles: 200,
+  })]));
+  const ids = new Set(all.map((d) => d.id));
+  const focus = new Map(all.map((def) => [def.id, ctx.cg.getOutgoingEdges(def.id)
+    .filter((e) => e.target !== def.id && ids.has(e.target) && typeof e.line === 'number')
+    .map((e) => e.line!)]));
+  const sizes = all.map((def) => {
+    const lines = ctx.readLines(def.filePath)!;
+    let size = 0;
+    for (let ln = def.startLine; ln <= Math.min(def.endLine ?? def.startLine, lines.length); ln++) {
+      size += `${ln}\t${lines[ln - 1] ?? ''}`.length + 1;
+    }
+    return size;
+  });
+  const memo: Memo = { holders: new Map(), testNotes: new Map(), callees: new Map() };
+
+  // `listed`: how many definitions get their callers and callees.
+  const compose = (caps: Caps, budgets: readonly number[], listed = defs.length): OneSymbolAnswer => {
+    const out: string[] = [];
+    const shown: OneSymbolAnswer['shown'] = [];
+    const files = new Set<string>();
+    all.forEach((def, i) => {
+      const own = refs.get(def.id) ?? null;
+      const end = def.endLine ?? def.startLine;
+      const within = shown.find((s) => s.filePath === def.filePath && s.start <= def.startLine && end <= s.end);
+      if (within) {
+        out.push(`**\`${displayName(def)}\`** — in the block above (\`${def.filePath}:${def.startLine}-${end}\`).`, '');
+      } else if (budgets[i]! < Math.min(MIN_BODY_CHARS, sizes[i]!)) {
+        files.add(def.filePath);
+        out.push(`- ${relatedLine(def)} — body not shown (${end - def.startLine + 1} lines); graphcall_explore \`${def.filePath}:${def.startLine}-${end}\` returns it.`, '');
+      } else {
+        renderBody(ctx, def, own, budgets[i]!, caps.members, out, shown, files, focus.get(def.id), all.length > 1);
+      }
+    });
+    for (const def of defs.slice(0, listed)) {
+      const own = refs.get(def.id)!;
+      const section: string[] = [];
+      renderDependents(ctx, memo, def, own, caps, section, files);
+      if (section.length === 0) continue;
+      out.push(`**Around \`${displayName(def)}\`** (\`${def.filePath}:${def.startLine}\`)`, '', ...section);
+    }
+    if (listed > 0 && listed < defs.length) {
+      out.push(`> Callers and callees of ${defs.slice(listed).map((d) => `\`${d.name}\``).join(', ')} did not fit: graphcall_explore one of these names alone for them.`);
+    }
+    return { text: out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd(), shown, files: [...files] };
+  };
+
+  const max = ctx.maxChars;
+  const none = all.map(() => 0);
+  const whole = sizes.reduce((sum, size) => sum + size + CUT_NOTE_CHARS, 0);
+  let caps = defs.length > 1 ? halve(FULL_CAPS) : FULL_CAPS;
+  let head = 0;
+  let rest = 0;
+  // Shorter lists first: what depends on a definition never costs its source.
+  for (let shrunk = 0; ; shrunk++) {
+    head = compose(caps, none, 0).text.length;
+    rest = compose(caps, none).text.length - head;
+    if (shrunk >= 3 || head + rest + whole <= max) break;
+    caps = halve(caps);
+  }
+  // When the bodies fit, the lists take what is left; when one has to be cut
+  // whatever happens, the lists keep a few lines.
+  const kept = head + whole <= max ? Math.min(rest, max - head - whole) : Math.min(rest, DEPENDENTS_FLOOR_CHARS);
+  let room = max - head - kept;
+  for (let attempt = 0; ; attempt++) {
+    // Shared out smallest first, so every short body is whole before a long one is cut.
+    const budgets = all.map(() => 0);
+    let left = room;
+    [...sizes.keys()].sort((a, b) => sizes[a]! - sizes[b]!).forEach((i, done) => {
+      const share = Math.floor(left / (all.length - done)) - CUT_NOTE_CHARS;
+      budgets[i] = Math.max(0, Math.min(sizes[i]!, share));
+      left -= budgets[i]! + CUT_NOTE_CHARS;
+    });
+    const over = compose(caps, budgets, 0).text.length - max;
+    if (over > 0 && attempt < 3) {
+      room -= over;
+      continue;
+    }
+    // Bodies come first: what doesn't fit is whole lists, and they are named.
+    let answer = compose(caps, budgets);
+    for (let listed = defs.length - 1; listed > 0 && answer.text.length > max; listed--) {
+      answer = compose(caps, budgets, listed);
+    }
+    if (answer.text.length > max) {
+      const note = `\n\n> Callers and callees did not fit: graphcall_explore one name alone for them.`;
+      answer = compose(caps, budgets, 0);
+      if (answer.text.length + note.length <= max) answer.text += note;
+      else if (answer.text.length > max) answer.text = cutAtLine(answer.text, max);
+    }
+    return answer;
+  }
 }

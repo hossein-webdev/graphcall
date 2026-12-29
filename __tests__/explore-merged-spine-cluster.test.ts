@@ -36,6 +36,9 @@ import GraphCall from '../src/index';
 import { ToolHandler } from '../src/mcp/tools';
 import type { ExploreDiagnosticReport } from '../src/mcp/explore-diagnostics';
 
+// These test the general path's file allocator; a query of names has its own answer.
+process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0';
+
 // ── Fixture generators ───────────────────────────────────────────────────────
 
 /**
