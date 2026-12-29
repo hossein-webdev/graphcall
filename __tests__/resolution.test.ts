@@ -63,7 +63,7 @@ describe('Resolution Module', () => {
     expect(result.isError).toBeUndefined();
     const text = result.content[0]!.text!;
     expect(text).toContain('Flow');
-    expect(text).toMatch(/use_it[^\n]*get_version[^\n]*helper/);
+    expect(text).toMatch(/1\. use_it[\s\S]*2\. get_version[\s\S]*3\. helper/);
 
   });
 

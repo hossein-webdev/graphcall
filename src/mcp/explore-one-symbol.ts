@@ -142,6 +142,26 @@ export function writtenNameQuery(query: string): string | null {
   return name;
 }
 
+/** A query that asks a question, rather than listing names. */
+const SENTENCE = /(?:^|\s)(?:how|what|where|who|which|why|when|does|is|are)\s/i;
+
+/** A word no sentence writes by accident: `a_b`, `camelCase`, `a::b` (`iOS` and `GitHub` are none). */
+const IDENTIFIER = /[\p{L}\p{N}]_[\p{L}\p{N}]|^\p{Ll}{2,}[\p{L}\p{N}]*\p{Lu}\p{Ll}|::/u;
+
+/**
+ * The identifiers of a sentence that holds no other code the index defines
+ * (`which callbacks hang on the order_lost hook`), or null. When the index has
+ * none of them, the sentence asks about something it does not hold.
+ */
+export function sentenceNames(cg: GraphCall, query: string): string[] | null {
+  const tokens = queryNameTokens(query);
+  const names = tokens.filter((token) => IDENTIFIER.test(token));
+  if (names.length === 0 || !SENTENCE.test(query)) return null;
+  const other = tokens.some((token) => !names.includes(token)
+    && (WRITTEN_AS_CODE.test(token) || CODE_ONLY.test(token)) && cg.getNodesByName(token).length > 0);
+  return other ? null : names;
+}
+
 /**
  * `AcmeLinkService unlink`, in either order and with question words beside:
  * one type and one member of it name that member. Null for any other query.
@@ -267,7 +287,8 @@ const MAX_STRAY_WORDS = 2;
  * `renderPanel shortcode`, `noSuchName sendRoute`: one name only code writes
  * (`a_b`, `camelCase`, `a.b`), and beside it code names the index lacks or a
  * plain word or two. They ask about that name. A plain word the index defines
- * is asked about too. Null for any other query, and for a code name the index
+ * is asked about too, unless the query is a question (`how does submitOrder
+ * reach transition`), which the general path answers. Null for any other query, and for a code name the index
  * has but not as one to three definitions.
  */
 export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: string) => boolean): LoneName | null {
@@ -287,11 +308,29 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
   let stray = 0;
   for (const word of words) {
     const found = oneSymbolDefinitions(cg, word);
-    if (found) { names.push(word); defs.push(...found); }
+    if (found && !SENTENCE.test(query)) { names.push(word); defs.push(...found); }
     else if (cg.getNodesByName(word).length > 0) return null;
     else stray++;
   }
   return missing.length + stray + names.length > 1 ? { names, defs, missing } : null;
+}
+
+/** The node the index keeps for a hook's name (`do_action('x')`, `add_action('x', …)`). */
+export const isHookNode = (node: Node): boolean => node.signature?.startsWith('WordPress hook ') === true;
+
+/** Words that ask what a hook runs. */
+const HOOK_WORDS = /^(?:call-?backs?|listen\w*|hook(?:s|ed)?|handlers?|subscribers?|hang\w*|attached|registered)$/i;
+
+/**
+ * `which callbacks are hooked on order_failed`: a question whose only code name
+ * is a hook's asks about that hook, whatever other words it holds.
+ */
+export function hookQuestion(cg: GraphCall, query: string): { name: string; defs: Node[] } | null {
+  const tokens = queryNameTokens(query);
+  const code = tokens.filter((token) => CODE_ONLY.test(token));
+  if (code.length !== 1 || !tokens.some((token) => HOOK_WORDS.test(token))) return null;
+  const defs = cg.getNodesByName(code[0]!).filter(isHookNode);
+  return defs.length > 0 ? { name: code[0]!, defs: defs.slice(0, MAX_ONE_SYMBOL_DEFINITIONS) } : null;
 }
 
 /** Node kinds that are a definition a one-symbol answer can be about. */
@@ -410,6 +449,7 @@ const DOUBLE_COLON_LANGUAGES = new Set(['rust', 'cpp', 'c', 'php', 'perl']);
 
 /** `BaseModelAdmin.to_field_allowed` — a symbol the way its language spells a member path. */
 export function displayName(node: Node): string {
+  if (isHookNode(node)) return node.name;
   const q = node.qualifiedName || node.name;
   return DOUBLE_COLON_LANGUAGES.has(node.language) ? q : q.replace(/::/g, '.');
 }
@@ -585,7 +625,7 @@ function renderBody(
   const end = def.endLine ?? def.startLine;
   const span = end > def.startLine ? `${def.startLine}-${end}` : `${def.startLine}`;
 
-  const kindLabel = def.kind.replace(/_/g, ' ');
+  const kindLabel = isHookNode(def) ? 'WordPress hook' : def.kind.replace(/_/g, ' ');
   const { tests, usageSites } = splitSites(refs ?? { sites: [], unlinked: [], unlinkedTotal: 0 }, isTestSiteOf(ctx));
   const usageFiles = new Set(usageSites.map((s) => s.filePath));
   const off = refs && usageSites.length + tests.length === 0 ? commentedRegistrationNote(cg, [def]) : undefined;
@@ -602,10 +642,15 @@ function renderBody(
         : 'nothing in the index refers to it';
   if (!compact) out.push(`**\`${displayName(def)}\`** (${kindLabel}) — defined at \`${def.filePath}:${def.startLine}\`; ${summary}.`, '');
 
+  // A hook has no source of its own: the lines that fire it and listen are below.
+  if (isHookNode(def)) return;
+
   // The definition's source.
   const lines = ctx.readLines(def.filePath)!;
   const what = compact ? `\`${displayName(def)}\` (${kindLabel}${refs ? '' : ', on the path'}), ` : `\`${def.name}\`, `;
-  out.push(`**\`${def.filePath}\`** — ${what}line${end > def.startLine ? 's' : ''} ${span}`, '');
+  // Several definitions have no summary line; a switched-off one still says so.
+  const switchedOff = compact && off ? ` — no active callers. ${off}` : '';
+  out.push(`**\`${def.filePath}\`** — ${what}line${end > def.startLine ? 's' : ''} ${span}${switchedOff}`, '');
   // SECURITY (#383): a config key's line, and the lines that use it, carry
   // values (`key = secret`, `env('X', 'sk_…')`): places are listed, text is not.
   const bare = isConfigLeafNode(def);
@@ -643,14 +688,32 @@ function renderDependents(
     try { memberNames = new Set(cg.getChildren(def.id).map((c) => c.name)); } catch { /* none */ }
   }
 
+  // A hook's listeners first: they are what naming the hook asks about.
+  const listens = (s: ReferenceSite) => s.edge?.metadata?.access === 'listens to';
+  const listening = usageSites.filter(listens);
+  if (listening.length > 0) {
+    out.push(`**Listeners** (${listening.length})`);
+    for (const site of listening.slice(0, caps.sites)) {
+      files.add(site.filePath);
+      const who = site.owner && site.owner.kind !== 'file' ? `${relatedLine(site.owner)}, registered at ` : '';
+      out.push(`- ${who}\`${site.filePath}:${site.line}\``);
+    }
+    if (listening.length > caps.sites) {
+      cut = true;
+      out.push(`- +${listening.length - caps.sites} more`);
+    }
+    out.push('');
+  }
+
   // Production sites, by relation.
-  const listed = usageSites.slice(0, caps.sites);
+  const sited = usageSites.filter((s) => !listens(s));
+  const listed = sited.slice(0, caps.sites);
   let holders = 0;
   for (const relation of ['extends', 'implements', 'overrides', 'instantiates', 'calls', 'uses'] as const) {
     const group = listed.filter((s) => s.relation === relation);
     if (group.length === 0) continue;
-    const total = usageSites.filter((s) => s.relation === relation).length;
-    const groupFiles = new Set(usageSites.filter((s) => s.relation === relation).map((s) => s.filePath)).size;
+    const total = sited.filter((s) => s.relation === relation).length;
+    const groupFiles = new Set(sited.filter((s) => s.relation === relation).map((s) => s.filePath)).size;
     out.push(`**${RELATION_TITLE[relation]}** (${plural(total, 'site')}, ${plural(groupFiles, 'file')})`);
     for (const site of group) {
       files.add(site.filePath);
@@ -662,9 +725,9 @@ function renderDependents(
     }
     out.push('');
   }
-  if (usageSites.length > listed.length) {
+  if (sited.length > listed.length) {
     cut = true;
-    const rest = usageSites.slice(listed.length);
+    const rest = sited.slice(listed.length);
     const byFile = countByFile(rest);
     out.push(`+${plural(rest.length, 'more site')} in ${plural(byFile.size, 'file')}: ${[...byFile].slice(0, 12).map(([f, n]) => `\`${f}\` (${n})`).join(', ')}${byFile.size > 12 ? ', …' : ''}`, '');
   }

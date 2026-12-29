@@ -885,9 +885,9 @@ describe('Function-as-value capture (#756)', () => {
       });
       expect(response.isError).not.toBe(true);
       const text = response.content?.[0]?.text ?? '';
-      expect(text).toMatch(/`fetch`.*2 callers in `consumer.py`/);
-      expect(text).toContain('via_callback(method)');
-      expect(text).toContain('pool.submit(self.store.fetch, ids)');
+      // Both callers of `fetch`, each at its line.
+      expect(text).toContain('`Consumer.direct` — `consumer.py:9`');
+      expect(text).toContain('`Consumer.via_callback` — `consumer.py:12`: `return pool.submit(self.store.fetch, ids)`');
     } finally {
       cg.destroy();
     }
