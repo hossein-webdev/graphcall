@@ -8126,7 +8126,8 @@ export class TreeSitterExtractor {
   }
 
   /**
-   * The property a CommonJS export assignment binds a function to —
+   * The property a CommonJS export or browser-global assignment binds a
+   * function to — `window.NAME = <node>` / `globalThis.NAME = <node>`, or
    * `exports.NAME = <node>` or `module.exports.NAME = <node>`, or the same
    * with the name in quotes, `exports["NAME"] = <node>` — or null for any
    * other assignment. JS-family only; the node must be the assignment's whole
@@ -8148,7 +8149,7 @@ export class TreeSitterExtractor {
     const object = getChildByField(left, 'object');
     if (!object) return null;
     const objectText = getNodeText(object, this.source);
-    if (objectText !== 'exports' && objectText !== 'module.exports') return null;
+    if (!['exports', 'module.exports', 'window', 'globalThis'].includes(objectText)) return null;
     if (left.type === 'subscript_expression') return quotedIdentifier(getChildByField(left, 'index'), this.source);
     const property = getChildByField(left, 'property');
     if (!property || property.type !== 'property_identifier') return null;
