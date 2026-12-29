@@ -1,6 +1,8 @@
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 1 << 28 });
 const rename = s => s
+  // the two escaped spellings upstream's installer tests use
+  .replace(/codegr(\\+u0061)ph/g, 'graphc$1ll').replace(/code(\$\{BS\}u0067)raph/g, () => 'graph${BS}u0063all')
   .replace(/CodeGraph/g, 'GraphCall').replace(/Codegraph/g, 'Graphcall')
   .replace(/codeGraph/g, 'graphCall').replace(/codegraph/g, 'graphcall')
   .replace(/CODEGRAPH/g, 'GRAPHCALL').replace(/CODE_GRAPH/g, 'GRAPH_CALL');
