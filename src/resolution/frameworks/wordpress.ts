@@ -247,8 +247,8 @@ export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${n
 /**
  * One node per literal hook name, in the first file that fires or schedules it,
  * else the first that registers on it, else the first that only names it; a test
- * file's line only when no other has one. A hook only registered on, and sharing its name
- * with a function or class (core's `init`), gets none: the two would read as one.
+ * file's line only when no other has one. A hook sharing its name with a function
+ * (core's `init`) has its own node beside it, and no edge reaches the function.
  */
 function hookNodes(context: ResolutionContext): Node[] {
   type Place = { file: string; line: number };
@@ -275,12 +275,6 @@ function hookNodes(context: ResolutionContext): Node[] {
   }
   // Later entries win.
   const places = new Map([tests, own].flatMap((t) => [...t.named, ...t.registered, ...t.fired]));
-  const real = (name: string): boolean => [own, tests].some((t) => t.fired.has(name) || t.named.has(name));
-  for (const name of places.keys()) {
-    if (!real(name) && context.getNodesByName(name).some((n) => n.kind === 'function' || n.kind === 'method' || n.kind === 'class')) {
-      places.delete(name);
-    }
-  }
   const now = Date.now();
   return [...places].map(([name, { file, line }]): Node => ({
     id: hookNodeId(name),

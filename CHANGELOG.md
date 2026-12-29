@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- A WordPress hook named like one of your functions or methods, such as `init` or `body_class`, now has its own entry listing its listeners; no link is made to the function. Run `graphcall index` to pick this up.
 - A WordPress hook is now listed on your plugin's own `add_action`, `do_action` or `wp_schedule_event` line rather than on a test file that only names it. Run `graphcall index` to pick this up.
 - A `keyMethods` entry in `graphcall.json` now also counts calls on a typed or injected variable, such as `$settings->get('foo_key')`. Keys only, never values. Run `graphcall index` to pick this up.
 - Laravel global and group middleware and jobs built with `new` for `Bus::chain` or `Bus::batch` now reach `handle`, and a job dispatched twice in one function shows both call sites. Run `graphcall index` to pick this up.

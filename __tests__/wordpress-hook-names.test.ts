@@ -40,8 +40,10 @@ add_filter('acme_panel_tabs', 'acme_named_tab');
       'listens to acme_named_tab',
       'listens to extra.php',
     ]);
-    // A core hook only registered on, sharing a function's name, gets no node.
-    expect(cg.getNodesByName('init').map((n) => n.kind)).toEqual(['function']);
+    // A core hook sharing a function's name has its own node, and the function gains no caller.
+    expect(around(cg, 'init')).toEqual(['listens to tabs.php']);
+    const fn = cg.getNodesByName('init').find((n) => n.kind === 'function')!;
+    expect(cg.getCallers(fn.id)).toEqual([]);
     expect(around(cg, 'plugins_loaded')).toEqual(['listens to acme_render_tabs']);
     // Name matching must not treat a hook node as the definition of a symbol.
     expect(cg.searchNodes('acme_panel_tabs').map((r) => r.node.name)).toContain('acme_panel_tabs');
@@ -64,6 +66,41 @@ function acme_render_tabs_again() { return apply_filters('acme_panel_tabs', []);
     // The node moves to a file that still registers on the hook.
     expect(cg.getNodesByName('acme_panel_tabs').map((n) => n.filePath)).toEqual(['extra.php']);
     expect(around(cg, 'acme_panel_tabs')).toEqual(['listens to acme_add_tabs', 'listens to acme_named_tab', 'listens to extra.php']);
+    cg.close();
+  });
+
+  it('leaves a call of the function on the function when a hook shares its name', async () => {
+    fx.write('a-hooks.php', `<?php
+add_action('init', 'acme_boot');
+add_filter('body_class', 'acme_boot');
+function acme_boot() {}
+`);
+    fx.write('z-lib.php', `<?php
+class Acme_Page { public function body_class() { return ''; } }
+function init() {}
+function acme_start(Acme_Page $page) { init(); $page->body_class(); }
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const callers = (name: string, kind: string): string[] => {
+      const node = cg.getNodesByName(name).find((n) => n.kind === kind)!;
+      return cg.getCallers(node.id).map((c) => c.node.name).sort();
+    };
+    const check = (): void => {
+      expect(callers('init', 'function')).toEqual(['acme_start']);
+      expect(callers('body_class', 'method')).toEqual(['acme_start']);
+      expect(callers('init', 'constant')).toEqual(['acme_boot']);
+      expect(callers('body_class', 'constant')).toEqual(['acme_boot']);
+    };
+    check();
+    fx.write('z-lib.php', `<?php
+// moved
+class Acme_Page { public function body_class() { return ''; } }
+function init() {}
+function acme_start(Acme_Page $page) { init(); $page->body_class(); }
+`);
+    await cg.sync();
+    check();
     cg.close();
   });
 
