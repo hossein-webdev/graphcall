@@ -305,8 +305,25 @@ function phpBraceOffsetsAsBrackets(source: string): string {
   return out ? out.join('') : source;
 }
 
+/** What only PHP code starts with, once the leading comments are passed; markup starts with `<`. */
+const PHP_STATEMENT = /(?:namespace\s+[\w\\]+\s*[;{]|use\s+[\w\\]+\\|declare\s*\(\s*strict_types|(?:(?:abstract|final)\s+)?(?:class|trait|interface)\s+\w+[^<;{]*\{|function\s+&?\w+\s*\(|\$\w+\s*(?:=|\[|->)|(?:if\s*\(\s*!\s*)?defined\s*\(|(?:require|include)(?:_once)?\b|add_(?:action|filter)\s*\()/y;
+const LEADING = /\uFEFF|\s+|\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//y;
+
+/**
+ * A file of PHP whose `<?php` was left out gives no symbols, the grammar reading
+ * it all as markup. One with no `<?` anywhere that opens with a PHP statement is
+ * given the tag on its first line, so every line number holds.
+ */
+function phpWithOpenTag(source: string): string {
+  if (source.includes('<?')) return source;
+  let at = 0;
+  for (LEADING.lastIndex = 0; LEADING.test(source); ) at = LEADING.lastIndex;
+  PHP_STATEMENT.lastIndex = at;
+  return PHP_STATEMENT.test(source) ? `<?php ${source.replace(/^\uFEFF/, '')}` : source;
+}
+
 export const phpExtractor: LanguageExtractor = {
-  preParse: phpBraceOffsetsAsBrackets,
+  preParse: (source) => phpBraceOffsetsAsBrackets(phpWithOpenTag(source)),
   functionTypes: ['function_definition'],
   classTypes: ['class_declaration', 'trait_declaration'],
   methodTypes: ['method_declaration'],
