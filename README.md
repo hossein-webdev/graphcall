@@ -51,6 +51,8 @@ WordPress code mostly connects through strings, which leaves functions looking u
 | `action: 'demo_save'` in JavaScript | the request to the `wp_ajax_demo_save` handler |
 | `register_rest_route(...)` | the route to its callbacks, and `fetch` / `apiFetch` calls to the route |
 | `get_template_part`, `wc_get_template` | the call to the template file |
+| `$widgets_manager->register(new My_Widget())` | the registration to the widget's `register_controls` and `render` |
+| `$this->add_control('x', ...)` in an Elementor widget | the method adding it, and every `get_settings_for_display()['x']` read, to the control `x` |
 | `get_option('x')`, `update_post_meta($id, 'x', ...)`, `set_transient('x', ...)` | each function to the key `x`, as a read or a write |
 
 `graphcall wp-report` lists candidates to check: unused functions, your own hooks that are registered but never fired (or fired with no listener), and REST routes anyone can call.

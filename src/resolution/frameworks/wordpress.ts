@@ -9,6 +9,9 @@
  * `get_option('x')`, `update_post_meta($id, 'x', …)`, `set_transient('x', …)` →
  * a node named after the key, which the synthesizer links its readers and
  * writers to.
+ *
+ * An Elementor `$this->add_control('x', …)` → a node named after the control,
+ * which the synthesizer links its `get_settings_for_display()['x']` readers to.
  */
 
 import type { Node } from '../../types';
@@ -122,11 +125,11 @@ export function restRoutes(safe: string): RestRoute[] {
   return out;
 }
 
-export type DataAccess = 'reads' | 'writes';
+export type DataAccess = 'defines' | 'reads' | 'writes';
 
 export interface DataUse {
   line: number;
-  /** `option`, `post meta`, `site transient`, … */
+  /** `option`, `post meta`, `site transient`, …, or `control <class>`. */
   store: string;
   key: string;
   access: DataAccess;
@@ -156,6 +159,22 @@ export function dataUses(safe: string): DataUse[] {
   return out;
 }
 
+/** `add_group_control` and a repeater's own `add_control` name no top-level setting. */
+const CONTROL = /\$this\s*->\s*add_(?:responsive_)?control\s*\(/g;
+
+/** Every Elementor control `safe` adds by a literal id, scoped to the class adding it. */
+export function controlUses(safe: string): DataUse[] {
+  const out: DataUse[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  const classes = [...safe.matchAll(/^\s*(?:(?:final|abstract)\s+)?(?:class|trait)\s+(\w+)/gm)];
+  for (const m of safe.matchAll(CONTROL)) {
+    const key = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+    const cls = classes.filter((c) => c.index < m.index).pop()?.[1];
+    if (key && cls) out.push({ line: lineOf(m.index), store: `control ${cls}`, key, access: 'defines' });
+  }
+  return out;
+}
+
 /** Ids of the key nodes. Name matching never lands on one (see `resolution/index.ts`). */
 export const DATA_NODE_PREFIX = 'wp-data:';
 
@@ -165,7 +184,7 @@ export const dataNodeId = (filePath: string, store: string, key: string): string
 
 function dataNodes(filePath: string, safe: string, now: number): Node[] {
   const nodes = new Map<string, Node>();
-  for (const { line, store, key } of dataUses(safe)) {
+  for (const { line, store, key } of [...dataUses(safe), ...controlUses(safe)]) {
     const id = dataNodeId(filePath, store, key);
     if (nodes.has(id)) continue;
     nodes.set(id, {
@@ -173,7 +192,7 @@ function dataNodes(filePath: string, safe: string, now: number): Node[] {
       kind: 'constant',
       name: key,
       qualifiedName: `${filePath}::${store}:${key}`,
-      signature: `WordPress ${store} key '${key}'`,
+      signature: store.startsWith('control ') ? `Elementor control '${key}' in ${store.slice(8)}` : `WordPress ${store} key '${key}'`,
       filePath,
       startLine: line,
       endLine: line,
@@ -187,7 +206,7 @@ function dataNodes(filePath: string, safe: string, now: number): Node[] {
 }
 
 /** What a file must contain to be worth reading for keys. */
-export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(/;
+export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|add_(?:responsive_)?control\s*\(/;
 
 export const wordpressResolver: FrameworkResolver = {
   name: 'wordpress',
@@ -196,7 +215,7 @@ export const wordpressResolver: FrameworkResolver = {
   detect(context) {
     return context.getAllFiles().some((f) => {
       const content = f.endsWith('.php') ? context.readFile(f) : null;
-      return !!content && (content.includes('register_rest_route') || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(/.test(content));
+      return !!content && (content.includes('register_rest_route') || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
     });
   },
 
