@@ -5,6 +5,13 @@
  * method, `GET /wp-json/ns/v1/items/:id`. The synthesizer
  * (`wordpress-synthesizer.ts`) links each to its callbacks, and the cross-tier
  * pass links a script's request to the route.
+ *
+ * `get_option('x')`, `update_post_meta($id, 'x', …)`, `set_transient('x', …)` →
+ * a node named after the key, which the synthesizer links its readers and
+ * writers to.
+ *
+ * An Elementor `$this->add_control('x', …)` → a node named after the control,
+ * which the synthesizer links its `get_settings_for_display()['x']` readers to.
  */
 
 import type { Node } from '../../types';
@@ -60,59 +67,166 @@ const quoted = (arg: string | undefined): string | null => {
   return m ? (m[1] ?? m[2]!) : null;
 };
 
+export interface RestEndpoint {
+  line: number;
+  /** The first two arguments, as written. */
+  namespace: string;
+  route: string;
+  /** The endpoint's `key => value` pairs, as written; null when built at run time. */
+  values: Map<string, string> | null;
+}
+
+/** Every endpoint of every `register_rest_route` call in `safe` (comment-stripped PHP). */
+export function restEndpoints(safe: string): RestEndpoint[] {
+  const out: RestEndpoint[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  for (const m of safe.matchAll(/(?<![\w$>:]|function\s)register_rest_route\s*\(/g)) {
+    const [namespace = '', route = '', written] = argumentsAt(safe, m.index + m[0].length - 1) ?? [];
+    const line = lineOf(m.index);
+    const options = written ? elements(written) : null;
+    // One endpoint, or a list of them beside keys such as `schema`.
+    const endpoints = options?.filter((o) => /^(?:\[|array\s*\()/.test(o)) ?? [];
+    for (const endpoint of endpoints.length ? endpoints.map(elements) : [options]) {
+      const values = new Map<string, string>();
+      for (const item of endpoint ?? []) {
+        const pair = /^['"](\w+)['"]\s*=>\s*([\s\S]+)$/.exec(item);
+        if (pair) values.set(pair[1]!, pair[2]!);
+      }
+      // Without a callback the options are elsewhere: a variable, a merge, a spread.
+      out.push({ line, namespace, route, values: values.has('callback') ? values : null });
+    }
+  }
+  return out;
+}
+
 /**
- * Every endpoint `safe` (comment-stripped PHP) registers.
+ * The routes `safe` registers.
  * shortcut: the namespace and route must be literals; a `self::NS` constant or
  * `$this->namespace` property names no route until one is read.
  */
 export function restRoutes(safe: string): RestRoute[] {
   const out: RestRoute[] = [];
-  const lineOf = makeLineAt(safe, 1);
-  for (const m of safe.matchAll(/(?<![\w$>:]|function\s)register_rest_route\s*\(/g)) {
-    const args = argumentsAt(safe, m.index + m[0].length - 1);
-    const namespace = quoted(args?.[0]);
-    const route = quoted(args?.[1]);
-    const options = args?.[2] ? elements(args[2]) : null;
-    if (!namespace || route === null || !options) continue;
+  for (const { line, values, ...written } of restEndpoints(safe)) {
+    const namespace = quoted(written.namespace);
+    const route = quoted(written.route);
+    if (!namespace || route === null || !values) continue;
     const path = ['/wp-json', namespace, route.replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, ':$1')]
       .map((part) => part.replace(/^\/+|\/+$/g, ''))
       .filter(Boolean)
       .join('/');
-    // One endpoint, or a list of them beside keys such as `schema`.
-    const endpoints = options.filter((o) => /^(?:\[|array\s*\()/.test(o));
-    for (const endpoint of endpoints.length ? endpoints.map((e) => elements(e) ?? []) : [options]) {
-      const values = new Map<string, string>();
-      for (const item of endpoint) {
-        const pair = /^['"](\w+)['"]\s*=>\s*([\s\S]+)$/.exec(item);
-        if (pair) values.set(pair[1]!, pair[2]!);
-      }
-      if (!values.has('callback')) continue;
-      const written = values.get('methods') ?? 'GET';
-      const constant = /WP_REST_Server::(\w+)/.exec(written)?.[1];
-      const methods = constant ? METHODS[constant] ?? 'GET' : written;
-      const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
-      for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
-        out.push({ line: lineOf(m.index), method, path: `/${path}`, callbacks });
-      }
+    const asked = values.get('methods') ?? 'GET';
+    const constant = /WP_REST_Server::(\w+)/.exec(asked)?.[1];
+    const methods = constant ? METHODS[constant] ?? 'GET' : asked;
+    const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
+    for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
+      out.push({ line, method, path: `/${path}`, callbacks });
     }
   }
   return out;
 }
+
+export type DataAccess = 'defines' | 'reads' | 'writes';
+
+export interface DataUse {
+  line: number;
+  /** `option`, `post meta`, `site transient`, …, or `control <class>`. */
+  store: string;
+  key: string;
+  access: DataAccess;
+}
+
+const DATA_CALL = /(?<![\w$>:]|function\s)(get|add|update|set|delete)_(site_)?(option|transient|post_meta|user_meta|term_meta)\s*\(/g;
+
+/**
+ * Every option, meta and transient call in `safe` that names its key literally.
+ * shortcut: a key held in a constant or variable is skipped; read constants if plugins need it.
+ */
+export function dataUses(safe: string): DataUse[] {
+  const out: DataUse[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  for (const m of safe.matchAll(DATA_CALL)) {
+    const [call, verb, site, subject] = m;
+    const args = argumentsAt(safe, m.index + call.length - 1);
+    const key = quoted(args?.[subject!.endsWith('_meta') ? 1 : 0]);
+    if (!key) continue;
+    out.push({
+      line: lineOf(m.index),
+      store: `${site ? 'site ' : ''}${subject!.replace('_', ' ')}`,
+      key,
+      access: verb === 'get' ? 'reads' : 'writes',
+    });
+  }
+  return out;
+}
+
+/** `add_group_control` and a repeater's own `add_control` name no top-level setting. */
+const CONTROL = /\$this\s*->\s*add_(?:responsive_)?control\s*\(/g;
+
+/** Every Elementor control `safe` adds by a literal id, scoped to the class adding it. */
+export function controlUses(safe: string): DataUse[] {
+  const out: DataUse[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  const classes = [...safe.matchAll(/^\s*(?:(?:final|abstract)\s+)?(?:class|trait)\s+(\w+)/gm)];
+  for (const m of safe.matchAll(CONTROL)) {
+    const key = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+    const cls = classes.filter((c) => c.index < m.index).pop()?.[1];
+    if (key && cls) out.push({ line: lineOf(m.index), store: `control ${cls}`, key, access: 'defines' });
+  }
+  return out;
+}
+
+/** Ids of the key nodes. Name matching never lands on one (see `resolution/index.ts`). */
+export const DATA_NODE_PREFIX = 'wp-data:';
+
+/** One node per file and key; `callers` lists the files' definitions together. */
+export const dataNodeId = (filePath: string, store: string, key: string): string =>
+  `${DATA_NODE_PREFIX}${filePath}:${store}:${key}`;
+
+function dataNodes(filePath: string, safe: string, now: number): Node[] {
+  const nodes = new Map<string, Node>();
+  for (const { line, store, key } of [...dataUses(safe), ...controlUses(safe)]) {
+    const id = dataNodeId(filePath, store, key);
+    if (nodes.has(id)) continue;
+    nodes.set(id, {
+      id,
+      kind: 'constant',
+      name: key,
+      qualifiedName: `${filePath}::${store}:${key}`,
+      signature: store.startsWith('control ') ? `Elementor control '${key}' in ${store.slice(8)}` : `WordPress ${store} key '${key}'`,
+      filePath,
+      startLine: line,
+      endLine: line,
+      startColumn: 0,
+      endColumn: 0,
+      language: 'php',
+      updatedAt: now,
+    });
+  }
+  return [...nodes.values()];
+}
+
+/** What a file must contain to be worth reading for keys. */
+export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|add_(?:responsive_)?control\s*\(/;
 
 export const wordpressResolver: FrameworkResolver = {
   name: 'wordpress',
   languages: ['php'],
 
   detect(context) {
-    return context.getAllFiles().some((f) => f.endsWith('.php') && !!context.readFile(f)?.includes('register_rest_route'));
+    return context.getAllFiles().some((f) => {
+      const content = f.endsWith('.php') ? context.readFile(f) : null;
+      return !!content && (content.includes('register_rest_route') || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
+    });
   },
 
   resolve: () => null,
 
   extract(filePath, content) {
-    if (!content.includes('register_rest_route')) return { nodes: [], references: [] };
+    const rest = content.includes('register_rest_route');
+    if (!rest && !DATA_HINT.test(content)) return { nodes: [], references: [] };
     const now = Date.now();
-    const nodes = restRoutes(stripCommentsForRegex(content, 'php')).map(
+    const safe = stripCommentsForRegex(content, 'php');
+    const nodes = (rest ? restRoutes(safe) : []).map(
       (r): Node => ({
         id: `route:${filePath}:${r.line}:${r.method}:${r.path}`,
         kind: 'route',
@@ -127,6 +241,6 @@ export const wordpressResolver: FrameworkResolver = {
         updatedAt: now,
       }),
     );
-    return { nodes, references: [] };
+    return { nodes: nodes.concat(dataNodes(filePath, safe, now)), references: [] };
   },
 };

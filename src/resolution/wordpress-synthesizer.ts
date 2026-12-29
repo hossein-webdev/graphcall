@@ -11,6 +11,10 @@
  *    `permission_callback`.
  *  - `wp-template`: `get_template_part`, `locate_template` and
  *    `wc_get_template` → the template file.
+ *  - `wp-data`: a function that reads or writes an option, meta or transient
+ *    key → the key, with `access`. An Elementor control is such a key: the
+ *    method adding it `defines` it, a method reading the setting `reads` it.
+ *  - `wp-widget`: `->register(new X())` → X's `register_controls` and `render`.
  *
  * Only a literal name pairs; a name built at run time links nothing.
  */
@@ -20,10 +24,10 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
-import { restRoutes } from './frameworks/wordpress';
+import { DATA_HINT, controlUses, dataNodeId, dataUses, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 
-const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 /** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
 const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
 /** `action: 'x'`, `formData.append('action', 'x')`, `…?action=x`; group 1, 2 or 3 is the name. */
@@ -32,11 +36,42 @@ const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)
 const MAX_PER_NAME = 40;
 
 /** A call of a plain (not member, not declared) function; match ends on its `(`. */
-const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
-const REGISTER = callRe('add_action|add_filter');
-const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
+export const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
+export const REGISTER = callRe('add_action|add_filter');
+export const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
 
 const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
+
+const WIDGET = /->\s*(register|register_widget_type)\s*\(\s*new\s+\\?([\w\\]+)/g;
+const SETTINGS = String.raw`\$this\s*->\s*get_settings(?:_for_display)?\s*\(`;
+
+/** Each setting id a method body reads, with where. */
+function settingsRead(body: string): Array<{ key: string; index: number }> {
+  const vars = [...body.matchAll(new RegExp(String.raw`(\$\w+)\s*=\s*${SETTINGS}\s*\)\s*;`, 'g'))].map((m) => `\\${m[1]}`);
+  // `$s['id']`, `get_settings_for_display()['id']`, `get_settings_for_display('id')`; not `$s['id'] = …`.
+  const bases = [String.raw`${SETTINGS}\s*\)`, ...vars].join('|');
+  const read = new RegExp(String.raw`(?:(?:${bases})\s*\[\s*|${SETTINGS}\s*)['"]([\w-]+)['"](?!\s*\]\s*=(?!=))`, 'g');
+  return [...body.matchAll(read)].map((m) => ({ key: m[1]!, index: m.index }));
+}
+
+/** The class or trait of this file a line is written in. */
+const classAt = (nodes: readonly Node[], line: number): Node | undefined =>
+  nodes.filter((n) => (n.kind === 'class' || n.kind === 'trait') && n.startLine <= line && n.endLine >= line).pop();
+
+/** The control `key` as the class, or one it inherits from, adds it. */
+function controlOf(ctx: ResolutionContext, cls: Node, key: string): Node | null {
+  const seen = new Set<string>();
+  const level: Node[] = [cls];
+  for (const type of level) {
+    if (seen.has(type.id) || seen.size > 8) continue;
+    seen.add(type.id);
+    const id = dataNodeId(type.filePath, `control ${type.name}`, key);
+    const own = ctx.getNodesInFile(type.filePath).find((n) => n.id === id);
+    if (own) return own;
+    level.push(...(ctx.getSupertypeNodes?.(type.id) ?? []));
+  }
+  return null;
+}
 
 /** The template paths a call asks for, the preferred first; one list per template. */
 function templatesAsked(fn: string, args: string[]): string[][] {
@@ -73,7 +108,7 @@ function templateFile(files: ReadonlySet<string>, from: string, candidates: stri
 }
 
 /** The text of a string argument that is one literal with nothing interpolated; else null. */
-function literal(arg: string | undefined): string | null {
+export function literal(arg: string | undefined): string | null {
   const m = /^(?:'([^'\\$]*)'|"([^"\\$]*)")$/.exec(arg ?? '');
   return m ? (m[1] ?? m[2]!) : null;
 }
@@ -124,9 +159,7 @@ function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: n
   const method = str ? str[2]! : arr![2]!;
   let cls: Node | null | undefined;
   if (/^(?:\$this|__CLASS__|self::class|static::class)$/.test(receiver)) {
-    cls = php.nodes
-      .filter((n) => (n.kind === 'class' || n.kind === 'trait') && n.startLine <= line && n.endLine >= line)
-      .pop();
+    cls = classAt(php.nodes, line);
   } else {
     const name = receiver.replace(/::class$|['"]/g, '').split('\\').pop()!;
     cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
@@ -147,13 +180,21 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   const hooks = new Map<string, Array<{ target: Node; at: string }>>();
   const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
 
+  const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; access: Set<string> }>();
+
+  const use = (source: Node, target: Node, line: number, key: string, store: string, access: DataAccess): void => {
+    const pair = `${source.id}>${target.id}`;
+    if (!data.has(pair)) data.set(pair, { source, target, line, key, store, access: new Set() });
+    data.get(pair)!.access.add(access);
+  };
+
   let scanned = 0;
   let files: ReadonlySet<string> | undefined;
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
     if (!PHP_FILE.test(file)) continue;
     const content = ctx.readFile(file);
-    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route|_template/.test(content)) continue;
+    if (!content || !(/add_action|add_filter|do_action|apply_filters|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -165,6 +206,38 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       if (!target) continue;
       if (!hooks.has(hook)) hooks.set(hook, []);
       hooks.get(hook)!.push({ target, at: `${file}:${line}` });
+    }
+    for (const { line, store, key, access } of [...dataUses(safe), ...controlUses(safe)]) {
+      const source = sourceAt(php.nodes, line);
+      const target = php.nodes.find((n) => n.id === dataNodeId(file, store, key));
+      if (source && target) use(source, target, line, key, store, access);
+    }
+    if (safe.includes('get_settings')) {
+      const lines = safe.split('\n');
+      for (const method of php.nodes.filter((n) => n.kind === 'method')) {
+        const cls = classAt(php.nodes, method.startLine);
+        if (!cls) continue;
+        const body = lines.slice(method.startLine - 1, method.endLine).join('\n');
+        const lineOf = makeLineAt(body, method.startLine);
+        for (const { key, index } of settingsRead(body)) {
+          const target = controlOf(ctx, cls, key);
+          if (target) use(method, target, lineOf(index), key, 'control', 'reads');
+        }
+      }
+    }
+    for (const m of safe.matchAll(WIDGET)) {
+      const name = m[2]!.split('\\').pop()!;
+      const cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
+      if (!cls) continue;
+      const controls = methodOf(ctx, cls, 'register_controls') ?? methodOf(ctx, cls, '_register_controls');
+      // `->register(new X)` registers many things; a widget is the one with controls.
+      if (!controls && m[1] === 'register') continue;
+      const line = php.lineOf(m.index);
+      const source = sourceAt(php.nodes, line);
+      if (!source) continue;
+      for (const target of [controls, methodOf(ctx, cls, 'render')]) {
+        if (target) add(source, target, 'calls', line, { synthesizedBy: 'wp-widget', event: name, registeredAt: `${file}:${line}` });
+      }
     }
     for (const route of restRoutes(safe)) {
       const node = php.nodes.find(
@@ -196,6 +269,10 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       const source = sourceAt(php.nodes, line);
       if (source) dispatches.push({ hook, source, line });
     }
+  }
+
+  for (const { source, target, line, key, store, access } of data.values()) {
+    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access: [...access].sort().join(' and ') });
   }
 
   for (const { hook, source, line } of dispatches) {

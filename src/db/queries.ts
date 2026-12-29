@@ -3472,6 +3472,7 @@ export class QueryBuilder {
                     ) AS referenced
                FROM nodes n
               WHERE n.name IN (${placeholders})
+                AND n.id NOT LIKE 'wp-data:%'
            )
          GROUP BY name
            HAVING COUNT(*) > 1 AND SUM(referenced) > 0`

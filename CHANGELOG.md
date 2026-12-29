@@ -18,6 +18,9 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- Elementor widgets are followed: registering a widget links to its `register_controls` and `render` methods, and `graphcall callers` on a control ID shows the methods that add it and read its setting.
+- New `graphcall wp-report` lists WordPress things worth checking: functions nothing references, your own hooks with one side missing, and REST routes with no permission check (`--json` for the whole list).
+- WordPress option, post/user/term meta and transient keys written as plain strings are now searchable: `graphcall callers demo_last_paid` shows which functions read the key and which write it. Run `graphcall index` to pick this up.
 - `get_template_part`, `locate_template` and `wc_get_template` with a literal name now link to the template file, so changing a template shows what includes it.
 - WordPress REST endpoints are now routes: `register_rest_route` shows as `GET /wp-json/<namespace>/<route>`, linked to its `callback` and `permission_callback`, and `wp.apiFetch({ path })` or `fetch('/wp-json/…')` in your scripts link to it. The namespace and route have to be written as plain strings.
 - WordPress AJAX is followed from JavaScript to PHP: `action: 'demo_save'`, `formData.append('action', 'demo_save')` and `?action=demo_save` link to the handler of `wp_ajax_demo_save` / `wp_ajax_nopriv_demo_save`.
