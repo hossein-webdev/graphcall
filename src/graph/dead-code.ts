@@ -105,6 +105,7 @@ import type { EdgeKind, Node, NodeKind } from '../types';
 import { isTestFile } from '../search/query-utils';
 import { lexicalPathWithinRoot } from '../utils';
 import { isObjectDataMember } from '../resolution/object-members';
+import { stripCommentsForRegex } from '../resolution/strip-comments';
 
 // =============================================================================
 // Caps and defaults
@@ -221,6 +222,9 @@ const HOOK_KINDS: readonly NodeKind[] = ['method', 'function'];
  * by the decorator, override and by-name hook rules instead, which are
  * structural.
  */
+/** shortcut: how many parents and children of a class are read for dispatches; raise if a hierarchy is wider. */
+const MAX_DISPATCH_FAMILY = 40;
+
 const IMPLICIT_ENTRY_NAMES: ReadonlySet<string> = new Set([
   'constructor',
   'main',
@@ -564,6 +568,7 @@ export function buildDeadCodeReport(cg: GraphCall, query: DeadCodeQuery = {}): D
   surviving.length = 0;
   surviving.push(...reachable);
 
+  const dispatched = readSource ? dynamicallyCalled(cg, surviving.map((row) => row.node), containers, readSource) : new Set<string>();
   const names = surviving.map((row) => row.node.name);
   const unresolved = cg.getUnresolvedNamesAmong(names);
   const ambiguousNames = cg.getAmbiguousReferencedNames(names);
@@ -596,7 +601,8 @@ export function buildDeadCodeReport(cg: GraphCall, query: DeadCodeQuery = {}): D
       excluded.hooks += 1;
       continue;
     }
-    if (unresolved.has(row.node.name)) {
+    // A call whose name is finished at run time is one nobody resolved.
+    if (unresolved.has(row.node.name) || dispatched.has(row.node.id)) {
       excluded.unresolvedName += 1;
       continue;
     }
@@ -804,6 +810,65 @@ function normalizeKinds(requested: readonly NodeKind[] | undefined): NodeKind[] 
   if (!requested || requested.length === 0) return [...DEAD_CODE_KINDS];
   const kinds = requested.filter((kind) => DEAD_CODE_ALLOWED_KINDS.has(kind));
   return kinds.length > 0 ? [...new Set(kinds)] : [...DEAD_CODE_KINDS];
+}
+
+/** `$this->{'do' . $x}(`, `self::{"do_{$x}"}(`, `[$this, 'do' . $x]`: group 2 or 4 is the fixed start. */
+const DYNAMIC_MEMBER = /(?:\$this\s*->|(?:self|static)::)\s*\{\s*(['"])([A-Za-z_]\w*?)(?=\1\s*\.|\{\$|\$)|(?:\[|array\s*\()\s*(?:\$this|static::class|self::class|__CLASS__)\s*,\s*(['"])([A-Za-z_]\w*?)(?=\3\s*\.|\{\$|\$)/g;
+
+/**
+ * PHP methods a call with a fixed start may reach: one written in their class,
+ * a parent or a child of it.
+ */
+function dynamicallyCalled(
+  cg: GraphCall,
+  nodes: readonly Node[],
+  containers: ReadonlyMap<string, Node>,
+  readSource: (filePath: string) => string | null
+): Set<string> {
+  const lines = new Map<string, string[]>();
+  const written = new Map<string, string[]>();
+  const startsIn = (type: Node): string[] => {
+    let found = written.get(type.id);
+    if (!found) {
+      if (!lines.has(type.filePath)) lines.set(type.filePath, (readSource(type.filePath) ?? '').split('\n'));
+      const body = lines.get(type.filePath)!.slice(type.startLine - 1, type.endLine).join('\n');
+      found = body.includes('$') ? [...stripCommentsForRegex(body, 'php').matchAll(DYNAMIC_MEMBER)].map((m) => (m[2] ?? m[4]!).toLowerCase()) : [];
+      written.set(type.id, found);
+    }
+    return found;
+  };
+  const families = new Map<string, string[]>();
+  const familyStarts = (type: Node): string[] => {
+    let found = families.get(type.id);
+    if (!found) {
+      const family = new Map([[type.id, type]]);
+      // Parents and children apart: a sibling's dispatch does not reach here.
+      for (const edgesOf of [(id: string) => cg.getOutgoingEdges(id), (id: string) => cg.getIncomingEdges(id)]) {
+        const queue = [type.id];
+        for (let i = 0; i < queue.length && family.size < MAX_DISPATCH_FAMILY; i++) {
+          for (const edge of edgesOf(queue[i]!)) {
+            if (edge.kind !== 'extends' && edge.kind !== 'implements') continue;
+            const id = edge.source === queue[i] ? edge.target : edge.source;
+            const other = family.has(id) ? null : cg.getNode(id);
+            if (other) {
+              family.set(id, other);
+              queue.push(id);
+            }
+          }
+        }
+      }
+      found = [...family.values()].flatMap(startsIn);
+      families.set(type.id, found);
+    }
+    return found;
+  };
+  const out = new Set<string>();
+  for (const node of nodes) {
+    const type = node.language === 'php' && node.kind === 'method' ? containers.get(node.id) : undefined;
+    const name = node.name.toLowerCase();
+    if (type && familyStarts(type).some((start) => name.startsWith(start))) out.add(node.id);
+  }
+  return out;
 }
 
 /**
