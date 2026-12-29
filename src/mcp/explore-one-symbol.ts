@@ -28,6 +28,7 @@ import {
 } from '../graph/symbol-references';
 import type { CallSiteRow } from '../graph/traversal';
 import type { UnresolvedReference } from '../types';
+import { commentedRegistrationNote } from '../graph/commented-registration';
 
 /**
  * Words a one-symbol question carries besides the name — what is asked about
@@ -426,7 +427,10 @@ function renderDefinition(
   const usageSites = production.filter((s) => !isEntry(s));
   const usageFiles = new Set(usageSites.map((s) => s.filePath));
   const kindLabel = def.kind.replace(/_/g, ' ');
-  const summary = usageSites.length > 0
+  const off = usageSites.length + tests.length === 0 ? commentedRegistrationNote(cg, [def]) : undefined;
+  const summary = off
+    ? `no active callers. ${off}`
+    : usageSites.length > 0
     ? `${plural(usageSites.length, 'site')} in ${plural(usageFiles.size, 'file')} ${usageSites.length === 1 ? 'depends' : 'depend'} on it${tests.length > 0 ? `, plus ${plural(tests.length, 'site')} in tests` : ''}`
     : tests.length > 0
       ? `no references outside tests; ${plural(tests.length, 'site')} in tests`

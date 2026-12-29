@@ -3043,6 +3043,9 @@ for (const direction of ['callers', 'callees'] as const) {
             const { unresolvedWarning } = await import('../graph/unresolved-warning');
             incomplete = unresolvedWarning(cg, groups.flat());
           }
+          const { commentedRegistrationNote } = await import('../graph/commented-registration');
+          const switchedOff = (group: Node[], found: number) =>
+            direction === 'callers' && found === 0 ? commentedRegistrationNote(cg, group) : undefined;
           if (options.json) {
             const definitions = collected.map(({ group, nodes, edges, recursive }) => {
               const limited = nodes.slice(0, limit);
@@ -3054,6 +3057,7 @@ for (const direction of ['callers', 'callees'] as const) {
                 total: nodes.length,
                 limit,
                 truncated: nodes.length > limit,
+                ...(switchedOff(group, nodes.length) ? { commentedOut: switchedOff(group, nodes.length) } : {}),
               };
             });
             const union = new Map<string, Node>();
@@ -3096,8 +3100,9 @@ for (const direction of ['callers', 'callees'] as const) {
                 console.log(chalk.dim(describeSymbolNode(group[0]!)));
               }
               if (total === 0) {
-                if (ambiguous) console.log(chalk.dim(`  (no ${direction})`));
-                else info(`No ${direction} found for "${symbol}"`);
+                const off = switchedOff(group, total);
+                if (ambiguous) console.log(chalk.dim(off ? `  (no active callers) ${off}` : `  (no ${direction})`));
+                else info(off ? `No active callers for "${symbol}". ${off}` : `No ${direction} found for "${symbol}"`);
               }
               for (const node of limited) {
                 const kinds = relationships(node, edges).filter((kind) => kind !== 'calls');

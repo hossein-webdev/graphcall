@@ -397,7 +397,7 @@ const PHP_CALLABLE_HOFS = new Set([
  * reference to a function named `init`. Mirrored in the kernel (php.rs
  * wp_callable_arg).
  */
-const PHP_WP_CALLABLE_ARG = new Map<string, number>([
+export const PHP_WP_CALLABLE_ARG = new Map<string, number>([
   ['add_action', 1], ['add_filter', 1], ['remove_action', 1], ['remove_filter', 1],
   ['has_action', 1], ['has_filter', 1],
   ['register_activation_hook', 1], ['register_deactivation_hook', 1], ['register_uninstall_hook', 1],

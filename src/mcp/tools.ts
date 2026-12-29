@@ -58,6 +58,7 @@ import { countImplementers } from '../graph/type-hierarchy';
 import { testCodeReading } from '../graph/test-code';
 import { describeSynthesizedHop } from '../graph/synthesized-hop';
 import { unresolvedWarning } from '../graph/unresolved-warning';
+import { commentedRegistrationNote } from '../graph/commented-registration';
 import { callSiteLines, formatCallSiteLines, nonTestFirst } from '../graph/call-sites';
 import { DEFAULT_IMPACT_MAX_EDGES, DEFAULT_IMPACT_MAX_NODES, type CallSiteRow } from '../graph/traversal';
 import { isCopybookInclude, MAX_COPYBOOK_INCLUDES, type NamedCopybook } from '../graph/cobol-copybooks';
@@ -3763,7 +3764,9 @@ export class ToolHandler {
     if (groups.length === 1) {
       const { callers, labels, locations, recursive } = collect(groups[0]!);
       if (callers.length === 0) {
-        return this.answerResult(cg, `No callers found for "${symbol}"${allMatches.note}${filterNote}${incomplete}`, answerPaths);
+        const off = commentedRegistrationNote(cg, groups[0]!);
+        const none = off ? `No active callers for "${symbol}". ${off}` : `No callers found for "${symbol}"`;
+        return this.answerResult(cg, `${none}${allMatches.note}${filterNote}${incomplete}`, answerPaths);
       }
       // A successful `file` narrowing makes the multi-symbol aggregation note
       // stale — suppress it.
@@ -3785,7 +3788,8 @@ export class ToolHandler {
       const { callers, labels, locations, recursive } = collect(group);
       lines.push('', this.definitionHeading(group));
       if (callers.length === 0) {
-        lines.push('- (no callers)');
+        const off = commentedRegistrationNote(cg, group);
+        lines.push(off ? `- (no active callers) ${off}` : '- (no callers)');
         continue;
       }
       if (offset > 0) lines.push(sectionRange(callers.length, offset, limit));
@@ -4521,7 +4525,12 @@ export class ToolHandler {
       for (const c of callers) {
         if (c?.node && !seen.has(c.node.id)) { seen.add(c.node.id); uniq.push(c.node); }
       }
-      if (uniq.length === 0) continue; // no blast radius → nothing to flag
+      if (uniq.length === 0) {
+        // Nothing depends on it, but say when that is because its hook is switched off.
+        const off = commentedRegistrationNote(cg, [root]);
+        if (off) entries.push(`- \`${root.name}\` (${rel(root.filePath)}:${root.startLine}) — no active callers. ${off}`);
+        continue;
+      }
 
       // By caller, not by file: a Rust file holds its `#[cfg(test)] mod tests`
       // next to the production code it tests.
