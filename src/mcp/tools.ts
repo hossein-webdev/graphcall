@@ -108,6 +108,7 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
+  loneNameQuery,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
@@ -4273,6 +4274,7 @@ export class ToolHandler {
           '(synthesized — the indirect hops grep/Read would reconstruct; the `@file:line` is the wiring site)',
           '', ...synthLines, '');
         if (boundaries) out.push(boundaries);
+        out.push('');
 
         return { text: out.join('\n'), pathNodeIds: new Set(), namedNodeIds: new Set<string>([...named.keys(), ...dynNamed.keys()]), uniqueNamedNodeIds, spineCallSites: new Map<string, number>() };
       }
@@ -4373,6 +4375,7 @@ export class ToolHandler {
       }
       if (boundaryText) out.push(boundaryText);
       if (polyText) out.push(polyText);
+      out.push('');
       // namedNodeIds = every callable the agent explicitly named (a superset of
       // the spine). A file holding one is something the agent asked to SEE, so it
       // must keep full source even if it's an off-spine polymorphic sibling — the
@@ -4967,6 +4970,10 @@ export class ToolHandler {
           projectRoot, query, files: [], sourceBytes: 0, responseBytes: unknown.length,
         } };
       }
+      // An exact name with a stray word or a wrong name beside it asks about
+      // the exact name.
+      const focused = this.exploreLoneName(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      if (focused) return focused;
     }
 
     // A query that names two or more symbols the index defines —
@@ -8803,6 +8810,41 @@ export class ToolHandler {
   }
 
   /**
+   * The answer for one exact name beside words or names that change nothing
+   * (see `loneNameQuery`): the name's own answer, or the named-symbols one when
+   * a plain word is a symbol too. Null for any other query.
+   */
+  private exploreLoneName(
+    cg: GraphCall,
+    matchQuery: string,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+  ): ToolResult | null {
+    if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
+    try {
+      const lone = loneNameQuery(cg, matchQuery, (name) => this.missingNames(cg, [name]).length === 1);
+      if (!lone) return null;
+      if (lone.names.length > 1) {
+        const anchors = { names: lone.names, defs: lone.defs, written: [...lone.names, ...lone.missing] };
+        return this.exploreNamed(cg, anchors, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      }
+      const note = lone.missing.length > 0 ? `${notInIndexNote(lone.missing, true)}\n\n` : '';
+      return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
+        'one name beside other words', (ctx) => {
+          const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, lone.names[0]!, lone.defs);
+          if (answer) answer.text = note + answer.text;
+          return answer;
+        });
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
    * graphcall_explore for a query that names several symbols (see
    * `renderNamedAnswer`). Null hands it to the general path: a name written
    * like code that the index defines but not as an anchor (an overloaded name,
@@ -8824,7 +8866,7 @@ export class ToolHandler {
       // A plain capitalised word (`Entry`) is a word, not a missing name.
       const others = anchors.written.filter((token) => !named.has(token)
         && (isIdentifierShapedToken(token) || cg.getNodesByName(token).length > 0));
-      const unseen = others.length > 0 ? cg.getUnseenNames(others) : [];
+      const unseen = this.missingNames(cg, others);
       if (unseen.length < others.length) return null;
       // A test's namesake is not asked for while the code it tests has the name.
       const isTest = this.testCodeReading(cg);
@@ -8929,6 +8971,15 @@ export class ToolHandler {
       responseBytes: answer.text.length,
     };
     return result;
+  }
+
+  /**
+   * The names of `names` the index has nowhere: no symbol, signature or comment,
+   * no object key listed by name, no camel-case name holding it.
+   */
+  private missingNames(cg: GraphCall, names: readonly string[]): string[] {
+    if (names.length === 0) return [];
+    return cg.getUnseenNames(names).filter((name) => camelDefiners(cg, name).length === 0 && !this.isListedMemberName(cg, name));
   }
 
   /** Where the indexed files write `name`, as they are on disk now. */

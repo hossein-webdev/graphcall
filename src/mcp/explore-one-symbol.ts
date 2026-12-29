@@ -217,6 +217,48 @@ export function namedSymbolAnchors(cg: GraphCall, query: string): NamedSymbolAnc
   return { names, defs: [...defs.values()], written };
 }
 
+/** A query of exact names with something beside them that changes nothing about what is asked. */
+export interface LoneName {
+  names: string[];
+  defs: Node[];
+  /** Code names beside them that the index has nowhere. */
+  missing: string[];
+}
+
+/** Plain words beside a name past which a query is describing something. */
+const MAX_STRAY_WORDS = 2;
+
+/**
+ * `renderPanel shortcode`, `noSuchName sendRoute`: one name only code writes
+ * (`a_b`, `camelCase`, `a.b`), and beside it code names the index lacks or a
+ * plain word or two. They ask about that name. A plain word the index defines
+ * is asked about too. Null for any other query, and for a code name the index
+ * has but not as one to three definitions.
+ */
+export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: string) => boolean): LoneName | null {
+  const names: string[] = [];
+  const defs: Node[] = [];
+  const missing: string[] = [];
+  const words: string[] = [];
+  for (const token of queryNameTokens(query)) {
+    if (token === token.toLowerCase() && QUESTION_WORDS.has(token)) continue;
+    if (!CODE_ONLY.test(token) || hasCjk(token)) { words.push(token); continue; }
+    const found = oneSymbolDefinitions(cg, token);
+    if (found) { names.push(token); defs.push(...found); }
+    else if (cg.getNodesByName(token).length === 0 && isMissing(token)) missing.push(token);
+    else return null;
+  }
+  if (names.length !== 1 || words.length > MAX_STRAY_WORDS) return null;
+  let stray = 0;
+  for (const word of words) {
+    const found = oneSymbolDefinitions(cg, word);
+    if (found) { names.push(word); defs.push(...found); }
+    else if (cg.getNodesByName(word).length > 0) return null;
+    else stray++;
+  }
+  return missing.length + stray + names.length > 1 ? { names, defs, missing } : null;
+}
+
 /** Node kinds that are a definition a one-symbol answer can be about. */
 const DEFINITION_KINDS: ReadonlySet<NodeKind> = new Set<NodeKind>([
   'function', 'method', 'component', 'class', 'struct', 'interface', 'trait', 'protocol',

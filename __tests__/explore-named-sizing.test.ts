@@ -291,15 +291,23 @@ describe('the answer for a list of names', () => {
     expect(capped).toMatch(/^\d+\t.*function /m);
   });
 
-  it('answers a description, and one name among other words, exactly as before', async () => {
+  it('answers a description exactly as before', async () => {
     for (const query of [
       'where does a statement end',
       'how is a header value read',
-      'goStatementEnd statement end',
-      'goStatementEnd goMissingHelper',
+      'how does goStatementEnd find where one statement finishes and the next begins',
     ]) {
       expect(await explore(p!, query)).toBe(await explore(p!, query, false));
     }
+  });
+
+  // Changed on a user's report: these came back at the tier's full size.
+  it('answers an exact name beside a stray word or a missing name as the name alone', async () => {
+    const alone = await explore(p!, 'goStatementEnd');
+    expect(await explore(p!, 'goStatementEnd statement end')).toBe(alone);
+    const missing = await explore(p!, 'goStatementEnd goMissingHelper');
+    expect(missing).toContain('**Not in the index:** `goMissingHelper`');
+    expect(missing.endsWith(alone)).toBe(true);
   });
 });
 
