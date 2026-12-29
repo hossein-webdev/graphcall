@@ -9103,7 +9103,9 @@ export class ToolHandler {
 
     let matches = this.findSymbolMatches(cg, symbol);
     if (matches.length === 0) {
-      return this.textResult(`Symbol "${symbol}" not found in the codebase`);
+      const near = closestNames(cg, [symbol]);
+      return this.textResult(`Symbol "${symbol}" not found in the codebase`
+        + (near.length > 0 ? `\nDid you mean: ${near.map((n) => `\`${n}\``).join(', ')}?` : ''));
     }
 
     // Disambiguate a heavily-overloaded name to a specific definition the caller
@@ -9976,8 +9978,8 @@ export class ToolHandler {
    * every overload instead of guessing one (the wrong guess → a Read). Keepers
    * rank before generated stubs (.pb.go etc.); stable within a group preserves
    * FTS order. Returns [] when nothing matches; a qualified lookup that finds no
-   * exact match returns [] rather than a misleading fuzzy file hit (#173); a
-   * bare name with no exact match falls back to the single top fuzzy result.
+   * exact match returns [] rather than a misleading fuzzy file hit (#173), and
+   * so does a bare name, but for the same name in another case or a file stem.
    */
   private findSymbolMatches(cg: GraphCall, symbol: string): Node[] {
     const isQualified = /[.\/]|::/.test(symbol);
@@ -9999,12 +10001,14 @@ export class ToolHandler {
       const lower = symbol.toLowerCase();
       const listed = cg.findObjectMembers(symbol, { limit: 10 }).map((r) => r.node).filter((n) => n.name.toLowerCase() === lower);
       if (listed.length > 0) return listed;
-      // No exact match — the same name in another case, else the single top
-      // fuzzy result (e.g. a file basename). The answer says which it shows.
-      const fuzzy = cg.searchNodes(symbol, { limit: 10 });
-      const otherCase = fuzzy.map((r) => r.node).filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
-      if (otherCase.length > 0) return otherCase;
-      return fuzzy[0] ? [fuzzy[0].node] : [];
+      // No exact match: only the same name in another case is shown, said so,
+      // or the file whose stem it is. Another symbol's body under a near name
+      // reads as the one asked for.
+      const near = cg.searchNodes(symbol, { limit: 10 }).map((r) => r.node);
+      const otherCase = near.filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
+      return otherCase.length > 0
+        ? otherCase
+        : near.filter((n) => n.kind === 'file' && n.name.replace(/\.[^.]+$/, '').toLowerCase() === lower).slice(0, 1);
     }
 
     // Qualified lookup (`Session.request`, `stage_apply::run`,
