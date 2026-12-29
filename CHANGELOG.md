@@ -84,6 +84,8 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - `graphcall wp-report` now marks a public REST route whose callback checks access itself, and a route in a file nothing includes.
 - When a PHP function has no callers because its WordPress registration is commented out, `graphcall callers` and `graphcall_explore` now say so, with the file and line.
 - `graphcall callers` and `graphcall impact`, and their MCP tools, now warn when unresolved references to the same name mean the list may be incomplete (upstream #3867).
+- Sync keeps JavaScript and TypeScript calls linked to their definitions when the calling file loses read access during an update, reports the affected file, and retries when access returns.
+- A restarting GraphCall daemon keeps its writer lock if its launcher releases the lock at the same time.
 - Live updates can resume after a database write lock clears and catch up on edits made while watching was paused.
 - Read commands now explain when the index needs recovery after an interruption and how to retry with write access.
 - Reinstalling or refreshing CodeGraph preserves your custom server settings, and uninstalling it leaves the surrounding JSON intact.
