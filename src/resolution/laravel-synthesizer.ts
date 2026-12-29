@@ -4,10 +4,12 @@
  *  - `laravel-event`: `event(new X)`, `Event::dispatch(new X)`, `X::dispatch()`
  *    → the `handle` of every listener of X, found by its typed parameter or the
  *    `$listen` map of an EventServiceProvider.
- *  - `laravel-job`: `XJob::dispatch…()`, `dispatch(new XJob)` and the
- *    scheduler's `command(X::class)` / `job(new X)` → `X::handle`.
+ *  - `laravel-job`: `XJob::dispatch…()`, `dispatch(new XJob)`, the jobs of a
+ *    `Bus::chain` / `Bus::batch` and the scheduler's `command(X::class)` /
+ *    `job(new X)` → `X::handle`, one edge for each place that sends it.
  *  - `laravel-middleware`: a route → the `handle` of each middleware it names,
- *    by class or by an alias from `bootstrap/app.php` or `app/Http/Kernel.php`.
+ *    by class or by an alias from `bootstrap/app.php` or `app/Http/Kernel.php`;
+ *    a global or group middleware is reached from the file that adds it.
  *
  * In a repo with several apps, one app's wiring never reaches another's.
  */
@@ -19,6 +21,7 @@ import { stripCommentsForRegex } from './strip-comments';
 import { enclosingFn, lineAt, linesOf } from './synth-utils';
 import { laravelRootOf, laravelRouteMiddleware } from './frameworks/laravel';
 import { phpTypeMethod, phpTypeQn } from './name-matcher';
+import { argumentsAt } from './tier-synthesizer';
 
 const PHP_EXT = /\.php$/;
 const FANOUT_CAP = 200;
@@ -29,7 +32,10 @@ const NEW_DISPATCH = String.raw`(?:\bevent|\bdispatch(?:_sync|Sync|Now)?|(?:->|\
 const STATIC_DISPATCH = String.raw`(?<![\w\\])(?!(?:[\w\\]*\\)?(?:Event|Bus)::)(\\?[A-Za-z_][\w\\]*)::dispatch(?:Sync|If|Unless|AfterResponse|Now)?\s*\(`;
 /** `$schedule->command(X::class` / `Schedule::command(X::class`. */
 const SCHEDULED_COMMAND = String.raw`(?:\$schedule\s*->|\bSchedule::)\s*command\s*\(\s*(\\?[A-Za-z_][\w\\]*)::class`;
-export const LARAVEL_DISPATCH_RE = new RegExp(`${NEW_DISPATCH}|${STATIC_DISPATCH}|${SCHEDULED_COMMAND}`, 'g');
+/** `Bus::chain(`, `Bus::batch(`, `X::withChain(`: the jobs are in the argument. */
+const CHAINED = String.raw`((?:\bBus\s*::\s*(?:chain|batch)|::\s*withChain)\s*\()`;
+export const LARAVEL_DISPATCH_RE = new RegExp(`${NEW_DISPATCH}|${STATIC_DISPATCH}|${SCHEDULED_COMMAND}|${CHAINED}`, 'g');
+const NEW_CLASS = /\bnew\s+(\\?[A-Za-z_][\w\\]*)/g;
 
 // A `$listen` entry: `Event::class => [Listener::class, …]`, key/values as `::class` or strings.
 const LISTEN_ENTRY_RE = /(?:([A-Za-z_\\][\w\\]*)::class|'([^']+)'|"([^"]+)")\s*=>\s*\[([^\]]*)\]/g;
@@ -41,6 +47,55 @@ const ALIAS_FILES: Array<[RegExp, RegExp]> = [
   [/(?:^|\/)bootstrap\/app\.php$/, /->\s*alias\s*\(\s*\[/g],
   [/(?:^|\/)app\/Http\/Kernel\.php$/, /\$(?:middlewareAliases|routeMiddleware)\s*=\s*\[/g],
 ];
+
+/** Middleware added for every request or a whole group: Laravel 11's builder calls, and the Kernel's lists. */
+const GLOBAL_CALL = /\$middleware\s*->\s*(append|prepend|appendToGroup|prependToGroup|web|api)\s*\(/g;
+const KERNEL_LIST = /\$middleware(?:Groups)?\s*=\s*\[/g;
+const CLASS_CONST = /(\\?[A-Za-z_][\w\\]*)::class/g;
+
+/** Where each class added as global or group middleware is named in `safe`. */
+function globalMiddleware(file: string, safe: string): Array<{ written: string; index: number }> {
+  const spans: Array<[number, string]> = [];
+  if (/(?:^|\/)bootstrap\/app\.php$/.test(file)) {
+    for (const call of safe.matchAll(GLOBAL_CALL)) {
+      const open = call.index + call[0].length - 1;
+      const args = argumentsAt(safe, open);
+      if (!args) continue;
+      const text = safe.slice(open, open + args.join(',').length + 80);
+      if (call[1] === 'web' || call[1] === 'api') {
+        // `remove:` and `replace:` take classes away; only what is added runs.
+        for (const added of text.matchAll(/\b(?:append|prepend)\s*:\s*/g)) {
+          const at = added.index + added[0].length;
+          const value = text[at] === '[' ? arrayBody(text, at) ?? '' : /^[\w\\]+::class/.exec(text.slice(at))?.[0] ?? '';
+          spans.push([open + at + (text[at] === '[' ? 1 : 0), value]);
+        }
+      } else {
+        const last = args[args.length - 1] ?? '';
+        const at = safe.indexOf(last, open);
+        if (at >= 0) spans.push([at, last]);
+      }
+    }
+  } else if (/(?:^|\/)app\/Http\/Kernel\.php$/.test(file)) {
+    for (const list of safe.matchAll(KERNEL_LIST)) {
+      const from = list.index + list[0].length - 1;
+      spans.push([from + 1, arrayBody(safe, from) ?? '']);
+    }
+  }
+  return spans.flatMap(([at, text]) => [...text.matchAll(CLASS_CONST)].map((m) => ({ written: m[1]!, index: at + m.index })));
+}
+
+/** The `new X` a chain is given: written in its array, or put into the variable it names by this function. */
+function chainedJobs(safe: string, open: number, from: number): Array<{ written: string; index: number }> {
+  const first = argumentsAt(safe, open)?.[0] ?? '';
+  const spans: Array<[number, string]> = [];
+  const variable = /^\$(\w+)$/.exec(first)?.[1];
+  if (variable) {
+    const body = safe.slice(from, open);
+    const filled = new RegExp(String.raw`(?:\$${variable}\s*(?:\[\s*\])?\s*=(?!=)|\barray_push\s*\(\s*\$${variable}\s*,)[^;]*`, 'g');
+    for (const m of body.matchAll(filled)) spans.push([from + m.index, m[0]]);
+  } else spans.push([safe.indexOf(first, open), first]);
+  return spans.flatMap(([at, text]) => [...text.matchAll(NEW_CLASS)].map((m) => ({ written: m[1]!, index: at + m.index })));
+}
 
 /** Short class name from a PHP reference: `\App\Events\Foo` → `Foo`. */
 function simpleName(s: string): string {
@@ -96,6 +151,7 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
     );
   // alias → where it is declared and the class it names, per app.
   const aliases = new Map<string, { written: string; file: string; line: number }>();
+  const global: Array<{ written: string; file: string; line: number }> = [];
 
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
@@ -129,6 +185,11 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
       }
     }
 
+    if (content.includes('middleware') && /(?:^|\/)(?:bootstrap\/app|app\/Http\/Kernel)\.php$/.test(file)) {
+      const safe = stripCommentsForRegex(content, 'php');
+      for (const { written, index } of globalMiddleware(file, safe)) global.push({ written, file, line: lineAt(safe, index) });
+    }
+
     for (const [isAliasFile, opening] of ALIAS_FILES) {
       if (!isAliasFile.test(file)) continue;
       const safe = stripCommentsForRegex(content, 'php');
@@ -146,12 +207,19 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
   const edges: Edge[] = [];
   const seen = new Set<string>();
   const link = (source: Node, target: Node, line: number, synthesizedBy: string, via: string, registeredAt: string): boolean => {
-    const key = `${source.id}>${target.id}`;
+    // Each place a job is sent from is its own call site.
+    const key = `${source.id}>${target.id}${synthesizedBy === 'laravel-job' ? `@${line}` : ''}`;
     if (source.id === target.id || seen.has(key)) return false;
     seen.add(key);
     edges.push({ source: source.id, target: target.id, kind: 'calls', line, provenance: 'heuristic', metadata: { synthesizedBy, via, registeredAt } });
     return true;
   };
+
+  for (const { written, file, line } of global) {
+    const source = ctx.getNodesInFile(file).find((n) => n.kind === 'file');
+    const handle = handleOfClass(written, file, ctx);
+    if (source && handle) link(source, handle, line, 'laravel-middleware', simpleName(written), `${file}:${line}`);
+  }
 
   // Each dispatch site → the job's own `handle`, else every listener of the event.
   for (const file of ctx.getAllFiles()) {
@@ -170,6 +238,21 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
     let added = 0;
     for (const m of safe.matchAll(LARAVEL_DISPATCH_RE)) {
       if (added >= FANOUT_CAP) break;
+      if (m[4]) {
+        const sent = lineAt(safe, m.index!);
+        const fn = enclosingFn(nodesInFile, sent);
+        const source = fn ?? fileNode;
+        if (!source) continue;
+        const open = m.index! + m[0].length - 1;
+        let start = 0;
+        for (let l = 1; fn && l < fn.startLine; l++) start = safe.indexOf('\n', start) + 1;
+        for (const { written, index } of chainedJobs(safe, open, start)) {
+          const job = handleOfClass(written, file, ctx);
+          const line = lineAt(safe, index);
+          if (job && link(source, job, line, 'laravel-job', simpleName(written), `${file}:${sent}`)) added++;
+        }
+        continue;
+      }
       const written = (m[1] ?? m[2] ?? m[3])!;
       const line = lineAt(safe, m.index!);
       // Top-level code (routes/console.php, a closure) is the file's own.

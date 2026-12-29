@@ -5573,7 +5573,8 @@ export async function synthesizeCallbackEdges(
   const merged: Edge[] = [];
   const seen = new Set<string>();
   for (const e of passEdges.flat()) {
-    const key = `${e.source}>${e.target}`;
+    // A job's edges keep their line: two dispatches are two call sites.
+    const key = `${e.source}>${e.target}${e.metadata?.synthesizedBy === 'laravel-job' ? `@${e.line}` : ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (mockNodes.size > 0 && mockNodes.has(e.target) && !fromTestCode(e.source)) continue;
