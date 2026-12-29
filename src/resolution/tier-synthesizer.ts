@@ -121,7 +121,7 @@ function templateEnd(s: string, open: number): number {
 }
 
 /** The arguments of the call whose `(` is at `open`, split at depth-0 commas. */
-function argumentsAt(s: string, open: number): string[] | null {
+export function argumentsAt(s: string, open: number): string[] | null {
   const close = closeParen(s, open);
   if (close < 0) return null;
   const inner = s.slice(open + 1, close);
@@ -370,7 +370,7 @@ const GENERIC = String.raw`(?:<[^()<>]*(?:<[^()<>]*>[^()<>]*)*>)?`;
  * dotted chain behind it, which on vscode made this the slowest pass.
  */
 const CHAIN_START = String.raw`(?<![A-Za-z_$])(?<![A-Za-z_$][\w$]+)`;
-const BARE_CLIENT_CALL = new RegExp(String.raw`(?:(?:window|globalThis|global)\s*\.\s*)?\b(fetch|\$fetch|ofetch|axios|ky|got|useFetch|useSWR)\s*${GENERIC}\s*\(`, 'g');
+const BARE_CLIENT_CALL = new RegExp(String.raw`(?:(?:window|globalThis|global|wp)\s*\.\s*)?\b(apiFetch|fetch|\$fetch|ofetch|axios|ky|got|useFetch|useSWR)\s*${GENERIC}\s*\(`, 'g');
 const MEMBER_CLIENT_CALL = new RegExp(
   String.raw`${CHAIN_START}((?:this\s*\.\s*)?[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\.\s*(get|post|put|patch|delete|head|options|request|\$get|\$post|\$put|\$patch|\$delete)\s*${GENERIC}\s*\(`,
   'g'
@@ -590,16 +590,19 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     let first = args[0];
     let method = verb;
     // `axios({ url, method })`, `.request({ url, method })`, `ky(url, { method })`.
+    // `wp.apiFetch({ path: '/ns/v1/x' })` names the path under WordPress's REST root.
+    const apiFetch = callee.endsWith('apiFetch');
     if (first.trimStart().startsWith('{')) {
-      const url = /\burl\s*:\s*/.exec(first);
+      const url = (apiFetch ? /\bpath\s*:\s*/ : /\burl\s*:\s*/).exec(first);
       if (!url) return;
       method = method ?? methodIn(first) ?? 'GET';
       first = first.slice(url.index + url[0].length);
     } else if (method === null) {
       method = methodIn(args.slice(1).join(',')) ?? 'GET';
     }
-    const literal = leadingString(first);
+    let literal = leadingString(first);
     if (literal === null) return;
+    if (apiFetch) literal = `/wp-json/${literal.replace(/^\//, '')}`;
     const path = clientPath(literal, baseURL);
     if (!path) return;
     sites.push({ fn, file: facts.file, line, column: facts.columnOf(index), callee, method, segs: path.segs, suffix: path.suffix, display: path.display });
@@ -610,7 +613,7 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
   while ((m = BARE_CLIENT_CALL.exec(safe)) !== null) {
     // `this.fetch(…)` / `repo.fetch(…)` is a project method, not the platform's.
     const before = safe[m.index - 1];
-    if (before === '.' && !/^(?:window|globalThis|global)\s*\./.test(m[0])) continue;
+    if (before === '.' && !/^(?:window|globalThis|global|wp)\s*\./.test(m[0])) continue;
     add(m.index, m.index + m[0].length - 1, null, null);
   }
   MEMBER_CLIENT_CALL.lastIndex = 0;

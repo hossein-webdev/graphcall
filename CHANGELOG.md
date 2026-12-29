@@ -18,6 +18,13 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- `get_template_part`, `locate_template` and `wc_get_template` with a literal name now link to the template file, so changing a template shows what includes it.
+- WordPress REST endpoints are now routes: `register_rest_route` shows as `GET /wp-json/<namespace>/<route>`, linked to its `callback` and `permission_callback`, and `wp.apiFetch({ path })` or `fetch('/wp-json/…')` in your scripts link to it. The namespace and route have to be written as plain strings.
+- WordPress AJAX is followed from JavaScript to PHP: `action: 'demo_save'`, `formData.append('action', 'demo_save')` and `?action=demo_save` link to the handler of `wp_ajax_demo_save` / `wp_ajax_nopriv_demo_save`.
+- In WordPress projects, `do_action('x')` and `apply_filters('x')` now link to the functions and methods your code registers with `add_action` / `add_filter` on the same hook name, across files. A hook name built at run time links nothing.
+- In PHP, the callbacks `[__CLASS__, 'method']`, `[self::class, 'method']` and `[static::class, 'method']` now link to the method, as `[$this, 'method']` already did.
+- In PHP, a WordPress callback named as a string now links to its function: `add_action('init', 'boot')`, `add_filter`, `add_shortcode`, the activation, deactivation and uninstall hooks, `add_meta_box`, the settings and admin menu functions. Only the string where the callback goes counts, so a hook named like one of your functions does not link to it. PHP is read by the TypeScript engine for now. Run `graphcall index` to pick this up in a project indexed earlier.
+
 - Svelte components are now read by the native engine, with the same results as before.
 - Vue single-file components are now read by the native engine, with the same results as before.
 - Astro components are now read by the native engine, with the same results as before.

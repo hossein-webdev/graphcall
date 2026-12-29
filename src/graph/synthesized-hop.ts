@@ -65,6 +65,14 @@ export function describeSynthesizedHop(edge: Edge | null | undefined): Synthesiz
       const direction = m.tier === 'server→client' ? ' → frontend' : m.tier === 'client→server' ? ' → Rust' : '';
       return hop(`Tauri event ${quoted(m.event, 'an event')}`, direction);
     }
+    case 'wp-hook':
+      return hop(`WordPress hook ${quoted(m.event, 'a hook')}`);
+    case 'wp-ajax':
+      return hop(`WordPress AJAX action ${quoted(m.event, 'an action')}`);
+    case 'wp-rest':
+      return hop(`WordPress REST route ${quoted(m.event, 'a route')}`);
+    case 'wp-template':
+      return hop(`WordPress template ${quoted(m.event, 'a template')}`);
     case 'react-render':
       return hop('React re-render via setState');
     case 'jsx-render':

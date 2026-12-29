@@ -1,0 +1,234 @@
+/**
+ * WordPress wiring the parser cannot see: a string on one side, a callable
+ * registered under that string on the other.
+ *
+ *  - `wp-hook`: `do_action('x')` / `apply_filters('x')` → every callable the
+ *    project passes to `add_action('x', …)` / `add_filter('x', …)`.
+ *  - `wp-ajax`: a script's `action: 'x'` → the callables on `wp_ajax_x` /
+ *    `wp_ajax_nopriv_x`.
+ *
+ *  - `wp-rest`: a `register_rest_route` route → its `callback` and
+ *    `permission_callback`.
+ *  - `wp-template`: `get_template_part`, `locate_template` and
+ *    `wc_get_template` → the template file.
+ *
+ * Only a literal name pairs; a name built at run time links nothing.
+ */
+
+import type { Edge, Node } from '../types';
+import type { ResolutionContext } from './types';
+import type { MaybeYield } from './cooperative-yield';
+import { stripCommentsForRegex } from './strip-comments';
+import { argumentsAt } from './tier-synthesizer';
+import { restRoutes } from './frameworks/wordpress';
+import { enclosingFn, makeLineAt } from './synth-utils';
+
+const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+/** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
+const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
+/** `action: 'x'`, `formData.append('action', 'x')`, `…?action=x`; group 1, 2 or 3 is the name. */
+const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)\(\s*['"]action['"]\s*,\s*['"]([\w-]+)['"]|[?&]action=([\w-]+)/g;
+/** shortcut: a hook with more callbacks than this links the first ones only; raise if a real plugin hits it. */
+const MAX_PER_NAME = 40;
+
+/** A call of a plain (not member, not declared) function; match ends on its `(`. */
+const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
+const REGISTER = callRe('add_action|add_filter');
+const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
+
+const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
+
+/** The template paths a call asks for, the preferred first; one list per template. */
+function templatesAsked(fn: string, args: string[]): string[][] {
+  if (fn === 'get_template_part') {
+    const slug = literal(args[0]);
+    const name = /^(?:|null|''|"")$/.test(args[1] ?? '') ? '' : literal(args[1]);
+    if (!slug || name === null) return [];
+    return [name ? [`${slug}-${name}.php`, `${slug}.php`] : [`${slug}.php`]];
+  }
+  if (fn === 'locate_template') {
+    const written = /^(?:\[|array\s*\()([\s\S]*)[\])]$/.exec(args[0] ?? '');
+    const names = written ? written[1]!.split(',').map((n) => n.trim()) : [args[0]];
+    return names.flatMap((n) => {
+      const file = literal(n);
+      return file ? [[file]] : [];
+    });
+  }
+  // WooCommerce: a plugin ships `templates/x.php`, a theme overrides it in `woocommerce/x.php`.
+  const file = literal(args[0]);
+  return file ? [[`woocommerce/${file}`, `templates/${file}`, file]] : [];
+}
+
+/** The first candidate found in a directory above the caller, nearest directory first per candidate. */
+function templateFile(files: ReadonlySet<string>, from: string, candidates: string[]): string | null {
+  const dirs = from.split('/').slice(0, -1);
+  for (const candidate of candidates) {
+    const rel = candidate.replace(/^\/+/, '');
+    for (let depth = dirs.length; depth >= 0; depth--) {
+      const path = [...dirs.slice(0, depth), rel].join('/');
+      if (files.has(path)) return path;
+    }
+  }
+  return null;
+}
+
+/** The text of a string argument that is one literal with nothing interpolated; else null. */
+function literal(arg: string | undefined): string | null {
+  const m = /^(?:'([^'\\$]*)'|"([^"\\$]*)")$/.exec(arg ?? '');
+  return m ? (m[1] ?? m[2]!) : null;
+}
+
+interface PhpFile {
+  file: string;
+  safe: string;
+  nodes: Node[];
+  lineOf: (idx: number) => number;
+}
+
+/** The function a line runs in, or the file itself for top-level code. */
+function sourceAt(nodes: readonly Node[], line: number): Node | null {
+  return enclosingFn(nodes, line) ?? nodes.find((n) => n.kind === 'file') ?? null;
+}
+
+const only = <T>(xs: T[]): T | null => (xs.length === 1 ? xs[0]! : null);
+
+/** A method on the class, its own or an inherited one. */
+function methodOf(ctx: ResolutionContext, cls: Node, name: string): Node | null {
+  const seen = new Set<string>();
+  const level: Node[] = [cls];
+  for (const type of level) {
+    if (seen.has(type.id) || seen.size > 8) continue;
+    seen.add(type.id);
+    const own = ctx.getNodesInFile(type.filePath).find(
+      (n) => n.kind === 'method' && n.name === name && n.qualifiedName === `${type.qualifiedName}::${name}`,
+    );
+    if (own) return own;
+    level.push(...(ctx.getSupertypeNodes?.(type.id) ?? []));
+  }
+  return null;
+}
+
+const STRING_CALLABLE = /^['"]\\?(?:([A-Za-z_][\w\\]*)::)?([A-Za-z_]\w*)['"]$/;
+const ARRAY_CALLABLE = /^(?:\[|array\s*\()\s*(\$this|__CLASS__|(?:\\?[\w\\]+)::class|['"][\w\\]+['"])\s*,\s*['"](\w+)['"]\s*,?\s*[\])]$/;
+
+/** The project function or method a callable argument names; null unless exactly one. */
+function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: number): Node | null {
+  const str = STRING_CALLABLE.exec(arg);
+  if (str && !str[1]) {
+    const found = ctx.getNodesByName(str[2]!).filter((n) => n.kind === 'function' && n.language === 'php');
+    return only(found.filter((n) => n.filePath === php.file)) ?? only(found);
+  }
+  const arr = str ? null : ARRAY_CALLABLE.exec(arg);
+  if (!str && !arr) return null;
+  const receiver = str ? str[1]! : arr![1]!;
+  const method = str ? str[2]! : arr![2]!;
+  let cls: Node | null | undefined;
+  if (/^(?:\$this|__CLASS__|self::class|static::class)$/.test(receiver)) {
+    cls = php.nodes
+      .filter((n) => (n.kind === 'class' || n.kind === 'trait') && n.startLine <= line && n.endLine >= line)
+      .pop();
+  } else {
+    const name = receiver.replace(/::class$|['"]/g, '').split('\\').pop()!;
+    cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
+  }
+  return cls ? methodOf(ctx, cls, method) : null;
+}
+
+export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield): Promise<Edge[]> {
+  const edges: Edge[] = [];
+  const seen = new Set<string>();
+  const add = (source: Node, target: Node, kind: Edge['kind'], line: number, metadata: Record<string, unknown>): void => {
+    const key = `${source.id}>${target.id}`;
+    if (source.id === target.id || seen.has(key)) return;
+    seen.add(key);
+    edges.push({ source: source.id, target: target.id, kind, line, provenance: 'heuristic', metadata });
+  };
+
+  const hooks = new Map<string, Array<{ target: Node; at: string }>>();
+  const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
+
+  let scanned = 0;
+  let files: ReadonlySet<string> | undefined;
+  for (const file of ctx.getAllFiles()) {
+    if ((++scanned & 15) === 0) await onYield();
+    if (!PHP_FILE.test(file)) continue;
+    const content = ctx.readFile(file);
+    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route|_template/.test(content)) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
+    for (const m of safe.matchAll(REGISTER)) {
+      const args = argumentsAt(safe, m.index + m[0].length - 1);
+      const hook = literal(args?.[0]);
+      if (!hook || !args![1]) continue;
+      const line = php.lineOf(m.index);
+      const target = callableNode(ctx, php, args![1], line);
+      if (!target) continue;
+      if (!hooks.has(hook)) hooks.set(hook, []);
+      hooks.get(hook)!.push({ target, at: `${file}:${line}` });
+    }
+    for (const route of restRoutes(safe)) {
+      const node = php.nodes.find(
+        (n) => n.kind === 'route' && n.startLine === route.line && n.name === `${route.method} ${route.path}`,
+      );
+      if (!node) continue;
+      for (const written of route.callbacks) {
+        const target = callableNode(ctx, php, written, route.line);
+        if (target) add(node, target, 'references', route.line, { synthesizedBy: 'wp-rest', event: node.name, registeredAt: `${file}:${route.line}` });
+      }
+    }
+    for (const m of safe.matchAll(TEMPLATE)) {
+      const open = m.index + m[0].length - 1;
+      const fn = m[0].slice(0, -1).trim();
+      const line = php.lineOf(m.index);
+      const source = sourceAt(php.nodes, line);
+      if (!source) continue;
+      for (const candidates of templatesAsked(fn, argumentsAt(safe, open) ?? [])) {
+        files ??= new Set(ctx.getAllFiles());
+        const path = templateFile(files, file, candidates);
+        const target = path ? ctx.getNodesInFile(path).find((n) => n.kind === 'file') : undefined;
+        if (target) add(source, target, 'references', line, { synthesizedBy: 'wp-template', event: path, registeredAt: `${file}:${line}` });
+      }
+    }
+    for (const m of safe.matchAll(DISPATCH)) {
+      const hook = literal(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+      if (!hook) continue;
+      const line = php.lineOf(m.index);
+      const source = sourceAt(php.nodes, line);
+      if (source) dispatches.push({ hook, source, line });
+    }
+  }
+
+  for (const { hook, source, line } of dispatches) {
+    for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {
+      add(source, target, 'calls', line, { synthesizedBy: 'wp-hook', event: hook, registeredAt: at });
+    }
+  }
+  const ajax = new Map<string, Array<{ target: Node; at: string }>>();
+  for (const [hook, handlers] of hooks) {
+    const action = /^wp_ajax_(?:nopriv_)?(.+)$/.exec(hook)?.[1];
+    if (action) ajax.set(action, [...(ajax.get(action) ?? []), ...handlers]);
+  }
+  if (ajax.size) {
+    for (const file of ctx.getAllFiles()) {
+      if ((++scanned & 15) === 0) await onYield();
+      if (!SCRIPT_FILE.test(file)) continue;
+      const content = ctx.readFile(file);
+      if (!content || !content.includes('action')) continue;
+      const safe = stripCommentsForRegex(content, PHP_FILE.test(file) ? 'php' : 'typescript');
+      const nodes = ctx.getNodesInFile(file);
+      const lineOf = makeLineAt(safe, 1);
+      for (const m of safe.matchAll(AJAX_SEND)) {
+        const action = (m[1] ?? m[2] ?? m[3])!;
+        const handlers = ajax.get(action);
+        if (!handlers) continue;
+        const line = lineOf(m.index);
+        const source = sourceAt(nodes, line);
+        if (!source) continue;
+        for (const { target, at } of handlers.slice(0, MAX_PER_NAME)) {
+          add(source, target, 'calls', line, { synthesizedBy: 'wp-ajax', event: action, registeredAt: at });
+        }
+      }
+    }
+  }
+  return edges;
+}
