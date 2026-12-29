@@ -40,6 +40,20 @@ Restart your agent. The index lives in `.graphcall/` inside the project.
 
 Run `graphcall --help` for the full list.
 
+## WordPress and PHP
+
+WordPress code mostly connects through strings, which leaves functions looking unused. GraphCall follows these links:
+
+| You write | GraphCall links |
+|---|---|
+| `add_action('init', 'boot')`, `add_filter`, `add_shortcode` | the hook registration to the function or method |
+| `do_action('x')`, `apply_filters('x')` | the call to every function hooked on `x` |
+| `action: 'demo_save'` in JavaScript | the request to the `wp_ajax_demo_save` handler |
+| `register_rest_route(...)` | the route to its callbacks, and `fetch` / `apiFetch` calls to the route |
+| `get_template_part`, `wc_get_template` | the call to the template file |
+
+Hook names, routes and template paths must be plain strings; names built at run time link nothing. `wc_get_template_part` is not covered yet.
+
 ## Languages
 
 TypeScript, JavaScript, ArkTS, Python, Go, Rust, Java, C#, VB.NET, PHP, Ruby, C, C++, Objective-C, Metal, CUDA, Swift, Kotlin, Scala, Dart, Svelte, Vue, Astro, Liquid, Pascal/Delphi, Lua, Luau, R, CFML, COBOL, Erlang, Solidity, Terraform/OpenTofu and Nix.

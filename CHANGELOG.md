@@ -78,6 +78,8 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 ### Fixes
 
 - `graphcall callers` and `graphcall impact`, and their MCP tools, now warn when unresolved references to the same name mean the list may be incomplete (upstream #3867).
+- Live updates can resume after a database write lock clears and catch up on edits made while watching was paused.
+- Read commands now explain when the index needs recovery after an interruption and how to retry with write access.
 - Reinstalling or refreshing CodeGraph preserves your custom server settings, and uninstalling it leaves the surrounding JSON intact.
 - `codegraph init` can retry after an early interruption without failing on a duplicate database entry.
 - CodeGraph's fallback reader now indexes deeply nested expressions without dropping calls or later declarations in the file.
