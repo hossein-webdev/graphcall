@@ -23,6 +23,7 @@ import { stripCommentsForRegex } from '../strip-comments';
 import { argumentsAt } from '../tier-synthesizer';
 import { makeLineAt } from '../synth-utils';
 import { scanCall } from './express';
+import { isTestPath } from '../../search/query-utils';
 
 export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 
@@ -244,19 +245,22 @@ const HOOK_HINT = /add_action|add_filter|do_action|apply_filters|wp_(?:un)?sched
 export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${name}`;
 
 /**
- * One node per literal hook name, in the first file that fires it, else the
- * first that registers on it. A hook only registered on, and sharing its name
+ * One node per literal hook name, in the first file that fires or schedules it,
+ * else the first that registers on it, else the first that only names it; a test
+ * file's line only when no other has one. A hook only registered on, and sharing its name
  * with a function or class (core's `init`), gets none: the two would read as one.
  */
 function hookNodes(context: ResolutionContext): Node[] {
   type Place = { file: string; line: number };
-  const fired = new Map<string, Place>();
-  const registered = new Map<string, Place>();
+  const tier = () => ({ fired: new Map<string, Place>(), registered: new Map<string, Place>(), named: new Map<string, Place>() });
+  const own = tier();
+  const tests = tier();
   for (const file of [...context.getAllFiles()].sort()) {
     const content = PHP_FILE.test(file) ? context.readFile(file) : null;
     if (!content || !HOOK_HINT.test(content)) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const lineOf = makeLineAt(safe, 1);
+    const { fired, registered, named } = isTestPath(file) ? tests : own;
     for (const [calls, found] of [[DISPATCH, fired], [REGISTER, registered]] as const) {
       for (const m of safe.matchAll(calls)) {
         const name = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
@@ -264,17 +268,21 @@ function hookNodes(context: ResolutionContext): Node[] {
       }
     }
     // A scheduled hook is fired by cron, so it gets a node like a fired one.
-    for (const { index, hook } of cronUses(safe)) {
-      if (!fired.has(hook)) fired.set(hook, { file, line: lineOf(index) });
+    for (const { index, hook, access } of cronUses(safe)) {
+      const found = access === 'schedules' ? fired : named;
+      if (!found.has(hook)) found.set(hook, { file, line: lineOf(index) });
     }
   }
-  for (const name of registered.keys()) {
-    if (!fired.has(name) && context.getNodesByName(name).some((n) => n.kind === 'function' || n.kind === 'method' || n.kind === 'class')) {
-      registered.delete(name);
+  // Later entries win.
+  const places = new Map([tests, own].flatMap((t) => [...t.named, ...t.registered, ...t.fired]));
+  const real = (name: string): boolean => [own, tests].some((t) => t.fired.has(name) || t.named.has(name));
+  for (const name of places.keys()) {
+    if (!real(name) && context.getNodesByName(name).some((n) => n.kind === 'function' || n.kind === 'method' || n.kind === 'class')) {
+      places.delete(name);
     }
   }
   const now = Date.now();
-  return [...new Map([...registered, ...fired])].map(([name, { file, line }]): Node => ({
+  return [...places].map(([name, { file, line }]): Node => ({
     id: hookNodeId(name),
     kind: 'constant',
     name,

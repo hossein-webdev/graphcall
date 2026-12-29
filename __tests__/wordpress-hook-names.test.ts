@@ -66,4 +66,24 @@ function acme_render_tabs_again() { return apply_filters('acme_panel_tabs', []);
     expect(around(cg, 'acme_panel_tabs')).toEqual(['listens to acme_add_tabs', 'listens to acme_named_tab', 'listens to extra.php']);
     cg.close();
   });
+
+  it('places the node on the plugin line, not on a test that names it', async () => {
+    fx.write('a-tests/CronTest.php', `<?php
+function acme_check() { wp_next_scheduled('acme_nightly'); do_action('acme_saved'); }
+`);
+    fx.write('tests/cron-test.php', `<?php
+do_action('acme_saved');
+wp_next_scheduled('acme_nightly');
+`);
+    fx.write('z-plugin.php', `<?php
+function acme_boot() { wp_schedule_event(time(), 'daily', 'acme_nightly'); }
+add_action('acme_saved', 'acme_boot');
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    for (const hook of ['acme_nightly', 'acme_saved']) {
+      expect(cg.getNodesByName(hook).map((n) => n.filePath)).toEqual(['z-plugin.php']);
+    }
+    cg.close();
+  });
 });
