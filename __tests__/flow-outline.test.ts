@@ -67,13 +67,14 @@ function demo_push($id) {}
     try {
       const explore = async (query: string) =>
         (await new ToolHandler(cg).execute('graphcall_explore', { query })).content?.[0]?.text ?? '';
-      for (const query of ['POST /wp-json/demo/v1/order', '/wp-json/demo/v1/order', 'demo_order_placed']) {
+      for (const query of ['POST /wp-json/demo/v1/order', 'what happens on POST /wp-json/demo/v1/order', '/wp-json/demo/v1/order', 'demo_order_placed']) {
         const text = await explore(query);
         expect(text, query).toContain('demo_push');
         expect(text, query).toContain('only if');
         expect(text, query).toContain('No code shown');
       }
       expect(await explore('demo_queue demo_push')).not.toContain('No code shown');
+      expect(await explore('why does POST /wp-json/demo/v1/order return an error when the total is zero')).not.toContain('No code shown');
     } finally {
       cg.close();
     }

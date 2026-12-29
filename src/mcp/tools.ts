@@ -4920,9 +4920,12 @@ export class ToolHandler {
     // A route or a hook and nothing else: the story that starts there, without
     // source. Before paths are read out of the query, since a route looks like one.
     try {
-      const entry = flowEntry(cg, rawQuery.split(/\s+/).filter((w) => !QUESTION_WORDS.has(w.toLowerCase())).join(' '));
+      const request = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+/.exec(rawQuery)?.[0];
+      const beside = rawQuery.replace(request ?? '', ' ').split(/\s+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
+      // `what happens on POST /order` asks for the flow; a longer question wants the code.
+      const entry = flowEntry(cg, request && beside.length <= 2 ? request.replace(/[?.,;]+$/, '') : beside.join(' '));
       const outline = entry && await buildFlowOutline(cg, entry);
-      if (outline && /^\s*- /m.test(outline)) {
+      if (outline && /^- (?!nothing in the index)|^Fired by/m.test(outline)) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('flow outline');
         return { ...this.textResult(outline), [EXPLORE_EMISSION_KEY]: {
           projectRoot, query, files: [], sourceBytes: 0, responseBytes: outline.length,

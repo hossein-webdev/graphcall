@@ -24,7 +24,8 @@ const label = (node: Node): string =>
 
 /** The route or hook `query` names, when it names exactly one and nothing else. */
 export function flowEntry(cg: GraphCall, query: string): Node | null {
-  const text = query.trim().replace(/^["'`]|["'`]$/g, '');
+  // `/item/(?P<id>\\d+)`, as WordPress code writes it, is the route `/item/:id`.
+  const text = query.trim().replace(/^["'`]|["'`]$/g, '').replace(/\(\?P?<(\w+)>[^)]*\)/g, ':$1');
   const request = /^(?:(GET|POST|PUT|PATCH|DELETE|ANY)\s+)?(\/\S*)$/i.exec(text);
   let found: Node[] = [];
   if (request) {
@@ -120,6 +121,13 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<stri
   const shown = new Set<string>([entry.id]);
   const walked: Node[] = [];
   let cut = false;
+  let file = '';
+  // The file is named when it changes: `:27` is a line of the last one named.
+  const placed = (text: string): string => text.replace(/  (\S.*?)(:\d+)$/, (whole, name: string, line: string) => {
+    if (name === file) return `  ${line}`;
+    file = name;
+    return whole;
+  });
   const walk = async (node: Node, depth: number): Promise<void> => {
     const steps = stepsFrom(cg, node);
     for (const step of steps.slice(0, MAX_CHILDREN)) {
@@ -128,7 +136,7 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<stri
         return;
       }
       const again = step.node && shown.has(step.node.id);
-      lines.push(`${'  '.repeat(depth)}- ${step.text}${await conditionOf(cg, node, step)}${again ? '  (shown above)' : ''}`);
+      lines.push(`${'  '.repeat(depth)}- ${placed(step.text)}${await conditionOf(cg, node, step)}${again ? '  (shown above)' : ''}`);
       if (!step.node || again) continue;
       shown.add(step.node.id);
       if (isCallable(step.node)) walked.push(step.node);
@@ -146,6 +154,6 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<stri
     .slice(0, MAX_CALLERS);
   if (stops.length) lines.push('', 'The graph stops here:', ...stops);
   if (cut) lines.push('', 'Cut short. Ask for one of the names above to go further.');
-  lines.push('', 'No code shown; ask for any name above to get its source.');
+  lines.push('', 'No code shown; ask for any name above to get its source. `:27` is a line of the file named last.');
   return lines.join('\n');
 }
