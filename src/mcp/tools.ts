@@ -37,7 +37,7 @@ import {
 import type { PendingFile } from '../sync';
 import type { Node, Edge, SearchResult, Subgraph, NodeKind, Language } from '../types';
 import { isTestFile, isTestPath, normalizeNameToken, splitAtCjkSwitches, isQueryNameToken } from '../search/query-utils';
-import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, qualifiedSymbolMatches } from '../graph/symbol-lookup';
+import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
 import { goPackageReaderFor } from '../graph/go-package';
 import {
   extractQueryPaths,
@@ -102,11 +102,16 @@ import {
 import {
   namedSymbolAnchors,
   type NamedSymbolAnchors,
+  codeOnlyQueryNames,
+  codeShapedQueryTokens,
+  QUESTION_WORDS,
+  typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
 } from './explore-one-symbol';
+import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
  * An expected, recoverable "graphcall can't serve this" condition — most
@@ -414,6 +419,78 @@ export function showsEveryNamedSymbol(
   return namedSymbolsShown(defs, emitted).size === new Set(defs.map((def) => def.name)).size;
 }
 
+/**
+ * Symbols whose name holds the camelCase `token` at a hump boundary or as a
+ * prefix (#1196): an object key or API field no node is named after
+ * (`profileInfo`) reaches `getProfileInfoV2`.
+ */
+function camelDefiners(cg: GraphCall, token: string): Node[] {
+  if (/[.\/]|::/.test(token) || !/[a-z][A-Z]/.test(token)) return [];
+  const lcToken = token.toLowerCase();
+  return cg
+    .getNodesByNameSubstring(token, { kinds: ['function', 'method', 'component', 'variable', 'constant'], limit: 60 })
+    .filter((n) => {
+      const idx = n.name.toLowerCase().indexOf(lcToken);
+      if (idx < 0) return false;
+      if (idx === 0) return n.name.length > token.length; // prefix definer
+      return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
+    });
+}
+
+/** The indexed files `name` is the basename or file stem of (`undo_release` → `jobs/undo_release.py`). */
+function filesNamed(files: readonly string[], name: string): string[] {
+  const lower = name.toLowerCase();
+  return files.filter((file) => {
+    const base = file.slice(file.lastIndexOf('/') + 1).toLowerCase();
+    return base === lower || base.replace(/\.[^.]+$/, '') === lower;
+  });
+}
+
+/**
+ * Up to five indexed names near names the index does not have: a typo's
+ * spelling first (search falls back to edit distance when no text matches),
+ * then the names sharing most of their words.
+ */
+function closestNames(cg: GraphCall, names: readonly string[]): string[] {
+  const score = new Map<string, number>();
+  const add = (name: string, points: number) => score.set(name, (score.get(name) ?? 0) + points);
+  for (const name of names) {
+    for (const { node } of cg.searchNodes(name, { limit: 5 })) {
+      if (node.kind !== 'file' && node.kind !== 'import') add(node.name, 10);
+    }
+    for (const word of splitIdentifierSegments(name).filter((w) => w.length >= 3)) {
+      for (const candidate of cg.getExploreMissDiagnostics(word).candidates) add(candidate, 1);
+    }
+  }
+  return [...score].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).slice(0, 5).map(([name]) => name);
+}
+
+/**
+ * For a query that pins files and names nothing but symbols in them (or
+ * nothing at all): those files and every file an edge connects to the named
+ * symbols. Null when it asks about more than the files, which the general
+ * ranking answers.
+ */
+function connectedToPinned(cg: GraphCall, pinned: readonly string[], query: string): Set<string> | null {
+  const inFiles = pinned.flatMap((file) => cg.getNodesInFile(file)).filter((n) => n.kind !== 'import' && n.kind !== 'export');
+  const names = new Set(inFiles.map((n) => n.name));
+  const words = query.split(/[\s,;?!()]+/).filter((w) => w && !QUESTION_WORDS.has(w));
+  if (!words.every((w) => names.has(w))) return null;
+  const focus = words.length > 0 ? inFiles.filter((n) => words.includes(n.name)) : inFiles;
+  const connected = new Set(pinned);
+  for (const node of focus.flatMap((n) => [n, ...(n.kind === 'file' ? [] : cg.getChildren(n.id))])) {
+    const ends = [
+      ...cg.getIncomingEdges(node.id).filter((e) => e.kind !== 'contains').map((e) => e.source),
+      ...cg.getOutgoingEdges(node.id).filter((e) => e.kind !== 'contains').map((e) => e.target),
+    ];
+    for (const id of ends) {
+      const other = cg.getNode(id);
+      if (other) connected.add(other.filePath);
+    }
+  }
+  return connected;
+}
+
 /** Lines shown of a container an anchored query named, whose whole range is not rendered. */
 const NAMED_ENVELOPE_OPENING_LINES = 3;
 
@@ -421,30 +498,43 @@ const NAMED_ENVELOPE_OPENING_LINES = 3;
 export const MIN_EXPLORE_CAP_CHARS = 6000;
 
 /**
- * `budget` with its answer held to `cap` characters, as a host sets it in
- * `GRAPHCALL_EXPLORE_MAX_CHARS`. The tiers are sized for an agent that answers a
- * question from one or two explore calls and reads nothing else. An agent that
- * edits code asks more often and for less, and pays for every answer again on
- * each later turn: measured on such agents, three answers a run at the tier's
- * ceiling brought in four times the text they saved in file reads. A host that
- * pays that way can ask for smaller answers; the default is unchanged.
+ * The most characters an explore answer may be, as a host sets it in
+ * `GRAPHCALL_EXPLORE_MAX_CHARS`; null when unset or not a whole number. Never
+ * less than {@link MIN_EXPLORE_CAP_CHARS}.
+ */
+export function exploreCapChars(cap: string | undefined): number | null {
+  if (cap === undefined || !/^\d+$/.test(cap.trim())) return null;
+  return Math.max(MIN_EXPLORE_CAP_CHARS, Number(cap.trim()));
+}
+
+/**
+ * `budget` with its answer held to `cap` characters. The tiers are sized for an
+ * agent that answers a question from one or two explore calls and reads nothing
+ * else. An agent that edits code asks more often and for less, and pays for
+ * every answer again on each later turn: measured on such agents, three answers
+ * a run at the tier's ceiling brought in four times the text they saved in file
+ * reads. A host that pays that way can ask for smaller answers; the default is
+ * unchanged.
  *
- * A cap is never less than {@link MIN_EXPLORE_CAP_CHARS} and never raises a
- * tier. Anything that is not a whole number leaves the budget as it is.
- *
- * Like a tier's own budget it is what the answer is built to, not the longest
- * the text can be: every budget has a hard ceiling half again above it (see
- * `hardCeiling`), which the closing notes and the allocator's bounded
- * overshoot may use. Measured at a cap of 8,000 over three real projects (579
- * questions): 85% of the answers were past 8,000 characters, most between
- * 10,000 and 12,000, and none past 12,000. A host that needs a hard limit of N
- * sets two thirds of N.
+ * A cap never raises a tier. It is also a hard limit on the whole text returned,
+ * headings and notes included: {@link exploreCapChars} bounds the ceiling every
+ * answer is cut to.
  */
 export function cappedExploreBudget(budget: ExploreOutputBudget, cap: string | undefined): ExploreOutputBudget {
-  if (cap === undefined || !/^\d+$/.test(cap.trim())) return budget;
-  const chars = Math.max(MIN_EXPLORE_CAP_CHARS, Number(cap.trim()));
-  if (chars >= budget.maxOutputChars) return budget;
+  const chars = exploreCapChars(cap);
+  if (chars === null || chars >= budget.maxOutputChars) return budget;
   return heldTo(budget, chars);
+}
+
+/** `result`'s text cut at a line to `cap` characters: the backstop for the notices put around an answer. */
+function heldToChars(result: ToolResult, cap: number): ToolResult {
+  const first = result.content[0];
+  if (!first || first.text.length <= cap) return result;
+  const note = '\n… (cut to fit the answer\'s size limit)';
+  const cut = first.text.slice(0, cap - note.length);
+  const at = cut.lastIndexOf('\n');
+  first.text = (at > 0 ? cut.slice(0, at) : cut) + note;
+  return result;
 }
 
 export function getExploreOutputBudget(fileCount: number): ExploreOutputBudget {
@@ -3493,11 +3583,13 @@ export class ToolHandler {
         withWorktree,
         args.projectPath as string | undefined,
       );
-      return this.withIndexVersionNotice(
+      const answer = this.withIndexVersionNotice(
         withStaleness,
         args.projectPath as string | undefined,
         indexVersionWarnings,
       );
+      const cap = toolName === 'graphcall_explore' ? exploreCapChars(process.env.GRAPHCALL_EXPLORE_MAX_CHARS) : null;
+      return cap === null ? answer : heldToChars(answer, cap);
     } catch (err) {
       // Expected condition, not a malfunction: answer as a SUCCESS so the
       // agent keeps trusting the toolset for projects that ARE indexed.
@@ -3633,14 +3725,30 @@ export class ToolHandler {
   private async dispatchTool(toolName: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (toolName) {
       case 'graphcall_search': return await this.handleSearch(args);
-      case 'graphcall_callers': return await this.handleCallers(args);
-      case 'graphcall_callees': return await this.handleCallees(args);
-      case 'graphcall_impact': return await this.handleImpact(args);
+      case 'graphcall_callers': return await this.answeringOtherCase(args, (a) => this.handleCallers(a));
+      case 'graphcall_callees': return await this.answeringOtherCase(args, (a) => this.handleCallees(a));
+      case 'graphcall_impact': return await this.answeringOtherCase(args, (a) => this.handleImpact(a));
       case 'graphcall_explore': return await this.handleExplore(args);
       case 'graphcall_node': return await this.handleNode(args);
       case 'graphcall_files': return await this.handleFiles(args);
       default: return this.errorResult(`Unknown tool: ${toolName}`);
     }
+  }
+
+  /** callers/callees/impact answer the one name that differs only in case, and say so. */
+  private async answeringOtherCase(
+    args: Record<string, unknown>,
+    handle: (args: Record<string, unknown>) => Promise<ToolResult>,
+  ): Promise<ToolResult> {
+    const symbol = this.validateString(args.symbol, 'symbol');
+    if (typeof symbol !== 'string') return symbol;
+    const cg = this.getGraphCall(args.projectPath as string | undefined);
+    const other = this.findAllSymbols(cg, symbol).nodes.length === 0 ? otherCaseName(cg, symbol) : null;
+    if (!other) return handle(args);
+    const result = await handle({ ...args, symbol: other });
+    const first = result.content[0];
+    if (first) first.text = `${otherCaseNote(symbol, other)}\n\n${first.text}`;
+    return result;
   }
 
   /**
@@ -4498,6 +4606,8 @@ export class ToolHandler {
      * the agent took that as the tool having found the wrong method.
      */
     leadingIds: Iterable<string> = [],
+    /** The files a query pinned: the section is then about their symbols only. */
+    onlyFiles?: ReadonlySet<string>,
   ): string {
     const ROOT_CAP = 5; // only the symbols the query actually targeted
     const FILE_CAP = 4; // caller files listed per symbol before "+N more"
@@ -4509,14 +4619,16 @@ export class ToolHandler {
     const rel = (p: string) => p.replace(/\\/g, '/');
     const isTest = this.testCodeReading(cg);
 
-    const roots = [...new Set([...leadingIds, ...subgraph.roots])]
+    const roots = [...new Set([...leadingIds, ...subgraph.roots, ...(onlyFiles ? subgraph.nodes.keys() : [])])]
       .map((id) => subgraph.nodes.get(id))
-      .filter((n): n is Node => !!n && MEANINGFUL.has(n.kind))
-      .slice(0, ROOT_CAP);
+      .filter((n): n is Node => !!n && MEANINGFUL.has(n.kind) && (!onlyFiles || onlyFiles.has(n.filePath)))
+      // A pinned file's symbols are all candidates: the first five with callers.
+      .slice(0, onlyFiles ? undefined : ROOT_CAP);
     if (roots.length === 0) return '';
 
     const entries: string[] = [];
     for (const root of roots) {
+      if (entries.length >= ROOT_CAP) break;
       let callers: Array<{ node: Node }> = [];
       try { callers = cg.getCallers(root.id) as Array<{ node: Node }>; } catch { /* skip this root */ }
 
@@ -4819,6 +4931,23 @@ export class ToolHandler {
       }
     }
 
+    // A code name that no symbol has may be a file's name or stem, which names
+    // that file as surely as its path would.
+    try {
+      const unnamed = codeShapedQueryTokens(matchQuery).filter((t) => cg.getNodesByName(t).length === 0);
+      if (unnamed.length > 0 && lineAnchors.length === 0) {
+        const files = cg.getFiles().map((f) => f.path);
+        for (const token of unnamed) {
+          const found = filesNamed(files, token);
+          if (found.length === 0 || found.length > 3) continue;
+          for (const file of found) {
+            if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+          }
+          matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
+        }
+      }
+    } catch { /* never fail an explore call */ }
+
     // A query that names ONE symbol — "what is X", "who calls X", "what breaks
     // if X changes" — gets its definition and every line that depends on it,
     // sized to the symbol rather than to the budget (#3407). A query that pins
@@ -4826,6 +4955,15 @@ export class ToolHandler {
     if (pinnedFiles.length === 0 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
       const oneSymbol = this.exploreOneSymbol(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       if (oneSymbol) return oneSymbol;
+      // Names written like code, none of them in the index: nothing to show.
+      // Searched by their parts they filled the budget with unrelated files.
+      const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, matchQuery, query);
+      if (unknown) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no name of the query is indexed');
+        return { ...this.textResult(unknown), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: unknown.length,
+        } };
+      }
     }
 
     // A query that names two or more symbols the index defines —
@@ -5263,20 +5401,9 @@ export class ToolHandler {
         // token at a hump boundary or as a prefix.
         // Exact-empty + camel-shaped only (bare words keep the NL-stopword
         // guard below), shortest-first, capped so a hot infix can't flood.
-        if (cands.length === 0 && !isQual && /[a-z][A-Z]/.test(t)) {
-          const lcToken = t.toLowerCase();
-          cands = cg
-            .getNodesByNameSubstring(t, {
-              kinds: ['function', 'method', 'component', 'variable', 'constant'],
-              limit: 60,
-            })
+        if (cands.length === 0 && !isQual) {
+          cands = camelDefiners(cg, t)
             .filter((n) => SEEDABLE.has(n.kind) && !isTestPath(n.filePath))
-            .filter((n) => {
-              const idx = n.name.toLowerCase().indexOf(lcToken);
-              if (idx < 0) return false;
-              if (idx === 0) return n.name.length > t.length; // prefix definer
-              return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
-            })
             .sort((a, b) => a.name.length - b.name.length)
             .slice(0, 3);
         }
@@ -5352,6 +5479,20 @@ export class ToolHandler {
         for (const n of tierPicks) {
           if (!isInterfaceOwnedMethod(n)) tierSeedIds.add(n.id);
         }
+      }
+    }
+
+    // A query that names a file, and nothing beyond what is in it, is about that
+    // file: only files a call or reference edge connects to what was named come
+    // with it. `acme_tool.py main` otherwise drew in every file with a `main`.
+    if (pinnedFiles.length > 0) {
+      const connected = connectedToPinned(cg, pinnedFiles, matchQuery);
+      if (connected) {
+        for (const [id, node] of subgraph.nodes) {
+          if (!connected.has(node.filePath)) subgraph.nodes.delete(id);
+        }
+        subgraph.roots = subgraph.roots.filter((id) => subgraph.nodes.has(id));
+        subgraph.edges = subgraph.edges.filter((e) => subgraph.nodes.has(e.source) && subgraph.nodes.has(e.target));
       }
     }
 
@@ -5912,7 +6053,9 @@ export class ToolHandler {
     // Blast radius (always-on, compact): for the entry symbols, who depends on
     // them + which tests cover them — locations only, no source — so the agent
     // knows what to update/verify before editing without a separate call.
-    const blastRadius = this.buildBlastRadiusSection(cg, subgraph, exactNodeIds);
+    const blastRadius = pinnedSet.size > 0
+      ? this.buildBlastRadiusSection(cg, subgraph, [...exactNodeIds, ...namedSeedIds], pinnedSet)
+      : this.buildBlastRadiusSection(cg, subgraph, exactNodeIds);
     if (blastRadius) lines.push(blastRadius);
 
     // Relationship map — show how symbols connect
@@ -6111,7 +6254,9 @@ export class ToolHandler {
     // tool-result limit (~25K chars): above it the result is externalized to a
     // file the agent Reads back (a 35K vscode explore did exactly this in the
     // n=4 A/B).
-    const hardCeiling = Math.min(Math.round(budget.maxOutputChars * 1.5), 25000);
+    // A host's cap is the ceiling itself: nothing is allowed past it.
+    const cap = exploreCapChars(process.env.GRAPHCALL_EXPLORE_MAX_CHARS);
+    const hardCeiling = Math.min(Math.round(budget.maxOutputChars * 1.5), 25000, cap ?? Infinity);
     // What the epilogue is OWED — the part of it the loop must not spend (CG-26).
     // Not a flat margin: the old 600 was neither the epilogue's size (1,064 on
     // gin, 2,231 on excalidraw) nor a bound on it, so the loop budgeted for a
@@ -6425,7 +6570,7 @@ export class ToolHandler {
       // carry-forward the `allowance` line grants is exactly the carry-forward
       // this bound funds.
       const headroom = Math.max(0, renderCeiling - totalChars - sectionOverhead(filePath, group.nodes));
-      const fundedHeadroom = Math.max(
+      let fundedHeadroom = Math.max(
         Math.min(guaranteed, headroom),
         headroom - owedPayableBelow(fileIndex, Math.max(0, headroom - guaranteed)),
       );
@@ -6802,6 +6947,20 @@ export class ToolHandler {
           .sort((a, b) => a.start - b.start)
           .map((r) => ({ range: r, text: renderSpan(r) }));
       };
+
+      // Under a host's cap the files below are not all payable, so the
+      // definitions the query named are funded before them: a weaker file is
+      // dropped rather than a named body cut.
+      if (cap !== null) {
+        const named = group.nodes
+          .filter((n) => (namedSeedIds.has(n.id) || exactNodeIds.has(n.id)) && !TYPE_KINDS.has(n.kind))
+          .reduce((sum, n) => sum + renderedSpanCost(n.startLine, n.endLine), 0);
+        if (named > 0) {
+          const need = Math.min(headroom, named + 200);
+          allowance = Math.max(allowance, need);
+          fundedHeadroom = Math.max(fundedHeadroom, need);
+        }
+      }
 
       // Disk-drift gate (#1474): every render branch below except whole-file
       // slices fileContent (CURRENT bytes) at INDEXED line ranges. Content is
@@ -7339,9 +7498,9 @@ export class ToolHandler {
           const key = `${edge.line}:${edge.target}`;
           if (edgeLines.has(key)) continue;
           edgeLines.add(key);
-          // Look up target name from subgraph first, fall back to edge kind
-          const targetNode = subgraph.nodes.get(edge.target);
-          const targetName = targetNode?.name ?? edge.kind;
+          // A target the gather does not hold has no name here: its line is
+          // still shown, and nothing is listed for it (an edge kind is no symbol).
+          const targetName = subgraph.nodes.get(edge.target)?.name ?? '';
           ranges.push({ start: edge.line, end: edge.line, name: targetName, kind: edge.kind, importance: 2, spine: false });
         }
       }
@@ -7372,10 +7531,11 @@ export class ToolHandler {
         members: ExploreRange[];
       };
       const clusters: ExploreCluster[] = [];
+      const labelOf = (r: ExploreRange): string[] => (r.name ? [`${r.name}(${r.kind})`] : []);
       let current: ExploreCluster = {
         start: ranges[0]!.start,
         end: ranges[0]!.end,
-        symbols: [`${ranges[0]!.name}(${ranges[0]!.kind})`],
+        symbols: labelOf(ranges[0]!),
         score: ranges[0]!.importance,
         maxImportance: ranges[0]!.importance,
         hasSpine: ranges[0]!.spine,
@@ -7387,7 +7547,7 @@ export class ToolHandler {
         const r = ranges[i]!;
         if (r.start <= current.end + gapThreshold) {
           current.end = Math.max(current.end, r.end);
-          current.symbols.push(`${r.name}(${r.kind})`);
+          current.symbols.push(...labelOf(r));
           current.score += r.importance;
           current.maxImportance = Math.max(current.maxImportance, r.importance);
           current.hasSpine = current.hasSpine || r.spine;
@@ -7398,7 +7558,7 @@ export class ToolHandler {
           current = {
             start: r.start,
             end: r.end,
-            symbols: [`${r.name}(${r.kind})`],
+            symbols: labelOf(r),
             score: r.importance,
             maxImportance: r.importance,
             hasSpine: r.spine,
@@ -8245,7 +8405,7 @@ export class ToolHandler {
         clipped: chosenNow.size < clusters.length || anyClusterShrunk,
         // Every member of every cluster, chosen or not: a dropped cluster, a
         // shrunk one and a windowed spine all leave a member short.
-        wanted: ranges,
+        wanted: ranges.filter((r) => r.name),
         fullBody: sectionText(fullClusterParts),
         fullRanges: fullClusterParts.map((p) => p.range),
       });
@@ -8450,18 +8610,21 @@ export class ToolHandler {
     const EPILOGUE_CUT_NOTE = EXPLORE_FALLBACK_NOTES.cut[
       epilogueOnlyCut !== null && trimmedIn(epilogueOnlyCut) ? 'trimmed' : 'complete'];
 
-    if (output.length > hardCeiling
+    // Under a cap, the summary line still to be filled in counts against it.
+    const ceiling = cap === null ? hardCeiling : hardCeiling - Math.max(0, summaryReserve - SUMMARY_SENTINEL.length);
+    if (output.length > ceiling
         && epilogueOnlyCut !== null
-        && epilogueOnlyCut.length + EPILOGUE_CUT_NOTE.length <= hardCeiling) {
+        && epilogueOnlyCut.length + EPILOGUE_CUT_NOTE.length <= ceiling) {
       finalText = epilogueOnlyCut + EPILOGUE_CUT_NOTE;
-    } else if (output.length > hardCeiling) {
+    } else if (output.length > ceiling) {
       // Still over with the epilogue gone: cut at a FILE-SECTION boundary (the
       // last ``**` `` file header before the ceiling) so we drop whole trailing
       // file-sections rather than slicing
       // through a method body — a half-rendered method just forces the Read this
       // tool exists to prevent. Fall back to a line boundary only if no section
       // header sits in the back half (degenerate single-giant-section case).
-      const cut = output.slice(0, hardCeiling);
+      const cut = output.slice(0, cap === null ? ceiling : ceiling
+        - Math.max(EXPLORE_FALLBACK_NOTES.truncated.trimmed.length, EXPLORE_FALLBACK_NOTES.truncated.complete.length));
       const lastSection = cut.lastIndexOf('\n' + FILE_SECTION_PREFIX);
       const boundary = lastSection > hardCeiling * 0.5 ? lastSection : cut.lastIndexOf('\n');
       const safe = boundary > 0 ? cut.slice(0, boundary) : cut;
@@ -8566,6 +8729,29 @@ export class ToolHandler {
   }
 
   /**
+   * The answer for a query of code names the index has none of: said plainly,
+   * with the nearest names and no source. Null when any of them is indexed, or
+   * the query holds anything else, which the general path answers.
+   */
+  private unknownNamesAnswer(cg: GraphCall, matchQuery: string, query: string): string | null {
+    const names = codeOnlyQueryNames(matchQuery);
+    if (!names) return null;
+    try {
+      // The whole string as written may be a name (a constant, a route).
+      if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
+      if (cg.getUnseenNames(names).length < names.length) return null;
+      if (names.some((n) => camelDefiners(cg, n).length > 0 || this.isListedMemberName(cg, n))) return null;
+      const near = closestNames(cg, names);
+      return `No relevant code found for "${query}"\n\n${notInIndexNote(names, false)}`
+        + (near.length > 0
+          ? `\n\nClosest indexed names (not confirmed matches): ${near.map((n) => `\`${n}\``).join(', ')}. Retry graphcall_explore with one if that is what you meant.`
+          : '');
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
    * graphcall_explore for a query that names one symbol (#3407; see
    * `explore-one-symbol.ts`). Null hands the query to the general path: no
    * single name, a name with no definition or more than three, or a definition
@@ -8583,15 +8769,24 @@ export class ToolHandler {
     driftCache: Map<string, boolean>,
   ): ToolResult | null {
     if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
-    const name = oneSymbolQueryName(matchQuery);
-    if (!name) return null;
+    let name = oneSymbolQueryName(matchQuery);
     let defs: Node[] | null;
     try {
-      defs = oneSymbolDefinitions(cg, name);
+      defs = name ? oneSymbolDefinitions(cg, name) : null;
+      // A type and a member of it name the member (`Service unlink`).
+      const member = name ? null : typeMemberQuery(cg, matchQuery);
+      if (member) ({ name, defs } = member);
+      // A constant written as a string (`billing:retry-limit`) is no token the
+      // query is split into: try the whole of it as written.
+      const whole = matchQuery.trim();
+      if (!defs && cg.getNodesByName(whole).length > 0) {
+        name = whole;
+        defs = oneSymbolDefinitions(cg, whole);
+      }
     } catch {
       return null;
     }
-    if (!defs) return null;
+    if (!name || !defs) return null;
 
     // Each file read once, and only trusted when it still matches the index:
     // a changed file's indexed line numbers can point at other code (#1474).
@@ -8711,9 +8906,14 @@ export class ToolHandler {
       if (narrowed.length > 0) matches = narrowed;
     }
 
+    // Nothing is spelled as asked: the answer is for another name, so say which.
+    const note = matches.some((n) => n.name === symbol) || /[.\/]|::/.test(symbol)
+      ? ''
+      : `${otherCaseNote(symbol, matches[0]!.name)}\n\n`;
+
     // Single definition — the common case.
     if (matches.length === 1) {
-      return this.textResult(this.truncateOutput(await this.renderNodeSection(cg, matches[0]!, includeCode)));
+      return this.textResult(note + this.truncateOutput(await this.renderNodeSection(cg, matches[0]!, includeCode)));
     }
 
     // Multiple definitions share this name — overloads, or same-named methods on
@@ -8766,7 +8966,7 @@ export class ToolHandler {
         }
         list = [...inIndexOrder(shown, (n) => n).map(listLine), omittedLine(capOrder.slice(shown.length))];
       }
-      return this.textResult(this.truncateOutput([...prefix, ...list].join('\n')));
+      return this.textResult(note + this.truncateOutput([...prefix, ...list].join('\n')));
     }
 
     const BODY_BUDGET = 12000; // leaves room under MAX_OUTPUT_LENGTH for the header + list
@@ -8774,7 +8974,9 @@ export class ToolHandler {
     // SHORT overloads (Alamofire's 10 `validate` variants, each a few lines) all
     // render in full rather than relegating the one the agent wanted to a
     // bodiless list. Only a set of many LARGE bodies hits the char budget first.
-    const HARD_CAP = 16;
+    // A common name (more than ten definitions) is a list of locations with a
+    // few bodies: sixteen bodies of `get` answer no question.
+    const HARD_CAP = matches.length > 10 ? 3 : 16;
     const driftCache = new Map<string, boolean>();
     type Body = { node: Node; section: string };
     let rendered: Body[] = [];
@@ -8832,7 +9034,7 @@ export class ToolHandler {
         notRendered = rest;
       }
     }
-    return this.textResult(this.truncateOutput(compose(rendered, notRendered)));
+    return this.textResult(note + this.truncateOutput(compose(rendered, notRendered)));
   }
 
   /**
@@ -9574,8 +9776,11 @@ export class ToolHandler {
       const lower = symbol.toLowerCase();
       const listed = cg.findObjectMembers(symbol, { limit: 10 }).map((r) => r.node).filter((n) => n.name.toLowerCase() === lower);
       if (listed.length > 0) return listed;
-      // No exact match — use the single top fuzzy result (e.g. a file basename).
+      // No exact match — the same name in another case, else the single top
+      // fuzzy result (e.g. a file basename). The answer says which it shows.
       const fuzzy = cg.searchNodes(symbol, { limit: 10 });
+      const otherCase = fuzzy.map((r) => r.node).filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
+      if (otherCase.length > 0) return otherCase;
       return fuzzy[0] ? [fuzzy[0].node] : [];
     }
 

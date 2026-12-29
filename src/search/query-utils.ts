@@ -461,6 +461,23 @@ export function isTestPath(filePath: string): boolean {
   return known;
 }
 
+/** A route's own file under a routing folder, or anything under an API folder. */
+const ROUTE_FILE = /(?:^|\/)(?:app|pages|routes)\/(?:.*\/)?(?:(?:route|page|layout)\.[cm]?[jt]sx?|\+(?:page|layout|server)(?:\.server)?\.(?:svelte|[cm]?[jt]s))$|(?:^|\/)(?:pages|server)\/api\//;
+
+/**
+ * {@link isTestPath} for a list of tests to run: in a route's file the folders
+ * are URL segments, so `app/api/flows/[id]/test/route.ts` serves `/test` and
+ * tests nothing. Only its own name can make it one. A routing folder that is
+ * itself inside a test tree (`test/app/page.tsx`) is read as before.
+ */
+export function isSuiteFile(filePath: string): boolean {
+  const routed = ROUTE_FILE.exec(filePath);
+  if (!routed || filePath.includes('__tests__/') || isTestPath(`${filePath.slice(0, routed.index)}/x`)) {
+    return isTestPath(filePath);
+  }
+  return isTestPath(path.basename(filePath));
+}
+
 /** Resolving asks about the same paths for every reference and candidate, and the answer takes seven patterns. */
 const TEST_PATHS = new Map<string, boolean>();
 const TEST_PATHS_KEEP = 100_000;

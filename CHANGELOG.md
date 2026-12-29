@@ -20,6 +20,12 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 - Laravel keys written as plain strings are searchable: `graphcall callers services.stripe.key` shows what reads and writes a `config`, `env` or `Cache` key, and `keyMethods` in `graphcall.json` names your own readers and writers, such as `SettingsService::get`. Only keys are stored, never values. Run `graphcall index` to pick this up.
 - A React or TypeScript app now links to the API routes in the same repository when it names paths in a constant object (`API.invoices`, `API.invoice(id)`) or calls through an `axios.create` client whose base URL, such as `/api/v1`, comes from the environment. A path that could mean more than one route links to none. Run `graphcall index` to pick this up.
+- `GRAPHCALL_EXPLORE_MAX_CHARS` is now a hard limit on the whole answer, headings included (never below 6,000); weaker files are left out before the code you named is cut.
+- `graphcall_explore` answers a class and method (`AcmeService unlink`) with just that method and what depends on it, and a named file with only the files connected to it.
+- `graphcall affected` no longer lists a web route as a test just because its URL contains `test`, such as `app/api/flows/[id]/test/route.ts`.
+- `node`, `callers`, `callees` and `impact` now say when they answer a different spelling of the name you asked for, and `node` on a common name lists where it is defined with only a few bodies.
+- File headings in `graphcall_explore` answers no longer list `calls`, `imports` or `references` as if they were symbols.
+- `graphcall_explore` now answers a search made only of code names your project doesn't have with a short note and the closest names, instead of pages of unrelated code; a file's name or a constant written as a string is found first.
 - Elementor widgets are followed: registering a widget links to its `register_controls` and `render` methods, and `graphcall callers` on a control ID shows the methods that add it and read its setting.
 - WordPress hook names are now searchable: `graphcall callers acme_panel_tabs` or `graphcall explore` lists the code that fires the hook and everything registered on it, including closures and arrow functions. Run `graphcall index` to pick this up.
 - A PHP method reached through a name finished at run time, such as `$this->{'do' . $name}()`, is no longer listed as unused.

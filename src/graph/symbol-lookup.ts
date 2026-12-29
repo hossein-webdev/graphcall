@@ -279,6 +279,28 @@ export function lookupSymbolNodes(
   return { nodes: ranked, ambiguous: groupDefinitions(ranked).groups.length > 1 };
 }
 
+/**
+ * The one name in the index that differs from `symbol` only in case, or null.
+ * For a lookup whose exact spelling found nothing: the caller answers that
+ * name and says so.
+ */
+export function otherCaseName(cg: SymbolLookupHost, symbol: string): string | null {
+  if (isQualifiedSymbol(symbol)) return null;
+  const lower = symbol.toLowerCase();
+  const names = new Set(
+    cg.searchNodes(symbol, { limit: 50 })
+      .map((h) => h.node)
+      .filter((n) => n.kind !== 'file' && n.kind !== 'import' && n.kind !== 'export' && n.name.toLowerCase() === lower)
+      .map((n) => n.name)
+  );
+  return names.size === 1 ? [...names][0]! : null;
+}
+
+/** The note an answer for another spelling of a name opens with. */
+export function otherCaseNote(asked: string, shown: string): string {
+  return `> **Note:** no exact match for "${asked}", showing "${shown}".`;
+}
+
 /** One-line "kind at path:line" label used when disclosing an ambiguous query. */
 export function describeSymbolNode(node: Node): string {
   return `${node.kind} ${node.qualifiedName || node.name} (${node.language}) — ${node.filePath}:${node.startLine}`;

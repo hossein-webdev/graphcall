@@ -86,14 +86,14 @@ import { getTelemetry, TELEMETRY_DOCS, recordIndexEvent } from '../telemetry';
 // server itself is loaded lazily inside the `ui` action. See ui-server/constants.
 import { BROWSER_ENV, DEFAULT_UI_PORT } from '../ui-server/constants';
 import type { UiServerHandle } from '../ui-server';
-import { lookupSymbolNodes, describeSymbolNode, groupDefinitions } from '../graph/symbol-lookup';
+import { lookupSymbolNodes, describeSymbolNode, groupDefinitions, otherCaseName, otherCaseNote } from '../graph/symbol-lookup';
 import { callSiteLines, formatCallSiteLines, nonTestFirst } from '../graph/call-sites';
 import { goPackageReaderFor } from '../graph/go-package';
 import { groupFilesByPackage, packageGroupTitle, packageListingTitle } from '../graph/owning-package';
 import { buildTypeHierarchy, canHaveHierarchy, MAX_DESCENDANTS, MAX_DESCENDANT_DEPTH } from '../graph/type-hierarchy';
 import { isTestCode, testCodeReading } from '../graph/test-code';
 import type { Node, Edge, Language } from '../types';
-import { isTestPath } from '../search/query-utils';
+import { isSuiteFile, isTestPath } from '../search/query-utils';
 
 // Decided once, before `--color`/`--no-color` are stripped from argv below
 // (#1281). Piped/redirected stdout, NO_COLOR, or --no-color -> plain output.
@@ -3024,7 +3024,14 @@ for (const direction of ['callers', 'callees'] as const) {
         const cg = await openIndexToRead(projectPath);
         try {
           const limit = parseInt(options.limit || '20', 10);
-          const { nodes: targets } = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg));
+          let { nodes: targets } = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg));
+          const other = targets.length === 0 ? otherCaseName(cg, symbol) : null;
+          if (other) {
+            // stderr with --json, so stdout stays parseable.
+            (options.json ? console.error : console.log)(otherCaseNote(symbol, other));
+            symbol = other;
+            targets = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg)).nodes;
+          }
           if (targets.length === 0) {
             info(formatSymbolNotFound(symbol, cg.searchNodes(symbol, { limit: 5 }).map((m) => m.node.name)));
             return;
@@ -3194,7 +3201,13 @@ program
       const cg = await openIndexToRead(projectPath);
       try {
         const depth = Math.min(Math.max(parseInt(options.depth || '2', 10), 1), 10);
-        const { nodes: targets } = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg));
+        let { nodes: targets } = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg));
+        const other = targets.length === 0 ? otherCaseName(cg, symbol) : null;
+        if (other) {
+          (options.json ? console.error : console.log)(otherCaseNote(symbol, other));
+          symbol = other;
+          targets = lookupSymbolNodes(cg, symbol, goPackageReaderFor(cg)).nodes;
+        }
         if (targets.length === 0) {
           info(formatSymbolNotFound(symbol, cg.searchNodes(symbol, { limit: 5 }).map((m) => m.node.name)));
           return;
@@ -3512,7 +3525,7 @@ program
       // the MCP tools counted those very files as tests.
       function isTestFile(filePath: string): boolean {
         if (customFilter) return customFilter(filePath);
-        return isTestPath(filePath);
+        return isSuiteFile(filePath);
       }
 
       // BFS to find all transitive dependents of changed files, filtered to test files
