@@ -118,6 +118,15 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- Searching for a route like `GET /v1/orders` lists that route first, and `callers` lists the real definition before same-named test stubs.
+- `graphcall node` for a name that does not exist now says it was not found, with the closest names, instead of showing another symbol's code.
+- Possible callers that `graphcall_explore` and `graphcall callers` could not tie to a definition are only listed and counted from the same language, so a PHP method no longer shows Python calls.
+- A file heading in `graphcall_explore` lists each name once, with no empty entries like `(imports)`.
+- `graphcall_explore` puts both files first when you name two of them, and answers a name that is only written in a string or comment with the lines that write it instead of unrelated code.
+- Asking `graphcall_explore` about one exact name keeps the short, focused answer when a stray word or a name that does not exist is written beside it.
+- `graphcall_explore` and `callers` list a render or a route use once, at the line of the use, not also at the line the parent starts on.
+- `graphcall_explore` now says it lists every place only when it does, and names the lines that write the name with no link in the index.
+- `graphcall_explore` for a query that names several functions now shows every one of them, short ones whole, and says what it cut or left out, also under `GRAPHCALL_EXPLORE_MAX_CHARS`.
 - A project that has a `codegraph.json` and no `graphcall.json` keeps its settings, such as excluded folders.
 - A WordPress callback wrapped in a helper, such as `add_shortcode('card', my_guard('render_card'))`, is now linked.
 - WP-Cron hook names are linked: the code that schedules a hook reaches its callback, and `graphcall callers` on the hook lists the code that checks or clears the schedule.

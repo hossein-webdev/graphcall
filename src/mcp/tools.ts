@@ -37,7 +37,7 @@ import {
 import type { PendingFile } from '../sync';
 import type { Node, Edge, SearchResult, Subgraph, NodeKind, Language } from '../types';
 import { isTestFile, isTestPath, normalizeNameToken, splitAtCjkSwitches, isQueryNameToken } from '../search/query-utils';
-import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
+import { exactNameFirst, groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
 import { goPackageReaderFor } from '../graph/go-package';
 import {
   extractQueryPaths,
@@ -108,9 +108,13 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
+  loneNameQuery, writtenNameQuery,
+  renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
+  type OneSymbolContext,
 } from './explore-one-symbol';
+import { findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -436,6 +440,9 @@ function camelDefiners(cg: GraphCall, token: string): Node[] {
       return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
     });
 }
+
+/** Lines listed for a name that is only written. */
+const MAX_WRITTEN_LINES = 10;
 
 /** The indexed files `name` is the basename or file stem of (`undo_release` → `jobs/undo_release.py`). */
 function filesNamed(files: readonly string[], name: string): string[] {
@@ -1395,6 +1402,9 @@ export function joinPartsWithNamedGaps(
   return out;
 }
 
+/** A header label made from an edge (`name(calls)`), not from a definition. */
+const EDGE_LABEL = /\((?:calls|imports|exports|extends|implements|references|type_of|returns|instantiates|overrides|decorates)\)$/;
+
 /**
  * Prefer symbols the trim dropped when filling the per-file header's named
  * slots, so `+N more` is less likely to hide the answer (#1711). Frequency
@@ -1423,6 +1433,20 @@ export function biasHeaderSymbols(
     elidedRank.set(`${s.name}(${s.kind})`, i);
     if (!elidedRank.has(s.name)) elidedRank.set(s.name, i);
   });
+  // A header lists each name once. A line that only refers to a symbol is
+  // labelled with its edge kind (`db(calls)`, `db(imports)`): it adds nothing
+  // beside the name's definition or another such line, and neither does a line
+  // whose target has no name here, or the file itself.
+  const nameOf = (label: string) => label.replace(/\([^()]*\)$/, '');
+  const defined = new Set([...counts.keys()].filter((label) => !EDGE_LABEL.test(label)).map(nameOf));
+  const referred = new Set<string>();
+  for (const label of [...counts.keys()]) {
+    const name = nameOf(label);
+    const edge = EDGE_LABEL.test(label);
+    if (name && !label.endsWith('(file)') && !(edge && (defined.has(name) || referred.has(name)))) {
+      if (edge) referred.add(name);
+    } else counts.delete(label);
+  }
   const score = (label: string): [number, number, number] => {
     const name = label.replace(/\(.*\)$/, '');
     const preferred = elidedSet.has(label) || elidedNames.has(name) ? 1 : 0;
@@ -3767,13 +3791,13 @@ export class ToolHandler {
     const rawLimit = Number(args.limit) || 10;
     const limit = clamp(rawLimit, 1, 100);
 
-    const results = cg.searchNodes(query, {
+    const results = exactNameFirst(cg, query, cg.searchNodes(query, {
       limit,
       kinds: kind ? [kind as NodeKind] : undefined,
       // A field of an object literal with no node of its own (#3408) is a
       // match to list like any other: name, file and line.
       listedMembers: true,
-    });
+    }), limit, kind ? [kind] : undefined);
 
     if (results.length === 0) {
       return this.textResult(`No results found for "${query}"`);
@@ -3802,9 +3826,10 @@ export class ToolHandler {
    */
   private groupDefinitions(
     nodes: Node[],
-    fileFilter: string | undefined
+    fileFilter: string | undefined,
+    cg: GraphCall
   ): { groups: Node[][]; filteredOut: boolean } {
-    return groupDefinitions(nodes, fileFilter);
+    return groupDefinitions(nodes, fileFilter, this.testCodeReading(cg));
   }
 
   /** Section heading for one distinct definition in grouped output. */
@@ -3831,7 +3856,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
@@ -3841,13 +3866,14 @@ export class ToolHandler {
     // calls sit on, and the symbol itself when it calls itself. Callers outside
     // tests come first, so a cap never shows tests in their place.
     const isTest = this.testCodeReading(cg);
+    const readLines = lineReader(cg.getProjectRoot());
     const collect = (defNodes: Node[]) => {
       const callers: Node[] = [];
       const labels = new Map<string, string>();
       const sites = new Map<string, Edge[]>();
       const recursive = new Set<string>();
       for (const node of defNodes) {
-        for (const c of cg.getCallSites(node.id, 'callers')) {
+        for (const c of placeCallSites(node, cg.getCallSites(node.id, 'callers'), readLines)) {
           const known = sites.get(c.node.id);
           if (known) {
             known.push(...c.edges);
@@ -3928,7 +3954,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
@@ -4009,7 +4035,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
@@ -4269,7 +4295,8 @@ export class ToolHandler {
           '(synthesized — the indirect hops grep/Read would reconstruct; the `@file:line` is the wiring site)',
           '', ...synthLines, '');
         if (boundaries) out.push(boundaries);
-        out.push('> Full source for these symbols is below.\n');
+        out.push('');
+
         return { text: out.join('\n'), pathNodeIds: new Set(), namedNodeIds: new Set<string>([...named.keys(), ...dynNamed.keys()]), uniqueNamedNodeIds, spineCallSites: new Map<string, number>() };
       }
       // The search itself lives in `../graph/named-symbol-flow`, so the viewer's
@@ -4369,7 +4396,7 @@ export class ToolHandler {
       }
       if (boundaryText) out.push(boundaryText);
       if (polyText) out.push(polyText);
-      out.push('> Full source for these symbols is below — the call flow among them, followed by their bodies.', '');
+      out.push('');
       // namedNodeIds = every callable the agent explicitly named (a superset of
       // the spine). A file holding one is something the agent asked to SEE, so it
       // must keep full source even if it's an off-spine polymorphic sibling — the
@@ -4934,16 +4961,21 @@ export class ToolHandler {
     // A code name that no symbol has may be a file's name or stem, which names
     // that file as surely as its path would.
     try {
-      const unnamed = codeShapedQueryTokens(matchQuery).filter((t) => cg.getNodesByName(t).length === 0);
-      if (unnamed.length > 0 && lineAnchors.length === 0) {
+      const shaped = codeShapedQueryTokens(matchQuery);
+      const unnamed = new Set(shaped.filter((t) => cg.getNodesByName(t).length === 0));
+      if (unnamed.size > 0 && lineAnchors.length === 0) {
         const files = cg.getFiles().map((f) => f.path);
-        for (const token of unnamed) {
-          const found = filesNamed(files, token);
-          if (found.length === 0 || found.length > 3) continue;
-          for (const file of found) {
-            if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+        const naming = shaped.map((token) => ({ token, found: filesNamed(files, token) }))
+          .filter(({ found }) => found.length > 0 && found.length <= 3);
+        // Beside a stem no symbol has, a second file's stem names its file too,
+        // though a symbol has that name (`undo_release retry_queue`).
+        if (naming.some(({ token }) => unnamed.has(token))) {
+          for (const { token, found } of naming) {
+            for (const file of found) {
+              if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+            }
+            if (unnamed.has(token)) matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
           }
-          matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
         }
       }
     } catch { /* never fail an explore call */ }
@@ -4955,6 +4987,14 @@ export class ToolHandler {
     if (pinnedFiles.length === 0 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
       const oneSymbol = this.exploreOneSymbol(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       if (oneSymbol) return oneSymbol;
+      // A name that is only written, in a string or a comment: those lines.
+      const written = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.writtenNameAnswer(cg, projectRoot, matchQuery);
+      if (written) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no symbol has the name, lines write it');
+        return { ...this.textResult(written), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: written.length,
+        } };
+      }
       // Names written like code, none of them in the index: nothing to show.
       // Searched by their parts they filled the budget with unrelated files.
       const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, matchQuery, query);
@@ -4964,6 +5004,10 @@ export class ToolHandler {
           projectRoot, query, files: [], sourceBytes: 0, responseBytes: unknown.length,
         } };
       }
+      // An exact name with a stray word or a wrong name beside it asks about
+      // the exact name.
+      const focused = this.exploreLoneName(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      if (focused) return focused;
     }
 
     // A query that names two or more symbols the index defines —
@@ -4982,7 +5026,14 @@ export class ToolHandler {
         anchors = namedSymbolAnchors(cg, matchQuery);
       } catch { /* never fail an explore call: the query keeps the general answer */ }
     }
-    if (anchors) budget = sizedToNamedSymbols(budget, anchors.defs);
+    // Those definitions, whole, with their callers and callees as one line
+    // each. The general path below takes what this can't: a name with more
+    // definitions than one symbol has, or a file changed since indexing.
+    if (anchors) {
+      const focused = this.exploreNamed(cg, anchors, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      if (focused) return focused;
+      budget = sizedToNamedSymbols(budget, anchors.defs);
+    }
     // The files an anchored query's names are defined in ARE its answer: each is
     // kept whatever the score floor and the relevance gate make of it, sorted
     // ahead of every file but a pinned one, never cliffed, and given a slot. The
@@ -8739,13 +8790,61 @@ export class ToolHandler {
     try {
       // The whole string as written may be a name (a constant, a route).
       if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
-      if (cg.getUnseenNames(names).length < names.length) return null;
-      if (names.some((n) => camelDefiners(cg, n).length > 0 || this.isListedMemberName(cg, n))) return null;
+      if (this.missingNames(cg, names).length < names.length) return null;
       const near = closestNames(cg, names);
       return `No relevant code found for "${query}"\n\n${notInIndexNote(names, false)}`
         + (near.length > 0
           ? `\n\nClosest indexed names (not confirmed matches): ${near.map((n) => `\`${n}\``).join(', ')}. Retry graphcall_explore with one if that is what you meant.`
           : '');
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
+   * The answer for a name no symbol has but the indexed files write
+   * (`CASE-02-pending`): each line, with the symbol it is in. Split into words,
+   * such a name filled the budget with unrelated files.
+   */
+  private writtenNameAnswer(cg: GraphCall, projectRoot: string, matchQuery: string): string | null {
+    const name = writtenNameQuery(matchQuery);
+    if (!name) return null;
+    try {
+      if (this.findAllSymbols(cg, name).nodes.length > 0 || camelDefiners(cg, name).length > 0
+        || this.isListedMemberName(cg, name)) return null;
+      const { hits, searched } = this.textMentions(cg, projectRoot, name);
+      if (hits.length === 0) return null;
+      const files = new Map<string, { nodes: Node[]; lines: string[] }>();
+      const listed = hits.slice(0, MAX_WRITTEN_LINES).map(({ filePath, line, comment }) => {
+        let file = files.get(filePath);
+        if (!file) {
+          const nodes = cg.getNodesInFile(filePath);
+          // Never a line of a file of config keys: it holds values (#383).
+          const abs = nodes.some(isConfigLeafNode) ? null : validatePathWithinRoot(projectRoot, filePath);
+          file = { nodes, lines: abs ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [] };
+          files.set(filePath, file);
+        }
+        let holder: Node | null = null;
+        for (const node of file.nodes) {
+          if (node.kind === 'file' || node.kind === 'import' || node.startLine > line || node.endLine < line) continue;
+          if (!holder || node.endLine - node.startLine < holder.endLine - holder.startLine) holder = node;
+        }
+        const text = (file.lines[line - 1] ?? '').trim().slice(0, 160);
+        return `- \`${filePath}:${line}\``
+          + (holder && !isConfigLeafNode(holder) ? ` in \`${holder.name}\` (${holder.kind})` : '')
+          + (comment ? ' (comment)' : '')
+          + (text ? `: \`${text.replace(/`/g, "'")}\`` : '');
+      });
+      const rest = hits.length - listed.length;
+      return [
+        `\`${name}\` is not the name of any symbol. It is written here:`,
+        '',
+        ...listed,
+        '',
+        rest > 0 || !searched
+          ? `> Not every line is listed (${rest} more found${searched ? '' : ', and not every file was searched'}): search for the name for the rest.`
+          : '> These are all the lines of the indexed files that write it.',
+      ].join('\n');
     } catch {
       return null; // never fail an explore call: the general path answers instead
     }
@@ -8788,6 +8887,109 @@ export class ToolHandler {
     }
     if (!name || !defs) return null;
 
+    return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
+      'one-symbol answer (#3407)', (ctx) => renderOneSymbolAnswer(ctx, name!, defs!));
+  }
+
+  /**
+   * The answer for one exact name beside words or names that change nothing
+   * (see `loneNameQuery`): the name's own answer, or the named-symbols one when
+   * a plain word is a symbol too. Null for any other query.
+   */
+  private exploreLoneName(
+    cg: GraphCall,
+    matchQuery: string,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+  ): ToolResult | null {
+    if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
+    try {
+      const lone = loneNameQuery(cg, matchQuery, (name) => this.missingNames(cg, [name]).length === 1);
+      if (!lone) return null;
+      if (lone.names.length > 1) {
+        const anchors = { names: lone.names, defs: lone.defs, written: [...lone.names, ...lone.missing] };
+        return this.exploreNamed(cg, anchors, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      }
+      const note = lone.missing.length > 0 ? `${notInIndexNote(lone.missing, true)}\n\n` : '';
+      return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
+        'one name beside other words', (ctx) => {
+          const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, lone.names[0]!, lone.defs);
+          if (answer) answer.text = note + answer.text;
+          return answer;
+        });
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
+   * graphcall_explore for a query that names several symbols (see
+   * `renderNamedAnswer`). Null hands it to the general path: a name written
+   * like code that the index defines but not as an anchor (an overloaded name,
+   * which the general path ranks), or a drifted file.
+   */
+  private exploreNamed(
+    cg: GraphCall,
+    anchors: NamedSymbolAnchors,
+    matchQuery: string,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+  ): ToolResult | null {
+    try {
+      const named = new Set(anchors.names);
+      // A plain capitalised word (`Entry`) is a word, not a missing name.
+      const others = anchors.written.filter((token) => !named.has(token)
+        && (isIdentifierShapedToken(token) || cg.getNodesByName(token).length > 0));
+      const unseen = this.missingNames(cg, others);
+      if (unseen.length < others.length) return null;
+      // A test's namesake is not asked for while the code it tests has the name.
+      const isTest = this.testCodeReading(cg);
+      const production = new Set(anchors.defs.filter((def) => !isTest(def)).map((def) => def.name));
+      const defs = anchors.defs.filter((def) => !isTest(def) || !production.has(def.name));
+      // A file count the caller passed is the caller's to keep.
+      if (new Set(defs.map((def) => def.filePath)).size > maxFiles) return null;
+      const flow = this.buildFlowFromNamedSymbols(cg, matchQuery);
+      const ids = new Set(anchors.defs.map((def) => def.id));
+      const bridges = [...flow.pathNodeIds]
+        .filter((id) => !ids.has(id))
+        .map((id) => cg.getNode(id))
+        .filter((node): node is Node => node !== null && !isConfigLeafNode(node) && !isTest(node));
+      const lead = flow.text.trim();
+      const missing = unseen.length > 0 ? notInIndexNote(unseen, true) : '';
+      const head = [missing, lead].filter(Boolean).join('\n\n');
+      const sized = sizedToNamedSymbols(budget, [...defs, ...bridges]);
+      return this.focusedResult(cg, query, projectRoot, sized, maxFiles, indexedFileCount, driftCache,
+        'named-symbols answer', (ctx) => {
+          const answer = renderNamedAnswer(
+            { ...ctx, maxChars: ctx.maxChars - (head ? head.length + 2 : 0) }, defs, bridges);
+          if (answer && head) answer.text = `${head}\n\n${answer.text}`;
+          return answer;
+        });
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /** An answer built from definitions rather than from ranked files, as a tool result. */
+  private focusedResult(
+    cg: GraphCall,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+    label: string,
+    render: (ctx: OneSymbolContext) => OneSymbolAnswer | null,
+  ): ToolResult | null {
     // Each file read once, and only trusted when it still matches the index:
     // a changed file's indexed line numbers can point at other code (#1474).
     const read = new Map<string, { content: string; lines: string[] } | null>();
@@ -8812,7 +9014,7 @@ export class ToolHandler {
     const rel = (p: string) => p.replace(/\\/g, '/');
     let answer: OneSymbolAnswer | null;
     try {
-      answer = renderOneSymbolAnswer({
+      answer = render({
         cg,
         maxChars: budget.maxOutputChars,
         // A definition is the answer, so it may take half the tier's ceiling,
@@ -8824,13 +9026,14 @@ export class ToolHandler {
         elidedNote: elidedBodyNote,
         testsThroughCallers: (dependents) => this.indirectTestNote(cg, dependents, rel, isTest).replace(/^;\s*/, ''),
         nodeServed: this.isToolServed('node'),
-      }, name, defs);
+        textMentions: (name) => this.textMentions(cg, projectRoot, name),
+      });
     } catch {
       return null; // never fail an explore call: the general path answers instead
     }
     if (!answer) return null;
     ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)
-      ?.finishDirect('one-symbol answer (#3407)', answer.text, budget.maxOutputChars);
+      ?.finishDirect(label, answer.text, budget.maxOutputChars);
 
     const result = this.answerResult(cg, answer.text, answer.files);
     const files: ExploreFileEmission[] = answer.shown.map((s) => {
@@ -8850,6 +9053,27 @@ export class ToolHandler {
       responseBytes: answer.text.length,
     };
     return result;
+  }
+
+  /**
+   * The names of `names` the index has nowhere: no symbol, signature or comment,
+   * no object key listed by name, no camel-case name holding it.
+   */
+  private missingNames(cg: GraphCall, names: readonly string[]): string[] {
+    if (names.length === 0) return [];
+    return cg.getUnseenNames(names).filter((name) => camelDefiners(cg, name).length === 0 && !this.isListedMemberName(cg, name));
+  }
+
+  /** Where the indexed files write `name`, as they are on disk now. */
+  private textMentions(cg: GraphCall, projectRoot: string, name: string): TextMentions {
+    return findTextMentions(cg.getFiles(), (filePath) => {
+      try {
+        const abs = validatePathWithinRoot(projectRoot, filePath);
+        return abs ? readFileSync(abs, 'utf-8') : null;
+      } catch {
+        return null; // deleted since indexing
+      }
+    }, name);
   }
 
   /**
@@ -8880,7 +9104,9 @@ export class ToolHandler {
 
     let matches = this.findSymbolMatches(cg, symbol);
     if (matches.length === 0) {
-      return this.textResult(`Symbol "${symbol}" not found in the codebase`);
+      const near = closestNames(cg, [symbol]);
+      return this.textResult(`Symbol "${symbol}" not found in the codebase`
+        + (near.length > 0 ? `\nDid you mean: ${near.map((n) => `\`${n}\``).join(', ')}?` : ''));
     }
 
     // Disambiguate a heavily-overloaded name to a specific definition the caller
@@ -9753,8 +9979,8 @@ export class ToolHandler {
    * every overload instead of guessing one (the wrong guess → a Read). Keepers
    * rank before generated stubs (.pb.go etc.); stable within a group preserves
    * FTS order. Returns [] when nothing matches; a qualified lookup that finds no
-   * exact match returns [] rather than a misleading fuzzy file hit (#173); a
-   * bare name with no exact match falls back to the single top fuzzy result.
+   * exact match returns [] rather than a misleading fuzzy file hit (#173), and
+   * so does a bare name, but for the same name in another case or a file stem.
    */
   private findSymbolMatches(cg: GraphCall, symbol: string): Node[] {
     const isQualified = /[.\/]|::/.test(symbol);
@@ -9776,12 +10002,14 @@ export class ToolHandler {
       const lower = symbol.toLowerCase();
       const listed = cg.findObjectMembers(symbol, { limit: 10 }).map((r) => r.node).filter((n) => n.name.toLowerCase() === lower);
       if (listed.length > 0) return listed;
-      // No exact match — the same name in another case, else the single top
-      // fuzzy result (e.g. a file basename). The answer says which it shows.
-      const fuzzy = cg.searchNodes(symbol, { limit: 10 });
-      const otherCase = fuzzy.map((r) => r.node).filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
-      if (otherCase.length > 0) return otherCase;
-      return fuzzy[0] ? [fuzzy[0].node] : [];
+      // No exact match: only the same name in another case is shown, said so,
+      // or the file whose stem it is. Another symbol's body under a near name
+      // reads as the one asked for.
+      const near = cg.searchNodes(symbol, { limit: 10 }).map((r) => r.node);
+      const otherCase = near.filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
+      return otherCase.length > 0
+        ? otherCase
+        : near.filter((n) => n.kind === 'file' && n.name.replace(/\.[^.]+$/, '').toLowerCase() === lower).slice(0, 1);
     }
 
     // Qualified lookup (`Session.request`, `stage_apply::run`,

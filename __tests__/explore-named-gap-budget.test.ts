@@ -16,6 +16,9 @@ import * as os from 'os';
 import GraphCall from '../src/index';
 import { ToolHandler, joinPartsWithNamedGaps } from '../src/mcp/tools';
 
+// These test the general path's file allocator; a query of names has its own answer.
+process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0';
+
 describe('joinPartsWithNamedGaps spare budget', () => {
   const parts = [
     { range: { start: 1, end: 5 }, text: 'ONE' },

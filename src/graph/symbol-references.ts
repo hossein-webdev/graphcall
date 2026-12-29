@@ -16,9 +16,13 @@
  *
  * Read-only and query-time: nothing here writes the index.
  */
+import { readFileSync } from 'fs';
+import { validatePathWithinRoot } from '../utils';
 import type GraphCall from '../index';
 import type { Edge, EdgeKind, Node, NodeKind, UnresolvedReference } from '../types';
 import { goPackageReaderFor } from './go-package';
+import type { CallSiteRow } from './traversal';
+import { languageFamily } from './language-family';
 
 /** How a site depends on the definition, in the order an answer lists them. */
 export type ReferenceRelation =
@@ -192,7 +196,7 @@ function codeMentionLines(
 }
 
 /** `line` with its comments and strings blanked, given the block `state` it starts in. */
-function codeOf(line: string, syntax: Syntax, state: { close: string | null }): string {
+function codeOf(line: string, syntax: Syntax, state: { close: string | null }, keepStrings = false): string {
   let out = '';
   let i = 0;
   scan: while (i < line.length) {
@@ -212,9 +216,10 @@ function codeOf(line: string, syntax: Syntax, state: { close: string | null }): 
     if (syntax.quotes.includes(ch)) {
       let j = i + 1;
       while (j < line.length && line[j] !== ch) j += line[j] === '\\' ? 2 : 1;
-      if (j >= line.length) return out; // an unclosed string runs to the end of the line
+      // An unclosed string runs to the end of the line.
+      if (j >= line.length) return keepStrings ? out + line.slice(i) : out;
+      out += keepStrings ? line.slice(i, j + 1) : ' ';
       i = j + 1;
-      out += ' ';
       continue;
     }
     out += ch;
@@ -227,6 +232,64 @@ function codeOf(line: string, syntax: Syntax, state: { close: string | null }): 
 export function wholeNamePattern(name: string): RegExp {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'u');
+}
+
+/** Most indexed files, and bytes of them, searched for unlinked mentions of a name. */
+const MAX_SEARCHED_FILES = 4000;
+const MAX_SEARCHED_BYTES = 40_000_000;
+const MAX_MENTIONS = 2000;
+
+export interface TextMentions {
+  /**
+   * `comment`: the name is written only in a comment or docstring on that line.
+   * `quoted`: only in a string (or a comment), not as code.
+   */
+  hits: Array<{ filePath: string; line: number; language: string; comment: boolean; quoted: boolean }>;
+  /** False when a bound stopped the search before every file was read. */
+  searched: boolean;
+}
+
+/** A string literal on one line. */
+const QUOTED = /(['"`])(?:\\.|(?!\1)[^\\])*\1/g;
+
+/**
+ * Every line of the given files that writes `name` as a whole word, comments
+ * and strings included: what grep would find, so an answer built from edges can
+ * say what it has no edge for. Costs in proportion to the bytes read.
+ */
+export function findTextMentions(
+  files: ReadonlyArray<{ path: string; language: string }>,
+  read: (filePath: string) => string | null,
+  name: string,
+): TextMentions {
+  const pattern = wholeNamePattern(name);
+  const hits: TextMentions['hits'] = [];
+  let bytes = 0;
+  let searched = files.length <= MAX_SEARCHED_FILES;
+  for (const { path: filePath, language } of files.slice(0, MAX_SEARCHED_FILES)) {
+    const content = read(filePath);
+    if (content === null) continue;
+    bytes += content.length;
+    if (bytes > MAX_SEARCHED_BYTES || hits.length >= MAX_MENTIONS) return { hits, searched: false };
+    if (!content.includes(name)) continue;
+    const lines = content.split('\n');
+    const syntax = SYNTAX[language];
+    const state: { close: string | null } = { close: null };
+    for (let i = 0; i < lines.length; i++) {
+      const text = lines[i]!;
+      // Every line that can open or close a comment is tracked, not only hits.
+      const code = syntax ? codeOf(text, syntax, state, true) : text;
+      if (text.includes(name) && pattern.test(text)) {
+        hits.push({ filePath, line: i + 1, language, comment: !pattern.test(code), quoted: !pattern.test(code.replace(QUOTED, '')) });
+      }
+    }
+  }
+  return { hits, searched };
+}
+
+/** `</Panel>` closes the use above it; it is not another one. */
+function closingTag(name: string): RegExp {
+  return new RegExp(`</\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
 }
 
 /** `->` reaches a member here; elsewhere it opens a return type or a lambda's body. */
@@ -365,6 +428,59 @@ function relationOfKind(kind: string): ReferenceRelation {
 }
 
 /**
+ * The lines where `source` uses `def`, for an edge recorded at the line its
+ * source STARTS on (a component that renders another, a route that names its
+ * handler). Null when the edge's own line is the use, or none better is found.
+ */
+export function useLinesFor(
+  def: Node,
+  source: Node,
+  edge: Edge,
+  read: (filePath: string) => readonly string[] | null,
+): number[] | null {
+  if (!edge.line || (edge.provenance !== 'heuristic' && source.kind !== 'route')) return null;
+  const lines = read(source.filePath);
+  if (!lines) return null;
+  const pattern = wholeNamePattern(def.name);
+  const closing = closingTag(def.name);
+  const names = (code: string) => pattern.test(code.replace(closing, ''));
+  if (codeMentionLines(lines, edge.line, edge.line, pattern, source.language, names).length > 0) return null;
+  // A route's node is often its first line only; its handler sits a few below.
+  const end = Math.max(source.endLine ?? source.startLine, source.kind === 'route' ? source.startLine + 10 : 0);
+  const found = codeMentionLines(lines, source.startLine, end, pattern, source.language, names);
+  return found.length === 0 ? null : source.kind === 'route' ? found.slice(0, 1) : found;
+}
+
+/**
+ * Caller rows with one row per use, at the line of the use: a row that only
+ * repeats, through a synthesized edge, a line another caller holds is dropped.
+ */
+export function placeCallSites(
+  def: Node,
+  rows: readonly CallSiteRow[],
+  read: (filePath: string) => readonly string[] | null,
+): CallSiteRow[] {
+  const direct = new Set<string>();
+  const placed = rows.map((row) => {
+    let moved = 0;
+    const edges = row.edges.flatMap((edge) => {
+      const lines = useLinesFor(def, row.node, edge, read);
+      if (!lines) {
+        direct.add(`${row.node.filePath}\0${edge.line}`);
+        return [edge];
+      }
+      moved++;
+      return lines.map((line) => ({ ...edge, line }));
+    });
+    return { row: { ...row, edges }, synthesized: moved === row.edges.length };
+  });
+  return placed
+    .filter(({ row, synthesized }) => !synthesized
+      || !row.edges.every((e) => direct.has(`${row.node.filePath}\0${e.line}`)))
+    .map(({ row }) => row);
+}
+
+/**
  * Every site that refers to `def`. See the module comment for where the lines
  * come from.
  */
@@ -382,8 +498,9 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
    * name an attribute that is spelled the same (#3431). A member is told from
    * its class by the caller, so a member's mentions are taken as they come.
    */
+  const closing = closingTag(def.name);
   const namesIt = (language: string | undefined, through?: ReadonlySet<string>) => (code: string): boolean =>
-    mentionQualifiers(code, everyMention, language).some((q) =>
+    mentionQualifiers(code.replace(closing, ''), everyMention, language).some((q) =>
       container !== null || q === '' || homes.includes(q) || modules.includes(q) || (through?.has(q) ?? false));
   const linked = incoming.filter((e) => e.kind !== 'contains' && RELATION_OF[e.kind] !== undefined);
   const sources = cg.getNodesByIds([...new Set(linked.map((e) => e.source))]);
@@ -414,13 +531,16 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
   // One site per file and line; when two relations land on one line, the one
   // listed first in REFERENCE_RELATION_ORDER keeps it.
   const byLine = new Map<string, ReferenceSite>();
+  /** Sites moved off the line their edge recorded: a direct site of the same line replaces one. */
+  const moved = new Set<ReferenceSite>();
   const rank = (r: ReferenceRelation) => REFERENCE_RELATION_ORDER.indexOf(r);
   const keyOf = (filePath: string, line: number) => `${filePath}\0${line}`;
   const add = (site: ReferenceSite): void => {
     if (site.relation === 'uses' && site.owner && ownMembers.has(site.owner.id)) return;
     const key = keyOf(site.filePath, site.line);
     const held = byLine.get(key);
-    if (!held || rank(site.relation) < rank(held.relation)) byLine.set(key, site);
+    if (!held || (moved.has(held) && !moved.has(site) && site.edge)
+        || (rank(site.relation) < rank(held.relation) && !(moved.has(site) && held.edge && !moved.has(held)))) byLine.set(key, site);
   };
 
   const importingFiles: string[] = [];
@@ -445,7 +565,12 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
     if (relation === 'imports' && !importingFiles.includes(filePath)) importingFiles.push(filePath);
     if (!atFileLevel) filesWithSymbolSites.add(filePath);
     if (typeof edge.line === 'number' && edge.line > 0) {
-      add({ relation, filePath, line: edge.line, owner: atFileLevel ? null : ownerAt(source, edge.line), edge });
+      const used = useLinesFor(def, source, edge, opts.readLines);
+      for (const line of used ?? [edge.line]) {
+        const site = { relation, filePath, line, owner: atFileLevel ? null : ownerAt(source, line), edge };
+        if (used) moved.add(site);
+        add(site);
+      }
       if (BODY_SCANNED_KINDS.has(source.kind) && BODY_SCANNED_RELATIONS.has(relation)
           && bodiesToScan.size < MAX_BODIES_SCANNED) bodiesToScan.set(source.id, source);
       continue;
@@ -529,11 +654,31 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
     try {
       // One that is already a site (linked one way, parked another, or written
       // as this definition's) is not unlinked.
-      const found = cg.getUnlinkedReferencesNamed(def.name, Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length));
+      // A same-named call in another language reaches no definition of this one.
+      const found = cg.getUnlinkedReferencesNamed(def.name, Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length),
+        languageFamily(def.language));
       const isSite = (r: UnresolvedReference) => byLine.has(keyOf(r.filePath ?? '', r.line));
       unlinked = found.refs.filter((r) => !isSite(r)).slice(0, opts.unlinkedLimit);
       unlinkedTotal = Math.max(unlinked.length, found.total - found.refs.filter(isSite).length);
     } catch { /* never fail an answer over the unlinked list */ }
   }
   return { sites, unlinked, unlinkedTotal };
+}
+
+/** A project file's lines as they are on disk, read once; null when unreadable or outside the root. */
+export function lineReader(projectRoot: string): (filePath: string) => readonly string[] | null {
+  const held = new Map<string, readonly string[] | null>();
+  return (filePath) => {
+    let lines = held.get(filePath);
+    if (lines === undefined) {
+      try {
+        const abs = validatePathWithinRoot(projectRoot, filePath);
+        lines = abs ? readFileSync(abs, 'utf-8').split(/\r?\n/) : null;
+      } catch {
+        lines = null; // deleted since indexing
+      }
+      held.set(filePath, lines);
+    }
+    return lines;
+  };
 }

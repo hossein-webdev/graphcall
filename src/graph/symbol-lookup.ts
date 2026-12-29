@@ -216,7 +216,9 @@ export interface SymbolLookupResult {
  */
 export function groupDefinitions(
   nodes: Node[],
-  fileFilter?: string
+  fileFilter?: string,
+  /** Definitions in test code go last: a hundred stubs never bury the real one. */
+  isTest?: (node: Node) => boolean
 ): { groups: Node[][]; filteredOut: boolean } {
   let pool = nodes;
   let filteredOut = false;
@@ -235,7 +237,12 @@ export function groupDefinitions(
     if (group) group.push(n);
     else byDef.set(key, [n]);
   }
-  return { groups: [...byDef.values()], filteredOut };
+  const groups = [...byDef.values()];
+  if (isTest) {
+    const tests = new Set(groups.filter((group) => isTest(group[0]!)));
+    groups.sort((a, b) => Number(tests.has(a)) - Number(tests.has(b)));
+  }
+  return { groups, filteredOut };
 }
 
 /**
@@ -277,6 +284,29 @@ export function lookupSymbolNodes(
     (a, b) => (isGenerated(a.filePath) ? 1 : 0) - (isGenerated(b.filePath) ? 1 : 0)
   );
   return { nodes: ranked, ambiguous: groupDefinitions(ranked).groups.length > 1 };
+}
+
+/**
+ * Search results with the symbols of exactly the written name first. A name with
+ * a space or a slash (`GET /v1/orders`) is split by the text search, which then
+ * ranks every `get` above the route.
+ */
+export function exactNameFirst<T extends { node: Node; score: number }>(
+  cg: Pick<SymbolLookupHost, 'getNodesByName'>,
+  query: string,
+  results: T[],
+  limit: number,
+  kinds?: readonly string[]
+): Array<T | { node: Node; score: number }> {
+  if (!/[\s/]/.test(query.trim())) return results;
+  const name = query.trim().replace(/^(get|post|put|patch|delete|head|options) (?=\/)/i, (verb) => verb.toUpperCase());
+  const exact = cg.getNodesByName(name).filter((node) => !kinds || kinds.includes(node.kind));
+  if (exact.length === 0) return results;
+  const ids = new Set(exact.map((node) => node.id));
+  return [
+    ...exact.map((node) => ({ node, score: results[0]?.score ?? 1 })),
+    ...results.filter((result) => !ids.has(result.node.id)),
+  ].slice(0, limit);
 }
 
 /**

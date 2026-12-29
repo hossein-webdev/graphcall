@@ -168,7 +168,8 @@ describe('the answer for one TypeScript symbol', () => {
     expect(text).toContain('**Called by**');
     expect(text).toContain('- `renderEmbed` — `src/render.ts:4`: `const src = toValidURL(link);`');
     expect(text).toContain('- `Library.load` — `src/library.ts:5`: `return fetch(toValidURL(url));`');
-    expect(text).toContain('**Calls** `normalize` (`src/normalize.ts:1`)');
+    // One callee a line, with its signature.
+    expect(text).toContain('- `normalize` `(value: string): string` (`src/normalize.ts:1`)');
   });
 
   it('is sized to the symbol, not to the budget', async () => {

@@ -37,6 +37,9 @@ import { ToolHandler } from '../src/mcp/tools';
 import { attributeSourceBytes } from '../src/mcp/explore-diagnostics';
 import type { ExploreDiagnosticReport, ExploreDiagnosticFile } from '../src/mcp/explore-diagnostics';
 
+// These test the general path's file allocator; a query of names has its own answer.
+process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0';
+
 const FIXTURE_SRC = path.join(__dirname, 'fixtures', 'displacement-ts');
 const FILLER_FILES = 520;
 

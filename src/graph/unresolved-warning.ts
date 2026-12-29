@@ -1,5 +1,6 @@
 import type GraphCall from '../index';
 import type { Node } from '../types';
+import { languageFamily } from './language-family';
 
 /**
  * The warning a callers / impact answer carries when the index holds references
@@ -8,7 +9,9 @@ import type { Node } from '../types';
  */
 export function unresolvedWarning(cg: GraphCall, targets: Node[]) {
   const names = [...new Set(targets.map((node) => node.name))];
-  const count = names.reduce((sum, name) => sum + cg.getUnlinkedReferencesNamed(name, 0).total, 0);
+  // Only the definitions' own languages: a Python `m.get()` is no use of a PHP `get`.
+  const count = names.reduce((sum, name) => sum + cg.getUnlinkedReferencesNamed(name, 0,
+    [...new Set(targets.filter((node) => node.name === name).flatMap((node) => languageFamily(node.language)))]).total, 0);
   if (count === 0) return undefined;
   const noun = count === 1 ? 'reference' : 'references';
   return {

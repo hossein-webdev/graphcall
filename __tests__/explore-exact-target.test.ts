@@ -81,6 +81,9 @@ const COMPILER = 'compiler.py';
 const PLANNER = 'planner.py';
 
 describe('graphcall_explore — exact targets (qualified names, line anchors)', () => {
+  // These are about the general path's file render; a query of names has its own answer.
+  beforeAll(() => { process.env.GRAPHCALL_EXPLORE_NAMED_SIZING = '0'; });
+  afterAll(() => { delete process.env.GRAPHCALL_EXPLORE_NAMED_SIZING; });
   let testDir: string;
   let cg: GraphCall;
   let handler: ToolHandler;
