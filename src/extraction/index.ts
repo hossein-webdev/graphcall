@@ -339,6 +339,10 @@ const JVM_BUILD_PACKAGE_DIRS: readonly string[] = [
 const DEFAULT_IGNORE_PATTERNS: string[] = [
   ...Array.from(DEFAULT_IGNORE_DIRS, (d) => `${d}/`),
   '*.egg-info/',     // Python packaging metadata
+  // A browser profile left in a project (headless tests): its extension bundles.
+  '**/Default/Extensions/',
+  '**/Default/Service Worker/',
+  '**/User Data/Default/',
   'cmake-build-*/',  // CLion / CMake build trees
   'bazel-*/',        // Bazel output symlink trees
   // Android resource dirs at any depth, with their qualifier variants (#1047).
