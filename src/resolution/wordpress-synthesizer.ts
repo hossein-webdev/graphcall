@@ -4,6 +4,8 @@
  *
  *  - `wp-hook`: `do_action('x')` / `apply_filters('x')` → every callable the
  *    project passes to `add_action('x', …)` / `add_filter('x', …)`.
+ *  - `wp-ajax`: a script's `action: 'x'` → the callables on `wp_ajax_x` /
+ *    `wp_ajax_nopriv_x`.
  *
  * Only a literal name pairs; a name built at run time links nothing.
  */
@@ -16,6 +18,10 @@ import { argumentsAt } from './tier-synthesizer';
 import { enclosingFn, makeLineAt } from './synth-utils';
 
 const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+/** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
+const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
+/** `action: 'x'`, `formData.append('action', 'x')`, `…?action=x`; group 1, 2 or 3 is the name. */
+const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)\(\s*['"]action['"]\s*,\s*['"]([\w-]+)['"]|[?&]action=([\w-]+)/g;
 /** shortcut: a hook with more callbacks than this links the first ones only; raise if a real plugin hits it. */
 const MAX_PER_NAME = 40;
 
@@ -129,6 +135,33 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   for (const { hook, source, line } of dispatches) {
     for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {
       add(source, target, 'calls', line, { synthesizedBy: 'wp-hook', event: hook, registeredAt: at });
+    }
+  }
+  const ajax = new Map<string, Array<{ target: Node; at: string }>>();
+  for (const [hook, handlers] of hooks) {
+    const action = /^wp_ajax_(?:nopriv_)?(.+)$/.exec(hook)?.[1];
+    if (action) ajax.set(action, [...(ajax.get(action) ?? []), ...handlers]);
+  }
+  if (ajax.size) {
+    for (const file of ctx.getAllFiles()) {
+      if ((++scanned & 15) === 0) await onYield();
+      if (!SCRIPT_FILE.test(file)) continue;
+      const content = ctx.readFile(file);
+      if (!content || !content.includes('action')) continue;
+      const safe = stripCommentsForRegex(content, PHP_FILE.test(file) ? 'php' : 'typescript');
+      const nodes = ctx.getNodesInFile(file);
+      const lineOf = makeLineAt(safe, 1);
+      for (const m of safe.matchAll(AJAX_SEND)) {
+        const action = (m[1] ?? m[2] ?? m[3])!;
+        const handlers = ajax.get(action);
+        if (!handlers) continue;
+        const line = lineOf(m.index);
+        const source = sourceAt(nodes, line);
+        if (!source) continue;
+        for (const { target, at } of handlers.slice(0, MAX_PER_NAME)) {
+          add(source, target, 'calls', line, { synthesizedBy: 'wp-ajax', event: action, registeredAt: at });
+        }
+      }
     }
   }
   return edges;
