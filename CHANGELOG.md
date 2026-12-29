@@ -104,6 +104,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- `graphcall_explore` puts both files first when you name two of them, and answers a name that is only written in a string or comment with the lines that write it instead of unrelated code.
 - Asking `graphcall_explore` about one exact name keeps the short, focused answer when a stray word or a name that does not exist is written beside it.
 - `graphcall_explore` and `callers` list a render or a route use once, at the line of the use, not also at the line the parent starts on.
 - `graphcall_explore` now says it lists every place only when it does, and names the lines that write the name with no link in the index.

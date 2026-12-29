@@ -108,6 +108,25 @@ export function codeOnlyQueryNames(query: string): string[] | null {
 }
 
 /**
+ * The one name a query asks about that may be no symbol's but a string's
+ * (`CASE-02-pending`) or a comment's: one code name, at most a plain word or two
+ * beside it. Words joined by hyphens (`real-time`) are English beside others.
+ */
+export function writtenNameQuery(query: string): string | null {
+  const names: string[] = [];
+  let stray = 0;
+  for (const raw of query.split(/[\s,;?!]+/)) {
+    const token = raw.replace(/^[`'"([{<]+/, '').replace(/(?:\(\))?[`'")\]}>.:]*$/, '').replace(/\(\)$/, '');
+    if (!token || (token === token.toLowerCase() && QUESTION_WORDS.has(token))) continue;
+    if (!CODE_ONLY.test(token) || hasCjk(token)) stray++;
+    else if (!names.includes(token)) names.push(token);
+  }
+  const name = names.length === 1 ? names[0]! : null;
+  if (!name || stray > MAX_STRAY_WORDS || (stray > 0 && /^\p{L}+(?:-\p{L}+)+$/u.test(name))) return null;
+  return name;
+}
+
+/**
  * `AcmeLinkService unlink`, in either order and with question words beside:
  * one type and one member of it name that member. Null for any other query.
  */

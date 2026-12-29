@@ -108,7 +108,7 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
-  loneNameQuery,
+  loneNameQuery, writtenNameQuery,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
@@ -440,6 +440,9 @@ function camelDefiners(cg: GraphCall, token: string): Node[] {
       return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
     });
 }
+
+/** Lines listed for a name that is only written. */
+const MAX_WRITTEN_LINES = 10;
 
 /** The indexed files `name` is the basename or file stem of (`undo_release` → `jobs/undo_release.py`). */
 function filesNamed(files: readonly string[], name: string): string[] {
@@ -4940,16 +4943,21 @@ export class ToolHandler {
     // A code name that no symbol has may be a file's name or stem, which names
     // that file as surely as its path would.
     try {
-      const unnamed = codeShapedQueryTokens(matchQuery).filter((t) => cg.getNodesByName(t).length === 0);
-      if (unnamed.length > 0 && lineAnchors.length === 0) {
+      const shaped = codeShapedQueryTokens(matchQuery);
+      const unnamed = new Set(shaped.filter((t) => cg.getNodesByName(t).length === 0));
+      if (unnamed.size > 0 && lineAnchors.length === 0) {
         const files = cg.getFiles().map((f) => f.path);
-        for (const token of unnamed) {
-          const found = filesNamed(files, token);
-          if (found.length === 0 || found.length > 3) continue;
-          for (const file of found) {
-            if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+        const naming = shaped.map((token) => ({ token, found: filesNamed(files, token) }))
+          .filter(({ found }) => found.length > 0 && found.length <= 3);
+        // Beside a stem no symbol has, a second file's stem names its file too,
+        // though a symbol has that name (`undo_release retry_queue`).
+        if (naming.some(({ token }) => unnamed.has(token))) {
+          for (const { token, found } of naming) {
+            for (const file of found) {
+              if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+            }
+            if (unnamed.has(token)) matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
           }
-          matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
         }
       }
     } catch { /* never fail an explore call */ }
@@ -4961,6 +4969,14 @@ export class ToolHandler {
     if (pinnedFiles.length === 0 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
       const oneSymbol = this.exploreOneSymbol(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       if (oneSymbol) return oneSymbol;
+      // A name that is only written, in a string or a comment: those lines.
+      const written = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.writtenNameAnswer(cg, projectRoot, matchQuery);
+      if (written) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no symbol has the name, lines write it');
+        return { ...this.textResult(written), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: written.length,
+        } };
+      }
       // Names written like code, none of them in the index: nothing to show.
       // Searched by their parts they filled the budget with unrelated files.
       const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, matchQuery, query);
@@ -8756,13 +8772,61 @@ export class ToolHandler {
     try {
       // The whole string as written may be a name (a constant, a route).
       if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
-      if (cg.getUnseenNames(names).length < names.length) return null;
-      if (names.some((n) => camelDefiners(cg, n).length > 0 || this.isListedMemberName(cg, n))) return null;
+      if (this.missingNames(cg, names).length < names.length) return null;
       const near = closestNames(cg, names);
       return `No relevant code found for "${query}"\n\n${notInIndexNote(names, false)}`
         + (near.length > 0
           ? `\n\nClosest indexed names (not confirmed matches): ${near.map((n) => `\`${n}\``).join(', ')}. Retry graphcall_explore with one if that is what you meant.`
           : '');
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
+   * The answer for a name no symbol has but the indexed files write
+   * (`CASE-02-pending`): each line, with the symbol it is in. Split into words,
+   * such a name filled the budget with unrelated files.
+   */
+  private writtenNameAnswer(cg: GraphCall, projectRoot: string, matchQuery: string): string | null {
+    const name = writtenNameQuery(matchQuery);
+    if (!name) return null;
+    try {
+      if (this.findAllSymbols(cg, name).nodes.length > 0 || camelDefiners(cg, name).length > 0
+        || this.isListedMemberName(cg, name)) return null;
+      const { hits, searched } = this.textMentions(cg, projectRoot, name);
+      if (hits.length === 0) return null;
+      const files = new Map<string, { nodes: Node[]; lines: string[] }>();
+      const listed = hits.slice(0, MAX_WRITTEN_LINES).map(({ filePath, line, comment }) => {
+        let file = files.get(filePath);
+        if (!file) {
+          const nodes = cg.getNodesInFile(filePath);
+          // Never a line of a file of config keys: it holds values (#383).
+          const abs = nodes.some(isConfigLeafNode) ? null : validatePathWithinRoot(projectRoot, filePath);
+          file = { nodes, lines: abs ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [] };
+          files.set(filePath, file);
+        }
+        let holder: Node | null = null;
+        for (const node of file.nodes) {
+          if (node.kind === 'file' || node.kind === 'import' || node.startLine > line || node.endLine < line) continue;
+          if (!holder || node.endLine - node.startLine < holder.endLine - holder.startLine) holder = node;
+        }
+        const text = (file.lines[line - 1] ?? '').trim().slice(0, 160);
+        return `- \`${filePath}:${line}\``
+          + (holder && !isConfigLeafNode(holder) ? ` in \`${holder.name}\` (${holder.kind})` : '')
+          + (comment ? ' (comment)' : '')
+          + (text ? `: \`${text.replace(/`/g, "'")}\`` : '');
+      });
+      const rest = hits.length - listed.length;
+      return [
+        `\`${name}\` is not the name of any symbol. It is written here:`,
+        '',
+        ...listed,
+        '',
+        rest > 0 || !searched
+          ? `> Not every line is listed (${rest} more found${searched ? '' : ', and not every file was searched'}): search for the name for the rest.`
+          : '> These are all the lines of the indexed files that write it.',
+      ].join('\n');
     } catch {
       return null; // never fail an explore call: the general path answers instead
     }
