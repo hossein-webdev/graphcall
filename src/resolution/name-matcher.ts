@@ -29,6 +29,7 @@ import { isTestFile, isTestPath } from '../search/query-utils';
 import { ambientModuleDeclarations, declaringFileAnswers, inBlock, isDeclarationFile, isMergedAmbientDeclaration, scanGlobalScope, type GlobalScopeScan } from './ambient-modules';
 import { leavesWorkspaceRoot } from './workspace-packages';
 import { isMinifiedContent } from '../extraction/generated-detection';
+import { inApp, laravelRootOf } from './frameworks/laravel';
 import { getCargoWorkspaceCrateMap, parsePackageName, parseTargetPaths, parseWorkspaceMembers } from './frameworks/cargo-workspace';
 import { blankRustCode, readRustScopes, rustBindingAt, rustBindsNameAt, rustInnerBlockAt, rustBoundsOf, rustFnAt, rustImplAt, splitRustTopLevel, type RustBinding, type RustClosureCallee, type RustPatternSite, type RustScopes } from './rust-scopes';
 import { lineAt, linesOf } from './synth-utils';
@@ -11103,7 +11104,7 @@ function phpFileScope(file: string, context: ResolutionContext): { namespace: st
 }
 
 /** The qualified name (`A\B::C`) a PHP class name written in `file` refers to. */
-function phpTypeQn(name: string, file: string, context: ResolutionContext): string {
+export function phpTypeQn(name: string, file: string, context: ResolutionContext): string {
   let fqn: string;
   if (name.startsWith('\\')) fqn = name.slice(1);
   else {
@@ -11161,8 +11162,9 @@ function phpAncestorMethod(decl: Node, name: string, context: ResolutionContext,
   for (const qn of phpSupertypeQns(decl, context)) {
     if (seen.has(qn)) continue;
     seen.add(qn);
-    for (const up of context.getNodesByQualifiedName(qn)) {
-      if (up.language !== 'php' || !PHP_TYPE_KINDS.has(up.kind)) continue;
+    // Two Laravel apps in one repo both declare `App\…`: each extends its own.
+    const ups = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+    for (const up of inApp(ups, laravelRootOf(decl.filePath, context), context)) {
       const found = findOwnMethod(up, name, context) ?? phpAncestorMethod(up, name, context, seen);
       if (found) return found;
     }
@@ -11278,13 +11280,19 @@ function phpFacadeMethod(facade: Node, name: string, context: ResolutionContext)
   return named ? phpTypeMethod(phpTypeQn(named, facade.filePath, context), name, context)?.method ?? null : null;
 }
 
-/** The method `name` of the PHP type qualified `qn`, its own or one it reaches; undefined when the project declares no such type. */
-function phpTypeMethod(qn: string, name: string, context: ResolutionContext): { method: Node | null } | undefined {
+/**
+ * The method `name` of the PHP type qualified `qn`, its own or one it reaches;
+ * undefined when the project declares no such type. With `from`, only a type
+ * the Laravel app of that file can reach.
+ */
+export function phpTypeMethod(qn: string, name: string, context: ResolutionContext, from?: string): { method: Node | null } | undefined {
   let memo = PHP_TYPE_METHODS.get(context);
   if (!memo) PHP_TYPE_METHODS.set(context, (memo = new Map()));
-  const key = `${qn}\0${name}`;
+  const app = from === undefined ? undefined : laravelRootOf(from, context);
+  const key = app === undefined ? `${qn}\0${name}` : `${qn}\0${name}\0${app}`;
   if (memo.has(key)) return memo.get(key);
-  const decls = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+  const named = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+  const decls = app === undefined ? named : inApp(named, app, context);
   let found: { method: Node | null } | undefined = decls.length > 0 ? { method: null } : undefined;
   for (const decl of decls) {
     const method = findOwnMethod(decl, name, context) ?? phpAncestorMethod(decl, name, context);
@@ -11369,6 +11377,205 @@ function matchPhpNewReceiverCall(ref: UnresolvedRef, context: ResolutionContext)
 }
 
 /**
+ * A call to Laravel's container naming the class to build: `app(Foo::class)`,
+ * `resolve(Foo::class)`, `app()->make(Foo::class)`, `$this->app->make(Foo::class)`
+ * (the `$` of a receiver is already gone). Captures the class as written.
+ */
+const PHP_CONTAINER_CALL = /^\\?(?:(?:app|resolve)\s*\(|(?:\$?this->app|app\(\))\s*->\s*(?:make|makeWith)\s*\()\s*(\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*)::class\b/;
+
+/** The length of the container call `text` starts with (through its closing paren), and the class it names. */
+function phpContainerCall(text: string): { written: string; length: number } | null {
+  const head = PHP_CONTAINER_CALL.exec(text);
+  if (!head) return null;
+  // The paren still open after `::class` is the last one the head opened.
+  const close = phpClosingParen(text, head[0].lastIndexOf('(', head[0].lastIndexOf(head[1]!)));
+  return close < 0 ? null : { written: head[1]!, length: close + 1 };
+}
+
+/** The class around the line of `ref`, innermost first. */
+function phpEnclosingClass(ref: UnresolvedRef, context: ResolutionContext): Node | undefined {
+  return nodesAroundLine(context, ref.filePath, ref.line)
+    .filter((n) => PHP_TYPE_KINDS.has(n.kind) && n.startLine <= ref.line && n.endLine >= ref.line)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+}
+
+/** `name` on the class `written` at `ref`, its own or inherited; null when the project has no such method. */
+function phpCallOnClass(written: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
+  const own = /^(?:self|static)$/i.test(written) ? phpEnclosingClass(ref, context)?.qualifiedName : undefined;
+  return phpCallOnType(own ?? phpTypeQn(written, ref.filePath, context), name, ref, context);
+}
+
+/** `name` on the class qualified `qn`, its own or inherited; null when the project has no such method. */
+function phpCallOnType(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
+  // Else a local scope of an Eloquent model: `->due()` runs `scopeDue`.
+  const method = phpTypeMethod(qn, name, context, ref.filePath)?.method ?? phpScopeMethod(qn, name, ref, context);
+  return method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : null;
+}
+
+/**
+ * The class a method of the current class declares it returns, qualified as
+ * PHP reads the name where the method is written; undefined when the project
+ * has no such method or it declares no class.
+ */
+function phpGetterType(getter: string, ref: UnresolvedRef, context: ResolutionContext): string | undefined {
+  const enclosing = phpEnclosingClass(ref, context);
+  const method = enclosing && phpTypeMethod(enclosing.qualifiedName, getter, context, ref.filePath)?.method;
+  if (!method?.returnType) return undefined;
+  if (method.returnType === 'self') return enclosing!.qualifiedName;
+  const lines = context.getFileLines?.(method.filePath) ?? context.readFile(method.filePath)?.split(/\r?\n/) ?? [];
+  const head = lines.slice(method.startLine - 1, method.startLine + 8).join('\n');
+  const open = head.indexOf('(', head.search(/\bfunction\b/));
+  const close = open < 0 ? -1 : phpClosingParen(head, open);
+  const written = close < 0 ? undefined : /^\s*:\s*\??\s*(\\?[A-Za-z_][\w\\]*)/.exec(head.slice(close + 1))?.[1];
+  return written ? phpTypeQn(written, method.filePath, context) : undefined;
+}
+
+/** The local scope `$model->name()` reaches, `scopeName`, on the class qualified `qn` or one it extends or uses. */
+function phpScopeMethod(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): Node | null {
+  return phpTypeMethod(qn, `scope${name.charAt(0).toUpperCase()}${name.slice(1)}`, context, ref.filePath)?.method ?? null;
+}
+
+/** Query-builder methods that hand back a query (or one model) of the class the chain started on. */
+const PHP_SAME_MODEL_STEP = /^(?:query|newQuery|on|when|unless|where\w*|orWhere\w*|with\w*|has|orHas|doesntHave|orDoesntHave|orderBy\w*|latest|oldest|reorder|inRandomOrder|limit|take|skip|offset|forPage|select\w*|addSelect|distinct|join\w*|leftJoin\w*|rightJoin\w*|groupBy\w*|having\w*|orHaving\w*|lockForUpdate|sharedLock|find|findOrFail|first|firstOrFail|firstOrCreate|updateOrCreate|create|sole)$/;
+
+/** The class of the PHP variable (or `this->prop`) `receiver` where the call reads it, qualified. */
+function phpVariableClass(receiver: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
+  // The first parameter of a scope is a query of the model declaring it.
+  const around = nodesAroundLine(context, ref.filePath, ref.line)
+    .filter((n) => n.kind === 'method' && n.startLine <= ref.line && n.endLine >= ref.line)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+  if (around && /^scope[A-Z]/.test(around.name)) {
+    const lines = context.getFileLines?.(around.filePath) ?? [];
+    const first = /\(\s*(?:\??[\w\\]+\s+)?\$(\w+)/.exec(lines.slice(around.startLine - 1, around.startLine + 3).join('\n'))?.[1];
+    if (first === receiver) return phpEnclosingClass(ref, context)?.qualifiedName ?? null;
+  }
+  const value = /^\w+$/.test(receiver) ? phpLocalValue(receiver, ref, context) : null;
+  const written = (value === null ? undefined : phpContainerCall(value)?.written)
+    ?? inferLocalReceiverType(receiver, ref, context)
+    ?? phpModelFactoryLocalType(receiver, ref, context);
+  return written ? phpTypeQn(written, ref.filePath, context) : null;
+}
+
+/**
+ * An Eloquent local scope called on a model the code names: `Invoice::due()`,
+ * `Invoice::query()->where(…)->due()`, `$invoice->due()`, `self::due()`. Never
+ * by the method's name alone, and undefined whenever the model has no such
+ * scope or declares the method itself.
+ */
+export function matchPhpScopeCall(ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | undefined {
+  const link = (method: Node | null): ResolvedRef | undefined =>
+    method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : undefined;
+  const declares = (qn: string, name: string): boolean => !!phpTypeMethod(qn, name, context, ref.filePath)?.method;
+  const direct = (qn: string | null | undefined, name: string): ResolvedRef | undefined =>
+    qn && !declares(qn, name) ? link(phpScopeMethod(qn, name, ref, context)) : undefined;
+
+  if (/^\w+$/.test(ref.referenceName)) {
+    return phpSelfReceiver(ref, context) === 'self' ? direct(phpEnclosingClass(ref, context)?.qualifiedName, ref.referenceName) : undefined;
+  }
+  const call = /^([\s\S]+)\.(\w+)$/.exec(ref.referenceName);
+  if (!call) return undefined;
+  const [, receiver, name] = call;
+  // `X::a(…)…`, else one name: a variable, `this->prop`, or the class of `X::name()` (recorded `X.name`).
+  const start = /^(\\?[A-Za-z_][\w\\]*)::(\w+)\(|^(this->\w+(?![\w(])|\\?[A-Za-z_][\w\\]*(?![\w(:\\]))/.exec(receiver!);
+  if (!start) return undefined;
+  const written = start[3];
+  const qn = written === undefined
+    ? phpTypeQn(start[1]!, ref.filePath, context)
+    : phpVariableClass(written, ref, context) ??
+      (/^(?:\\|[A-Z])/.test(written) ? phpTypeQn(written, ref.filePath, context) : null);
+  if (!qn) return undefined;
+  // Every step of the chain has to keep the model: a relation or a property changes it.
+  const keeps = (step: string): boolean => PHP_SAME_MODEL_STEP.test(step) || !!phpScopeMethod(qn, step, ref, context);
+  let at = start[0].length;
+  let steps = 0;
+  let open = start[3] === undefined ? at - 1 : -1;
+  let step = start[2];
+  for (;;) {
+    if (open >= 0) {
+      if (!keeps(step!)) return undefined;
+      const close = phpClosingParen(receiver!, open);
+      if (close < 0) return undefined;
+      at = close + 1;
+      steps++;
+    }
+    if (receiver!.slice(at).trim() === '') break;
+    const next = /^\s*\??->\s*(\w+)\s*\(/.exec(receiver!.slice(at));
+    if (!next) return undefined;
+    step = next[1];
+    open = at + next[0].length - 1;
+  }
+  return steps === 0 ? direct(qn, name!) : link(phpScopeMethod(qn, name!, ref, context));
+}
+
+/**
+ * A PHP call whose receiver's class the code names, though no declaration of
+ * the receiver types it: `app(Foo::class)->run()`, `$this->getter()->run()`. Null when that class has no project
+ * method of the name — a guess by name would take another class's. Undefined
+ * for any other shape.
+ */
+function matchPhpNamedReceiverCall(ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null | undefined {
+  const call = /^([\s\S]+)\.(\w+)$/.exec(ref.referenceName);
+  if (!call) return undefined;
+  const [, receiver, name] = call;
+  const built = phpContainerCall(receiver!);
+  if (built && built.length === receiver!.length) return phpCallOnClass(built.written, name!, ref, context);
+  // `$this->getter()->run()`: what the getter declares it returns.
+  const getter = /^this->(\w+)\(/.exec(receiver!);
+  if (getter && phpClosingParen(receiver!, getter[0].length - 1) === receiver!.length - 1) {
+    const type = phpGetterType(getter[1]!, ref, context);
+    return type === undefined ? undefined : phpCallOnType(type, name!, ref, context);
+  }
+  // `$v = app(Foo::class); … $v->run()`: what `$v` holds, as `new Foo` types it.
+  if (/^\w+$/.test(receiver!)) {
+    const value = phpLocalValue(receiver!, ref, context);
+    const held = value === null ? null : phpContainerCall(value);
+    // Only the built object itself: `app(Foo::class)->other()` holds what `other` returns.
+    if (held && /^\s*;/.test(value!.slice(held.length))) return phpCallOnClass(held.written, name!, ref, context);
+  }
+  return undefined;
+}
+
+/** A line that assigns a PHP variable, `$v = …`: its name, and what is written after the `=`. */
+const PHP_ASSIGNMENT = /^\s*\$(\w+)\s*=(?![=>])\s*(.*)$/;
+
+/** Each variable's assignment lines (0-based, ascending), by the lines of a file, read once. */
+const PHP_ASSIGNMENTS = new WeakMap<readonly string[], Map<string, number[]>>();
+
+/**
+ * What the nearest assignment to `$name` at or above the call, in the function
+ * making it, gives it: the text after the `=`, with the two lines after it for
+ * a value that wraps. Null when the function assigns it nowhere above.
+ */
+function phpLocalValue(name: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
+  const lines = context.getFileLines?.(ref.filePath) ?? context.readFile(ref.filePath)?.split(/\r?\n/);
+  if (!lines) return null;
+  let byName = PHP_ASSIGNMENTS.get(lines);
+  if (!byName) {
+    byName = new Map();
+    for (let i = 0; i < lines.length; i++) {
+      const assigned = PHP_ASSIGNMENT.exec(lines[i]!)?.[1];
+      if (!assigned) continue;
+      const at = byName.get(assigned);
+      if (at) at.push(i);
+      else byName.set(assigned, [i]);
+    }
+    PHP_ASSIGNMENTS.set(lines, byName);
+  }
+  const at = byName.get(name);
+  if (!at) return null;
+  let lo = 0;
+  let hi = at.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (at[mid]! <= ref.line - 1) lo = mid + 1;
+    else hi = mid;
+  }
+  const line = at[lo - 1];
+  if (line === undefined || line < enclosingScopeStartLine(ref, context) - 1) return null;
+  return [PHP_ASSIGNMENT.exec(lines[line]!)![2]!, ...lines.slice(line + 1, line + 3)].join('\n');
+}
+
+/**
  * Eloquent's static methods that hand back a model of the class they are
  * called on, through Laravel's `tap(…)`, which hands back what it is given.
  */
@@ -11382,22 +11589,11 @@ const ELOQUENT_FACTORY_CALL = /^\s*(?:(?:\$\w+\s*=\s*)*)(?:tap\s*\(\s*)?(\\?[A-Z
  */
 function phpModelFactoryLocalType(receiver: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
   if (!/^\w+$/.test(receiver)) return null;
-  const lines = context.getFileLines?.(ref.filePath) ?? context.readFile(ref.filePath)?.split(/\r?\n/);
-  if (!lines) return null;
-  const from = Math.max(0, enclosingScopeStartLine(ref, context) - 1);
-  const variable = `$${receiver}`;
-  for (let i = Math.min(ref.line - 1, lines.length - 1); i >= from; i--) {
-    const line = lines[i]!;
-    const at = line.indexOf(variable);
-    if (at < 0 || line.slice(0, at).trim() !== '') continue;
-    const value = /^\s*=(?!=)\s*(.*)$/.exec(line.slice(at + variable.length))?.[1];
-    if (value === undefined) continue;
-    const named = ELOQUENT_FACTORY_CALL.exec(value)?.[1];
-    if (!named) return null;
-    const decls = context.getNodesByQualifiedName(phpTypeQn(named, ref.filePath, context)).filter((n) => n.language === 'php' && n.kind === 'class');
-    return decls.some((d) => [...phpAncestry([d.qualifiedName], context).qns].some((qn) => qn.endsWith('::Model'))) ? named : null;
-  }
-  return null;
+  const value = phpLocalValue(receiver, ref, context);
+  const named = value === null ? undefined : ELOQUENT_FACTORY_CALL.exec(value.split('\n', 1)[0]!)?.[1];
+  if (!named) return null;
+  const decls = context.getNodesByQualifiedName(phpTypeQn(named, ref.filePath, context)).filter((n) => n.language === 'php' && n.kind === 'class');
+  return decls.some((d) => [...phpAncestry([d.qualifiedName], context).qns].some((qn) => qn.endsWith('::Model'))) ? named : null;
 }
 
 /** Names the Rust prelude puts in every module; a project item of the same name needs a `use` to shadow one. */
@@ -26058,7 +26254,8 @@ function buildLocalReceiverTypePatterns(language: Language, r: string): RegExp[]
         // A typed parameter (`function use(Logger $lg)`, `?Logger $lg`,
         // `\\App\\Logger $lg`, `&$lg` by-ref) and a typed `catch (E $e)` — the
         // type sits before the `$`-variable (#1125). Namespace `\\` allowed.
-        new RegExp(`\\b([A-Za-z_\\\\][\\w\\\\]*)\\s+&?\\$${r}\\b`), // Logger $lg  (typed param)
+        // Not a statement's keyword: `echo $lg` would otherwise make `$lg` an `echo`.
+        new RegExp(`\\b(?!(?:echo|print|clone|throw|instanceof|and|or|xor|include|require|include_once|require_once|global|static)\\b)([A-Za-z_\\\\][\\w\\\\]*)\\s+&?\\$${r}\\b`), // Logger $lg  (typed param)
       ];
     case 'lua':
     case 'luau':
@@ -39596,6 +39793,9 @@ function matchReferenceInner(
     // `(new Foo())->bar()`: a method of the class built there, or nothing.
     const constructed = matchPhpNewReceiverCall(ref, context);
     if (constructed !== undefined) return constructed;
+    // `app(Foo::class)->bar()`: a method of the class the container builds.
+    const named = matchPhpNamedReceiverCall(ref, context);
+    if (named !== undefined) return named;
   }
 
   // A python name imported from a module the project does not provide — `from

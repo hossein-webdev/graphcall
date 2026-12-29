@@ -23,7 +23,7 @@ import {
 } from './types';
 import { cargoManifestFields, isPythonSelfCall, matchJsStoreBindingCall, isUnresolvedJsMemberCall, matchObjectPathCall, thisScopeCaller, isVisibleAcrossFiles, matchReference, matchByFilePath, matchFunctionRef, matchDottedCallChain, matchScopedCallChain, matchMethodCall, sameLanguageFamily, crossesCodeBoundary, gateLanguageMatch, dumpNameMatcherProfile, clearNameMatcherMemos, isRustNameInScope, isRustForeignImplCallable, isRustCallUnreachable, isRustTraitImplMember, isRustOtherTypesMethod, isRustPathCallReachable, rustChainedCallByName, matchRustUseBoundName, CASE_INSENSITIVE_LANGUAGES, isDartMemberRead, matchDartMemberRead, isDartChainLink, matchDartChainLink, isDartAnnotation, matchDartAnnotation, isStdMethodName, isGoUnknownQualified, isGoProjectLocalCall, GO_STDLIB_PACKAGES, isGoBareName, goTypePositionTarget, goDotImportedSupertype, GO_TYPE_KINDS, matchGoAssertedCall, matchGoBuiltinReceiverCall, matchGoIndexedCall, matchGoChainedCall, preferGoBuildTwin, isGoAssertedLocal, isGoLocallyBound, isPythonFromImportModule, pythonFunctionModuleAlias, pythonAttrRefResolves, matchPythonTypedLocalCall, isImportShadowedByJsBinding, isImportShadowedByPythonBinding, crossesWorkspaceRoot, isManualMockPath, isTestSuitePath, matchNewReceiverCall, newReceiverClass, NEW_RECEIVER_SHAPE, isGuessedRecordAccessor, matchKotlinReceiverChain } from './name-matcher';
 import { isPythonImportStatementModule } from './name-matcher';
-import { isJsThisCall } from './name-matcher';
+import { isJsThisCall, matchPhpScopeCall } from './name-matcher';
 import { isVisibleCppMacro, clearCppMacroVisibility } from './cpp-macro-visibility';
 import { isCppConstructorRef, matchCppConstructor } from './cpp-constructor';
 import { isRefusedDeepThisTarget } from './name-matcher';
@@ -2241,6 +2241,9 @@ export class ReferenceResolver {
       // calls `FormatPrice`, which the exact-name set never lists.
       (CASE_INSENSITIVE_LANGUAGES.has(ref.language) && this.hasAnyPossibleMatchIgnoringCase(existenceName)) ||
       this.matchesAnyImport(ref) ||
+      // An Eloquent scope is called without its prefix: `->due()` is `scopeDue`.
+      (ref.language === 'php' && ref.referenceKind === 'calls' &&
+        this.hasAnyPossibleMatch(`scope${/[A-Za-z_]?\w*$/.exec(ref.referenceName)![0].replace(/^./, (c) => c.toUpperCase())}`)) ||
       this.frameworksFor(ref.language).some((f) => f.claimsReference?.(ref.referenceName));
     if (this.profileStages) this.stageAdd('preFilter', ref, preFilterPass, tPre);
     if (!preFilterPass) {
@@ -2314,6 +2317,13 @@ export class ReferenceResolver {
     if (ref.language === 'razor') {
       const razorResult = this.resolveRazorUsing(ref);
       if (razorResult) return razorResult;
+    }
+
+    // `Invoice::due()` runs `scopeDue`: ahead of the imports, which would take the
+    // call for the class or rule it out.
+    if (ref.language === 'php' && ref.referenceKind === 'calls') {
+      const scope = matchPhpScopeCall(ref, this.context);
+      if (scope) return this.gateLanguage(scope, ref);
     }
 
     // An explicit PHP class import owns its static calls, including an

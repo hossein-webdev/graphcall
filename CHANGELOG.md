@@ -37,6 +37,14 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - In WordPress projects, `do_action('x')` and `apply_filters('x')` now link to the functions and methods your code registers with `add_action` / `add_filter` on the same hook name, across files. A hook name built at run time links nothing.
 - In PHP, the callbacks `[__CLASS__, 'method']`, `[self::class, 'method']` and `[static::class, 'method']` now link to the method, as `[$this, 'method']` already did.
 - In PHP, a WordPress callback named as a string now links to its function: `add_action('init', 'boot')`, `add_filter`, `add_shortcode`, the activation, deactivation and uninstall hooks, `add_meta_box`, the settings and admin menu functions. Only the string where the callback goes counts, so a hook named like one of your functions does not link to it. PHP is read by the TypeScript engine for now. Run `graphcall index` to pick this up in a project indexed earlier.
+- A Laravel app in a subfolder of a repository now has its routes, and several apps in one repository each link only to their own controllers. Run `graphcall index` to pick this up.
+- In PHP, a call on what Laravel's container builds, such as `app(ReportTool::class)->run()`, `resolve(…)` or `$this->app->make(…)`, now links to that class's method.
+- In PHP, a variable filled from Laravel's container (`$tool = app(MoneyTool::class)`) now has that class, so `$tool->run()` links to it and no longer to a same-named class guessed from the variable's name.
+- In PHP, a call on what a method returns, such as `$this->reports()->run()`, now links through the method's declared return type.
+- Laravel code the framework starts now has callers: dispatched jobs, events and scheduled commands link to `handle`, and routes link to the middleware they name, by class or alias. Run `graphcall index` to pick this up.
+- Eloquent local scopes now have callers: `Invoice::due()`, `Invoice::query()->…->due()`, a typed `$invoice->due()` and `self::due()` link to `scopeDue`. Run `graphcall index` to pick this up.
+- A Laravel route whose controller is held in a variable (`[$controller, 'show']`) now links to its handler. Run `graphcall index` to pick this up.
+- In PHP, a typed parameter keeps its type after lines such as `echo $settings` or `clone $settings`, so later calls on it link again.
 
 - Svelte components are now read by the native engine, with the same results as before.
 - Vue single-file components are now read by the native engine, with the same results as before.
