@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- In PHP, the callbacks `[__CLASS__, 'method']`, `[self::class, 'method']` and `[static::class, 'method']` now link to the method, as `[$this, 'method']` already did.
 - In PHP, a WordPress callback named as a string now links to its function: `add_action('init', 'boot')`, `add_filter`, `add_shortcode`, the activation, deactivation and uninstall hooks, `add_meta_box`, the settings and admin menu functions. Only the string where the callback goes counts, so a hook named like one of your functions does not link to it. PHP is read by the TypeScript engine for now. Run `graphcall index` to pick this up in a project indexed earlier.
 
 - Svelte components are now read by the native engine, with the same results as before.

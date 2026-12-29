@@ -857,7 +857,8 @@ function normalizeSpecial(
     }
 
     // PHP array callables, valid in ANY call's arguments (the shape itself is
-    // unambiguous): `[$this, 'method']` → class-scoped `this.method`;
+    // unambiguous): `[$this, 'method']`, `[__CLASS__, 'method']`,
+    // `[self::class, 'method']` → class-scoped `this.method`;
     // `[Foo::class, 'method']` → qualified `Foo::method`.
     case 'array_creation_expression': {
       if (node.namedChildCount !== 2) return [];
@@ -867,7 +868,8 @@ function normalizeSpecial(
       if (strEl.type !== 'encapsed_string' && strEl.type !== 'string') return [];
       const member = phpStringContent(strEl, source);
       if (!member || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(member)) return [];
-      if (recv.type === 'variable_name' && getNodeText(recv, source) === '$this') {
+      const recvText = getNodeText(recv, source);
+      if (recvText === '$this' || recvText === '__CLASS__' || recvText === 'self::class' || recvText === 'static::class') {
         return [{ name: `this.${member}`, node: strEl }];
       }
       if (recv.type === 'class_constant_access_expression') {

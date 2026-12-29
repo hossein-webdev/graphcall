@@ -1537,7 +1537,7 @@ impl<'t> Walker<'t> {
                 if !simple_callable_re().is_match(&member) {
                     return;
                 }
-                if recv.kind() == "variable_name" && self.text(recv) == "$this" {
+                if matches!(self.text(recv), "$this" | "__CLASS__" | "self::class" | "static::class") {
                     let name = format!("this.{member}");
                     self.push_fn_ref_cand(from, &name, str_el, false);
                 } else if recv.kind() == "class_constant_access_expression" {
