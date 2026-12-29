@@ -114,7 +114,7 @@ import {
   type OneSymbolAnswer,
   type OneSymbolContext,
 } from './explore-one-symbol';
-import { findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
+import { MEMBER_CONTAINER_KINDS, findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -8954,6 +8954,9 @@ export class ToolHandler {
       const isTest = this.testCodeReading(cg);
       const production = new Set(anchors.defs.filter((def) => !isTest(def)).map((def) => def.name));
       const defs = anchors.defs.filter((def) => !isTest(def) || !production.has(def.name));
+      // A type brings its members and its siblings, which the general path
+      // fits to the question (skeletons, member windows).
+      if (defs.some((def) => MEMBER_CONTAINER_KINDS.has(def.kind) || def.kind === 'module' || def.kind === 'namespace')) return null;
       // A file count the caller passed is the caller's to keep.
       if (new Set(defs.map((def) => def.filePath)).size > maxFiles) return null;
       const flow = this.buildFlowFromNamedSymbols(cg, matchQuery);

@@ -127,6 +127,9 @@ export function writtenNameQuery(query: string): string | null {
   return name;
 }
 
+/** A query that asks a question, rather than listing names. */
+const SENTENCE = /(?:^|\s)(?:how|what|where|who|which|why|when|does|is|are)\s/i;
+
 /**
  * `AcmeLinkService unlink`, in either order and with question words beside:
  * one type and one member of it name that member. Null for any other query.
@@ -252,7 +255,8 @@ const MAX_STRAY_WORDS = 2;
  * `renderPanel shortcode`, `noSuchName sendRoute`: one name only code writes
  * (`a_b`, `camelCase`, `a.b`), and beside it code names the index lacks or a
  * plain word or two. They ask about that name. A plain word the index defines
- * is asked about too. Null for any other query, and for a code name the index
+ * is asked about too, unless the query is a question (`how does submitOrder
+ * reach transition`), which the general path answers. Null for any other query, and for a code name the index
  * has but not as one to three definitions.
  */
 export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: string) => boolean): LoneName | null {
@@ -272,7 +276,7 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
   let stray = 0;
   for (const word of words) {
     const found = oneSymbolDefinitions(cg, word);
-    if (found) { names.push(word); defs.push(...found); }
+    if (found && !SENTENCE.test(query)) { names.push(word); defs.push(...found); }
     else if (cg.getNodesByName(word).length > 0) return null;
     else stray++;
   }
@@ -590,7 +594,9 @@ function renderBody(
   // The definition's source.
   const lines = ctx.readLines(def.filePath)!;
   const what = compact ? `\`${displayName(def)}\` (${kindLabel}${refs ? '' : ', on the path'}), ` : `\`${def.name}\`, `;
-  out.push(`**\`${def.filePath}\`** — ${what}line${end > def.startLine ? 's' : ''} ${span}`, '');
+  // Several definitions have no summary line; a switched-off one still says so.
+  const switchedOff = compact && off ? ` — no active callers. ${off}` : '';
+  out.push(`**\`${def.filePath}\`** — ${what}line${end > def.startLine ? 's' : ''} ${span}${switchedOff}`, '');
   // SECURITY (#383): a config key's line, and the lines that use it, carry
   // values (`key = secret`, `env('X', 'sk_…')`): places are listed, text is not.
   const bare = isConfigLeafNode(def);
