@@ -8,7 +8,7 @@ import type GraphCall from '../index';
 import { isTestFile } from '../search/query-utils';
 import { DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, restEndpoints } from '../resolution/frameworks/wordpress';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
-import { argumentsAt } from '../resolution/tier-synthesizer';
+import { argumentsAt } from '../resolution/call-arguments';
 import { makeLineAt } from '../resolution/synth-utils';
 import { literal } from '../resolution/wordpress-synthesizer';
 import { lexicalPathWithinRoot } from '../utils';

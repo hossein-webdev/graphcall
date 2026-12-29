@@ -295,7 +295,7 @@ class ENGINE_API UNetConnectionRepControl : public UObject
   });
 
   it('should return unknown for unsupported extensions', () => {
-    expect(detectLanguage('styles.css')).toBe('unknown');
+    expect(detectLanguage('logo.svg')).toBe('unknown');
     expect(detectLanguage('data.json')).toBe('unknown');
   });
 });

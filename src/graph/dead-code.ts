@@ -105,8 +105,7 @@ import type { EdgeKind, Node, NodeKind } from '../types';
 import { isTestFile } from '../search/query-utils';
 import { lexicalPathWithinRoot } from '../utils';
 import { isObjectDataMember } from '../resolution/object-members';
-import { argumentsAt } from '../resolution/tier-synthesizer';
-import { elements } from '../resolution/frameworks/wordpress';
+import { argumentsAt } from '../resolution/call-arguments';
 import { makeLineAt } from '../resolution/synth-utils';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 
@@ -864,7 +863,7 @@ function loopCallables(safe: string): string[] {
     at = safe.indexOf(')', at) + 1;
     while (/\s/.test(safe[at] ?? '')) at++;
     const body = safe[at] === '{' ? argumentsAt(safe, at)?.join(',') ?? '' : safe.slice(at, safe.indexOf(';', at) + 1);
-    const entries = elements(`[${loop[1]!}]`) ?? [];
+    const entries = (argumentsAt(`(${loop[1]!})`, 0) ?? []).filter(Boolean);
     for (const [variable, side] of [[loop[2], 1], [loop[3], 2]] as const) {
       if (!variable) continue;
       const callable = new RegExp(String.raw`(?:\[|array\s*\()\s*([^,\[\]()]+?)\s*,\s*\$${variable}\s*[\])]`, 'g');

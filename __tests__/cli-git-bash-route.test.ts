@@ -30,7 +30,8 @@ describe('a route rewritten by Git Bash', () => {
     expect(query.stdout).toContain('GET /wp-json/acme/v1/tabs');
 
     const explore = run('explore', REWRITTEN);
-    expect(explore.stdout).toContain("register_rest_route('acme/v1'");
+    expect(explore.stdout).toContain('Flow from `GET /wp-json/acme/v1/tabs`');
+    expect(explore.stdout).toContain('- acme_tabs');
     expect(explore.stdout).not.toContain('Program Files');
   });
 });

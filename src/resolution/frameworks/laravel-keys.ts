@@ -13,7 +13,7 @@ import type { FrameworkResolver, ResolutionContext } from '../types';
 import { loadKeyMethods, type KeyMethod } from '../../project-config';
 import { APP_KEY_PREFIX } from '../../utils';
 import { stripCommentsForRegex } from '../strip-comments';
-import { argumentsAt } from '../tier-synthesizer';
+import { argumentsAt } from '../call-arguments';
 import { makeLineAt } from '../synth-utils';
 import { laravelResolver } from './laravel';
 import { elements, quoted, type DataAccess, type DataUse } from './wordpress';

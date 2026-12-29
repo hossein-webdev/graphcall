@@ -20,7 +20,7 @@
 import type { Node } from '../../types';
 import type { FrameworkResolver, ResolutionContext } from '../types';
 import { inPhpString, stripCommentsForRegex } from '../strip-comments';
-import { argumentsAt } from '../tier-synthesizer';
+import { argumentsAt } from '../call-arguments';
 import { makeLineAt } from '../synth-utils';
 import { scanCall } from './express';
 import { isTestPath } from '../../search/query-utils';

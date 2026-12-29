@@ -21,7 +21,7 @@ import { stripCommentsForRegex } from './strip-comments';
 import { enclosingFn, lineAt, linesOf } from './synth-utils';
 import { laravelRootOf, laravelRouteMiddleware } from './frameworks/laravel';
 import { phpTypeMethod, phpTypeQn } from './name-matcher';
-import { argumentsAt } from './tier-synthesizer';
+import { argumentsAt } from './call-arguments';
 
 const PHP_EXT = /\.php$/;
 const FANOUT_CAP = 200;

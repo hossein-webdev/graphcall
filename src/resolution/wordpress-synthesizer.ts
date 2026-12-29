@@ -28,7 +28,7 @@ import type { Edge, Node } from '../types';
 import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
-import { argumentsAt } from './tier-synthesizer';
+import { argumentsAt } from './call-arguments';
 import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
