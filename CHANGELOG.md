@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- A call through an alias such as `const A = API.admin.foo; client.get(A.list)`, and a WordPress script's `fetch(base + '/lead/verify')` when only one REST route ends that way, now link to the route. Run `graphcall index` to pick this up.
 - In PHP, a call on a parameter typed with a leading backslash, such as `run(\App\Services\FooService $foo)`, now links to that class's method.
 - A `window.openCart = function () {}` written inside an IIFE or a ready callback is now indexed by name. Run `graphcall index` to pick this up.
 - In Python, a module constant read as `settings.FEATURE_X`, or patched by name in a test, now counts in `callers` and `impact`. Run `graphcall index` to pick this up.
