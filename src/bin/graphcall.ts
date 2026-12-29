@@ -271,6 +271,20 @@ program.hook('preAction', (_thisCommand, actionCommand) => {
  * Walks up parent directories to find nearest initialized GraphCall project
  * (must have .graphcall/graphcall.db, not just .graphcall/lessons.db)
  */
+/**
+ * Git Bash on Windows turns an argument that starts with `/` into a path under
+ * its own install folder, so a route arrives as `C:/Program Files/Git/wp-json/x`.
+ * Give the route back, unless that file is really there.
+ */
+function restoreRoute(arg: string): string {
+  if (!process.env.MSYSTEM) return arg;
+  return arg.replace(/[A-Za-z]:\/(?:[^/:"'*?<>|]+\/)*?(?:Git|PortableGit|msys64|msys32)(\/[^\s"']+)/g, (full, route: string) => {
+    if (fs.existsSync(full)) return full;
+    console.error(`Git Bash rewrote ${route} into a file path; searching for ${route}.`);
+    return route;
+  });
+}
+
 function resolveProjectPath(pathArg?: string): string {
   const absolutePath = path.resolve(pathArg || process.cwd());
 
@@ -1905,7 +1919,8 @@ program
   .option('-l, --limit <number>', 'Maximum results', '10')
   .option('-k, --kind <kind>', 'Filter by node kind (function, class, etc.)')
   .option('-j, --json', 'Output as JSON')
-  .action(async (search: string, options: { path?: string; limit?: string; kind?: string; json?: boolean }) => {
+  .action(async (searchArg: string, options: { path?: string; limit?: string; kind?: string; json?: boolean }) => {
+    const search = restoreRoute(searchArg);
     const projectPath = resolveProjectPath(options.path);
 
     try {
@@ -2005,7 +2020,7 @@ program
       const { ToolHandler } = await import('../mcp/tools');
       const handler = new ToolHandler(cg);
 
-      const args: Record<string, unknown> = { query: queryParts.join(' ') };
+      const args: Record<string, unknown> = { query: queryParts.map(restoreRoute).join(' ') };
       if (options.maxFiles) args.maxFiles = parseInt(options.maxFiles, 10);
       const result = await handler.execute('graphcall_explore', args);
 

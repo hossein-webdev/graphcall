@@ -23,6 +23,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - A PHP method reached through a name finished at run time, such as `$this->{'do' . $name}()`, is no longer listed as unused.
 - PHP magic methods such as `__call`, `__callStatic` and `__get` are no longer listed as unused.
 - A PHP file that is missing its `<?php` tag, starting for example with a comment, now has its functions and classes indexed. Pages that are only HTML are read as before.
+- In Git Bash on Windows, `graphcall query` and `graphcall explore` now find a route you type with a leading slash, such as `/wp-json/acme/v1/items`, even though the shell rewrites it into a file path first.
 - `graphcall wp-report <folder>` inside an indexed project now lists only what is under that folder, and says so, instead of silently reporting everything.
 - In a repository that also holds another app, such as Laravel, `graphcall wp-report` now looks only at your WordPress plugins and themes, so the other app's files are no longer listed or read as your hook prefixes.
 - `graphcall wp-report` now accepts a two-letter hook prefix that many of your functions share, takes `--prefix` to name yours, and says the hook checks were skipped when it finds none instead of listing zero.
