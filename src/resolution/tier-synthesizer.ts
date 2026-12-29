@@ -19,6 +19,10 @@
  *     (`${API_URL}/users`) matches a route by its tail; a variable url, a path
  *     no route serves, a path only a route of wildcards and parameters could
  *     serve (`/**`, `/:a/:b`), or a path two routes serve alike produce nothing.
+ *     A path may be named through a top-level constant (`API.invoices`,
+ *     `API.invoice(id)`, `${API.invoices}/${id}`), here or imported. Behind an
+ *     instance whose base URL hides a prefix (built from env), a path matches
+ *     a route by its tail only when every route with that tail has one prefix.
  *     Edge: enclosing function → route, `tier: 'client→server'`.
  *  2. **`queue-job`** — `queue.add('job', …)` where the queue is named (`new
  *     Queue('email')`, `@InjectQueue('email')`) → the `@Process('job')` method
@@ -68,8 +72,10 @@ export const TIER_SERVER_TO_CLIENT = 'server→client';
 // Source reading
 // =============================================================================
 
-/** Index just past the `)` that closes the `(` at `open`, skipping strings; -1 if unbalanced. */
+/** Index of the `)` that closes the `(` at `open` (or `}` for a `{`), skipping strings; -1 if unbalanced. */
 function closeParen(s: string, open: number): number {
+  const opener = s[open] === '{' ? '{' : '(';
+  const closer = opener === '{' ? '}' : ')';
   let depth = 0;
   for (let i = open; i < s.length; i++) {
     const ch = s[i];
@@ -86,8 +92,8 @@ function closeParen(s: string, open: number): number {
       i = templateEnd(s, i);
       continue;
     }
-    if (ch === '(') depth++;
-    else if (ch === ')') {
+    if (ch === opener) depth++;
+    else if (ch === closer) {
       depth--;
       if (depth === 0) return i;
     }
@@ -120,7 +126,7 @@ function templateEnd(s: string, open: number): number {
   return s.length;
 }
 
-/** The arguments of the call whose `(` is at `open`, split at depth-0 commas. */
+/** The arguments of the call whose `(` is at `open` (or a `{`'s entries), split at depth-0 commas. */
 export function argumentsAt(s: string, open: number): string[] | null {
   const close = closeParen(s, open);
   if (close < 0) return null;
@@ -249,6 +255,11 @@ function decorators(safe: string, name: string): Array<{ args: string; index: nu
 // Per-file facts, read once
 // =============================================================================
 
+interface ClientBinding {
+  /** The `baseURL` expression as written; null when the instance has none. */
+  base: string | null;
+}
+
 interface FileFacts {
   file: string;
   safe: string;
@@ -259,10 +270,14 @@ interface FileFacts {
   columnOf: (idx: number) => number;
   /** Lines a framework resolver made a route node on — registrations, never client calls. */
   readonly routeLines: Set<number>;
-  /** Local names bound to an HTTP client instance, with their literal base URL when written. */
-  clients: Map<string, { baseURL: string | null }>;
+  /** Local names bound to an HTTP client instance, with the source of their base URL when written. */
+  clients: Map<string, ClientBinding>;
   /** The module's default export is a client instance. */
-  defaultClient: { baseURL: string | null } | null;
+  defaultClient: ClientBinding | null;
+  /** Top-level `const` names → where their value starts; built on first use. */
+  consts?: Map<string, number>;
+  /** The entries of the constant objects read so far, by dotted path. */
+  objects: Map<string, Map<string, string>>;
   /** Local names bound to a named queue (`new Queue('email')`, `@InjectQueue('email') x`). */
   queues: Map<string, string>;
   /** The file holds a socket server (a gateway, `io.on('connection')`, `new Server(…)`). */
@@ -278,11 +293,13 @@ const INJECT_QUEUE = /@InjectQueue\s*\(\s*(['"`])([^'"`]+)\1\s*\)\s*(?:(?:privat
 const SOCKET_SERVER_FILE = /@WebSocketGateway\s*\(|@SubscribeMessage\s*\(|@WebSocketServer\s*\(|\bnew\s+(?:Server|SocketIOServer|WebSocketServer|WebSocket\.Server|WSServer)\b|\.on\s*\(\s*['"]connection['"]/;
 
 function baseUrlIn(safe: string, open: number): string | null {
-  const args = argumentsAt(safe, open);
-  const config = args?.[0] ?? '';
-  const m = /\b(?:baseURL|baseUrl|prefixUrl|baseURI)\s*:\s*/.exec(config);
-  if (!m) return null;
-  return readStringAt(config, m.index + m[0].length);
+  const config = argumentsAt(safe, open)?.[0] ?? '';
+  if (!config.startsWith('{')) return null;
+  for (const entry of argumentsAt(config, 0) ?? []) {
+    const m = /^(baseURL|baseUrl|prefixUrl|baseURI)\s*(?::\s*([\s\S]+))?$/.exec(entry);
+    if (m) return m[2] ?? m[1]!;
+  }
+  return null;
 }
 
 function readFacts(ctx: ResolutionContext, file: string): FileFacts | null {
@@ -291,14 +308,15 @@ function readFacts(ctx: ResolutionContext, file: string): FileFacts | null {
   const safe = stripCommentsForRegex(content, 'typescript');
   let nodes: Node[] | null = null;
   let routeLines: Set<number> | null = null;
-  const clients = new Map<string, { baseURL: string | null }>();
+  const clients = new Map<string, ClientBinding>();
   CLIENT_FACTORY.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = CLIENT_FACTORY.exec(safe)) !== null) {
-    clients.set(m[1]!, { baseURL: baseUrlIn(safe, m.index + m[0].length - 1) });
+    clients.set(m[1]!, { base: baseUrlIn(safe, m.index + m[0].length - 1) });
   }
   const dm = DEFAULT_CLIENT_FACTORY.exec(safe);
-  const defaultClient = dm ? { baseURL: baseUrlIn(safe, dm.index + dm[0].length - 1) } : null;
+  const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\s*(?:;|$)/m.exec(safe);
+  const defaultClient = dm ? { base: baseUrlIn(safe, dm.index + dm[0].length - 1) } : (exported && clients.get(exported[1]!)) || null;
   const queues = new Map<string, string>();
   QUEUE_BINDING.lastIndex = 0;
   while ((m = QUEUE_BINDING.exec(safe)) !== null) queues.set(m[1]!, m[3]!);
@@ -321,6 +339,7 @@ function readFacts(ctx: ResolutionContext, file: string): FileFacts | null {
     },
     clients,
     defaultClient,
+    objects: new Map(),
     queues,
     socketServer: SOCKET_SERVER_FILE.test(safe),
   };
@@ -346,6 +365,135 @@ function importedFacts(
     cache.set(resolved, target);
   }
   return target ? { facts: target, exportedName: im.exportedName, isDefault: im.isDefault } : null;
+}
+
+// =============================================================================
+// Constants that name a path
+// =============================================================================
+
+// Top level only: an indented `const url = …` belongs to one function.
+const TOP_CONST = /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]*?)?=(?![=>])\s*/gm;
+const CONSTANT_REF = /^([A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*)*)\s*(\()?/;
+const ARROW_HEAD = /^(?:async\s+)?(?:\((?:[^()]|\([^()]*\))*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\] |]+?)?\s*=>\s*/;
+const TEMPLATE_REF = /\$\{\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*\}/g;
+
+function topConstants(safe: string): Map<string, number> {
+  const out = new Map<string, number>();
+  TOP_CONST.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOP_CONST.exec(safe)) !== null) out.set(m[1]!, m.index + m[0].length);
+  const named = /^export\s+default\s+([A-Za-z_$][\w$]*)\s*(?:;|$)/m.exec(safe);
+  const inline = /^export\s+default\s+(?=\{|Object\.freeze)/m.exec(safe);
+  const at = named ? out.get(named[1]!) : inline ? inline.index + inline[0].length : undefined;
+  if (at !== undefined) out.set('default', at);
+  return out;
+}
+
+/** A constant's value as written: a whole object, else up to the end of its statement. */
+function valueAt(safe: string, start: number): string {
+  const frozen = /^Object\.freeze\s*\(\s*/.exec(safe.slice(start, start + 40));
+  const at = start + (frozen ? frozen[0].length : 0);
+  if (safe[at] === '{') {
+    const close = closeParen(safe, at);
+    return close < 0 ? '' : safe.slice(at, close + 1);
+  }
+  const rest = safe.slice(at, at + 500);
+  const end = /;|\r?\n(?!\s*(?:\|\||\?\?|\+|\?|:))/.exec(rest);
+  return end ? rest.slice(0, end.index) : rest;
+}
+
+/**
+ * The source of what `names` leads to (`['API', 'invoices']`): a top-level
+ * `const`, or a key of the object it holds, here or in the file it is imported from.
+ */
+function constantSource(
+  ctx: ResolutionContext,
+  facts: FileFacts,
+  names: readonly string[],
+  cache: Map<string, FileFacts | null>,
+  depth = 0
+): { facts: FileFacts; text: string } | null {
+  const head = names[0]!;
+  const start = (facts.consts ??= topConstants(facts.safe)).get(head);
+  if (start === undefined) {
+    const imported = depth < 3 ? importedFacts(ctx, facts, head, cache) : null;
+    if (!imported) return null;
+    const name = imported.isDefault ? 'default' : imported.exportedName;
+    return constantSource(ctx, imported.facts, [name, ...names.slice(1)], cache, depth + 1);
+  }
+  if (names.length === 1) return { facts, text: valueAt(facts.safe, start) };
+  let path = head;
+  let text: string | null = null;
+  for (const key of names.slice(1)) {
+    let entries = facts.objects.get(path);
+    if (!entries) {
+      const object: string = text ?? valueAt(facts.safe, start);
+      entries = new Map();
+      for (const entry of (object.startsWith('{') && argumentsAt(object, 0)) || []) {
+        const m = /^(?:(['"])(.*?)\1|([\w$]+))\s*:\s*([\s\S]+)$/.exec(entry);
+        if (m) entries.set(m[2] ?? m[3]!, m[4]!);
+      }
+      facts.objects.set(path, entries);
+    }
+    const next = entries.get(key);
+    if (next === undefined) return null;
+    text = next;
+    path += `.${key}`;
+  }
+  return { facts, text: text! };
+}
+
+/** The path a call's first argument spells, through the constants it names; holes kept. */
+function pathLiteral(
+  ctx: ResolutionContext,
+  facts: FileFacts,
+  text: string,
+  cache: Map<string, FileFacts | null>,
+  depth = 0
+): string | null {
+  const t = text.trim().replace(/^\(\s*/, '');
+  if (depth >= 4) return null;
+  if (t[0] === '`') {
+    const filled = t.replace(TEMPLATE_REF, (hole, ref: string, at: number) => {
+      const value = pathLiteral(ctx, facts, ref, cache, depth + 1);
+      // A base on another host stays a hole, matched by the tail as before.
+      if (value === null || value.includes('://') || (at === 1 && !value.startsWith('/') && !value.startsWith(HOLE))) return hole;
+      return value;
+    });
+    return leadingString(filled);
+  }
+  const ref = /^new\b/.test(t) ? null : CONSTANT_REF.exec(t);
+  if (!ref) return leadingString(t);
+  let end = ref[0].length;
+  if (ref[2]) {
+    const close = closeParen(t, end - 1);
+    if (close < 0) return null;
+    end = close + 1;
+  }
+  // `API.invoices + id`: the rest of the path is not read, so none of it is.
+  if (!/^\s*(?:$|[,)}]|as\b|\|\||\?\?)/.test(t.slice(end))) return null;
+  const source = constantSource(ctx, facts, ref[1]!.split(/\s*\??\.\s*/), cache);
+  return source && pathLiteral(ctx, source.facts, source.text.replace(ARROW_HEAD, ''), cache, depth + 1);
+}
+
+/** A client's base URL as far as the source says it, each part it cannot read one HOLE. */
+function baseValue(ctx: ResolutionContext, facts: FileFacts, expr: string, cache: Map<string, FileFacts | null>, depth = 0): string {
+  const t = expr.trim();
+  if (t[0] === '"' || t[0] === "'" || t[0] === '`') {
+    const literal = pathLiteral(ctx, facts, t, cache) ?? HOLE;
+    return /^(['"`])(?:(?!\1)[^\\]|\\.)*\1\s*\+/.test(t) ? literal + HOLE : literal;
+  }
+  // `env.X || '/api/v1'`, `env.X + '/api/v1'`: the written path, behind whatever the env holds.
+  const written = /(?:\|\||\?\?|\+)\s*(?=['"`])/.exec(t);
+  if (written) {
+    const literal = readStringAt(t, written.index + written[0].length) ?? '';
+    const path = literal.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, '');
+    return path.startsWith('/') && path.length > 1 ? HOLE + path : HOLE;
+  }
+  const ref = CONSTANT_REF.exec(t);
+  if (!ref || ref[0].length !== t.length || depth >= 3) return HOLE;
+  const source = constantSource(ctx, facts, t.split(/\s*\??\.\s*/), cache);
+  return source ? baseValue(ctx, source.facts, source.text, cache, depth + 1) : HOLE;
 }
 
 // =============================================================================
@@ -393,12 +541,16 @@ interface HttpSite {
   segs: string[];
   /** The path began with a hole — a base URL — and matches a route by its tail. */
   suffix: boolean;
+  /** The hole is a client instance's base URL: one segment of tail is enough, one prefix only. */
+  based?: boolean;
   display: string;
 }
 
 function httpRoutes(ctx: ResolutionContext): HttpRoute[] {
   const out: HttpRoute[] = [];
+  const resources: Node[] = [];
   for (const node of ctx.getNodesByKind('route')) {
+    if (node.language === 'php' && node.name.startsWith('resource:')) resources.push(node);
     const space = node.name.indexOf(' ');
     if (space <= 0) continue;
     const method = node.name.slice(0, space).toUpperCase();
@@ -406,6 +558,26 @@ function httpRoutes(ctx: ResolutionContext): HttpRoute[] {
     const path = node.name.slice(space + 1).trim();
     if (!path.startsWith('/')) continue;
     out.push({ node, method, segs: path.split('/').filter((s) => s.length > 0) });
+  }
+  return resources.length === 0 ? out : out.concat(resourceRoutes(resources, out));
+}
+
+/**
+ * Laravel's `Route::apiResource('invoices', …)` is one node for the routes it
+ * registers; a route written out for the same verb and path keeps them.
+ * shortcut: `only` / `except` are not read, so a verb they drop still lands on
+ * the resource.
+ */
+function resourceRoutes(resources: readonly Node[], written: readonly HttpRoute[]): HttpRoute[] {
+  const spelled = new Set(written.map((r) => `${r.method} ${r.segs.join('/')}`));
+  const out: HttpRoute[] = [];
+  for (const node of resources) {
+    // `photos.comments` nests: `photos/{id}/comments`.
+    const base = node.name.slice('resource:'.length).replace(/\./g, '/{id}/').split('/').filter(Boolean);
+    const item = [...base, '{id}'];
+    for (const [method, segs] of [['GET', base], ['POST', base], ['GET', item], ['PUT', item], ['PATCH', item], ['DELETE', item]] as const) {
+      if (!spelled.has(`${method} ${segs.join('/')}`)) out.push({ node, method, segs: [...segs] });
+    }
   }
   return out;
 }
@@ -460,6 +632,7 @@ function matchHttp(site: HttpSite, routes: readonly HttpRoute[]): HttpRoute | nu
   let best: HttpRoute | null = null;
   let bestScore = -1;
   let tied = false;
+  const prefixes = new Set<string>();
   for (const r of routes) {
     if (r.method !== 'ALL' && r.method !== 'ANY' && r.method !== site.method) continue;
     let score: number | null;
@@ -467,18 +640,20 @@ function matchHttp(site: HttpSite, routes: readonly HttpRoute[]): HttpRoute | nu
       // A base URL hides a prefix the route may spell out (`${API}/users` for
       // `GET /api/users`) — but a one-segment tail names half the routes in
       // an index, and a long hidden prefix is a different API. Two segments
-      // of tail at least, two of prefix at most.
-      if (site.segs.length < 2 || r.segs.length < site.segs.length || r.segs.length - site.segs.length > 2) continue;
+      // of tail at least, two of prefix at most. A client instance says the
+      // prefix is its own, so one segment does there.
+      if (site.segs.length < (site.based ? 1 : 2) || r.segs.length < site.segs.length || r.segs.length - site.segs.length > 2) continue;
       score = scorePath(site.segs, r.segs.slice(r.segs.length - site.segs.length));
     } else score = scorePath(site.segs, r.segs);
     if (score === null) continue;
+    if (site.based) prefixes.add(r.segs.slice(0, r.segs.length - site.segs.length).join('/'));
     if (score > bestScore) {
       best = r;
       bestScore = score;
       tied = false;
     } else if (score === bestScore) tied = true;
   }
-  return tied ? null : best;
+  return tied || prefixes.size > 1 ? null : best;
 }
 
 /** A host that is this machine: a server the project runs itself, in development. */
@@ -562,15 +737,18 @@ function clientFor(
   receiver: string,
   cache: Map<string, FileFacts | null>
 ): { baseURL: string | null } | null {
+  const bind = (at: FileFacts, client: ClientBinding) => ({
+    baseURL: client.base === null ? null : baseValue(ctx, at, client.base, cache),
+  });
   const chain = receiver.replace(/\s+/g, '').replace(/^this\./, '').split('.');
   const head = chain[0]!;
   const last = chain[chain.length - 1]!;
   const local = facts.clients.get(head);
-  if (local) return local;
+  if (local) return bind(facts, local);
   const imported = importedFacts(ctx, facts, head, cache);
   if (imported) {
     const bound = imported.isDefault ? imported.facts.defaultClient : imported.facts.clients.get(imported.exportedName) ?? null;
-    if (bound) return bound;
+    if (bound) return bind(imported.facts, bound);
   }
   if (SERVER_NAMES.test(last) || SERVER_NAMES.test(head)) return null;
   if (CLIENT_NAMES.test(last)) return { baseURL: null };
@@ -600,12 +778,13 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     } else if (method === null) {
       method = methodIn(args.slice(1).join(',')) ?? 'GET';
     }
-    let literal = leadingString(first);
+    let literal = pathLiteral(ctx, facts, first, cache);
     if (literal === null) return;
     if (apiFetch) literal = `/wp-json/${literal.replace(/^\//, '')}`;
     const path = clientPath(literal, baseURL);
     if (!path) return;
-    sites.push({ fn, file: facts.file, line, column: facts.columnOf(index), callee, method, segs: path.segs, suffix: path.suffix, display: path.display });
+    const based = baseURL !== null && path.suffix;
+    sites.push({ fn, file: facts.file, line, column: facts.columnOf(index), callee, method, segs: path.segs, suffix: path.suffix, based, display: path.display });
   };
 
   BARE_CLIENT_CALL.lastIndex = 0;

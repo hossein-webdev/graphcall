@@ -80,9 +80,17 @@ export const CONFIG_LEAF_LANGUAGES: ReadonlySet<string> = new Set(['yaml', 'prop
  * unbidden — the value isn't needed for resolution, and an agent that genuinely
  * needs it can read the file directly. (#383)
  */
-export function isConfigLeafNode(node: { kind: string; language?: string }): boolean {
+export function isConfigLeafNode(node: { kind: string; language?: string; id?: string }): boolean {
+  if (node.id?.startsWith(APP_KEY_PREFIX)) return true;
   return node.kind === 'constant' && !!node.language && CONFIG_LEAF_LANGUAGES.has(node.language);
 }
+
+/**
+ * Ids of the Laravel key nodes (frameworks/laravel-keys.ts). Their line can
+ * carry a default or a written value (`env('X', 'sk_…')`), so they are config
+ * leaves too. Under `wp-data:`, so name matching never lands on one.
+ */
+export const APP_KEY_PREFIX = 'wp-data:app:';
 
 /**
  * Whether `child` is `parent` or lies under it, compared exactly as given.

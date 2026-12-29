@@ -72,6 +72,7 @@ export function describeSynthesizedHop(edge: Edge | null | undefined): Synthesiz
     case 'wp-rest':
       return hop(`WordPress REST route ${quoted(m.event, 'a route')}`);
     case 'wp-data':
+      if (m.app) return hop(`${String(m.access)} ${String(m.store)} key ${quoted(m.event, 'a key')}`);
       return hop(`${String(m.access)} ${m.store === 'control' ? 'Elementor' : 'WordPress'} ${String(m.store)} ${quoted(m.event, 'a key')}`);
     case 'wp-widget':
       return hop(`Elementor widget ${quoted(m.event, 'a widget')}`);
