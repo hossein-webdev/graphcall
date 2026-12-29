@@ -29,6 +29,7 @@ import { isTestFile, isTestPath } from '../search/query-utils';
 import { ambientModuleDeclarations, declaringFileAnswers, inBlock, isDeclarationFile, isMergedAmbientDeclaration, scanGlobalScope, type GlobalScopeScan } from './ambient-modules';
 import { leavesWorkspaceRoot } from './workspace-packages';
 import { isMinifiedContent } from '../extraction/generated-detection';
+import { inApp, laravelRootOf } from './frameworks/laravel';
 import { getCargoWorkspaceCrateMap, parsePackageName, parseTargetPaths, parseWorkspaceMembers } from './frameworks/cargo-workspace';
 import { blankRustCode, readRustScopes, rustBindingAt, rustBindsNameAt, rustInnerBlockAt, rustBoundsOf, rustFnAt, rustImplAt, splitRustTopLevel, type RustBinding, type RustClosureCallee, type RustPatternSite, type RustScopes } from './rust-scopes';
 import { lineAt, linesOf } from './synth-utils';
@@ -11103,7 +11104,7 @@ function phpFileScope(file: string, context: ResolutionContext): { namespace: st
 }
 
 /** The qualified name (`A\B::C`) a PHP class name written in `file` refers to. */
-function phpTypeQn(name: string, file: string, context: ResolutionContext): string {
+export function phpTypeQn(name: string, file: string, context: ResolutionContext): string {
   let fqn: string;
   if (name.startsWith('\\')) fqn = name.slice(1);
   else {
@@ -11161,8 +11162,9 @@ function phpAncestorMethod(decl: Node, name: string, context: ResolutionContext,
   for (const qn of phpSupertypeQns(decl, context)) {
     if (seen.has(qn)) continue;
     seen.add(qn);
-    for (const up of context.getNodesByQualifiedName(qn)) {
-      if (up.language !== 'php' || !PHP_TYPE_KINDS.has(up.kind)) continue;
+    // Two Laravel apps in one repo both declare `App\…`: each extends its own.
+    const ups = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+    for (const up of inApp(ups, laravelRootOf(decl.filePath, context), context)) {
       const found = findOwnMethod(up, name, context) ?? phpAncestorMethod(up, name, context, seen);
       if (found) return found;
     }
@@ -11278,13 +11280,19 @@ function phpFacadeMethod(facade: Node, name: string, context: ResolutionContext)
   return named ? phpTypeMethod(phpTypeQn(named, facade.filePath, context), name, context)?.method ?? null : null;
 }
 
-/** The method `name` of the PHP type qualified `qn`, its own or one it reaches; undefined when the project declares no such type. */
-function phpTypeMethod(qn: string, name: string, context: ResolutionContext): { method: Node | null } | undefined {
+/**
+ * The method `name` of the PHP type qualified `qn`, its own or one it reaches;
+ * undefined when the project declares no such type. With `from`, only a type
+ * the Laravel app of that file can reach.
+ */
+export function phpTypeMethod(qn: string, name: string, context: ResolutionContext, from?: string): { method: Node | null } | undefined {
   let memo = PHP_TYPE_METHODS.get(context);
   if (!memo) PHP_TYPE_METHODS.set(context, (memo = new Map()));
-  const key = `${qn}\0${name}`;
+  const app = from === undefined ? undefined : laravelRootOf(from, context);
+  const key = app === undefined ? `${qn}\0${name}` : `${qn}\0${name}\0${app}`;
   if (memo.has(key)) return memo.get(key);
-  const decls = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+  const named = context.getNodesByQualifiedName(qn).filter((n) => n.language === 'php' && PHP_TYPE_KINDS.has(n.kind));
+  const decls = app === undefined ? named : inApp(named, app, context);
   let found: { method: Node | null } | undefined = decls.length > 0 ? { method: null } : undefined;
   for (const decl of decls) {
     const method = findOwnMethod(decl, name, context) ?? phpAncestorMethod(decl, name, context);
@@ -11399,7 +11407,7 @@ function phpCallOnClass(written: string, name: string, ref: UnresolvedRef, conte
 
 /** `name` on the class qualified `qn`, its own or inherited; null when the project has no such method. */
 function phpCallOnType(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
-  const method = phpTypeMethod(qn, name, context)?.method;
+  const method = phpTypeMethod(qn, name, context, ref.filePath)?.method;
   return method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : null;
 }
 
@@ -11410,7 +11418,7 @@ function phpCallOnType(qn: string, name: string, ref: UnresolvedRef, context: Re
  */
 function phpGetterType(getter: string, ref: UnresolvedRef, context: ResolutionContext): string | undefined {
   const enclosing = phpEnclosingClass(ref, context);
-  const method = enclosing && phpTypeMethod(enclosing.qualifiedName, getter, context)?.method;
+  const method = enclosing && phpTypeMethod(enclosing.qualifiedName, getter, context, ref.filePath)?.method;
   if (!method?.returnType) return undefined;
   if (method.returnType === 'self') return enclosing!.qualifiedName;
   const lines = context.getFileLines?.(method.filePath) ?? context.readFile(method.filePath)?.split(/\r?\n/) ?? [];

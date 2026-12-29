@@ -316,7 +316,7 @@ export function laravelRootOf(file: string, context: ResolutionContext): string 
 }
 
 /** The candidates the app at `root` can reach: its own first, else those in no app at all. */
-function inApp(nodes: Node[], root: string | null, context: ResolutionContext): Node[] {
+export function inApp(nodes: Node[], root: string | null, context: ResolutionContext): Node[] {
   const own = nodes.filter((n) => laravelRootOf(n.filePath, context) === root);
   return own.length > 0 ? own : nodes.filter((n) => laravelRootOf(n.filePath, context) === null);
 }
@@ -332,6 +332,8 @@ interface RouteGroup {
   open: number;
   close: number;
   prefix: string;
+  /** The middleware it names, as written (see phpNames). */
+  middleware: string[];
   /** Argument text, split at the top level. */
   args: string[];
 }
@@ -351,18 +353,22 @@ function routeGroups(safe: string): RouteGroup[] {
     let name = m[1]!;
     let open = m.index + m[0].length - 1;
     const prefixes: string[] = [];
+    const middleware: string[] = [];
     for (;;) {
       const close = matchParen(safe, open);
       if (close < 0) break;
       const args = splitArgs(safe.slice(open + 1, close));
       if (name === 'prefix') prefixes.push(literalOrPlaceholder(args[0] ?? ''));
+      if (name === 'middleware') middleware.push(...phpNames(safe.slice(open + 1, close)));
       if (name === 'group') {
         // Route::group(['prefix' => 'admin', …], …) carries it in the array.
         if (prefixes.length === 0 && /^\s*\[/.test(args[0] ?? '')) {
           const inArray = /['"]prefix['"]\s*=>\s*([^,\]]+)/.exec(args[0]!);
           if (inArray) prefixes.push(literalOrPlaceholder(inArray[1]!));
         }
-        groups.push({ open, close, prefix: joinRoutePath(...prefixes), args });
+        const listed = /['"]middleware['"]\s*=>\s*(\[[^\]]*\]|[^,\]]+)/.exec(args[0] ?? '');
+        if (listed) middleware.push(...phpNames(listed[1]!));
+        groups.push({ open, close, prefix: joinRoutePath(...prefixes), middleware, args });
         break;
       }
       const next = /^\s*->\s*(\w+)\s*\(/.exec(safe.slice(close + 1, close + 200));
@@ -372,6 +378,33 @@ function routeGroups(safe: string): RouteGroup[] {
     }
   }
   return groups;
+}
+
+/** The strings and `X::class` names written in `text`, the latter kept with their `::class`. */
+function phpNames(text: string): string[] {
+  return [...text.matchAll(/(['"])([^'"]*)\1|(\\?[A-Za-z_][\w\\]*)::class/g)].map((m) => m[2] ?? `${m[3]!}::class`);
+}
+
+/**
+ * The middleware each route declaration in a file names, by its line: those of
+ * the groups around it and of the `->middleware(…)` chained on it.
+ */
+export function laravelRouteMiddleware(safe: string): Map<number, string[]> {
+  const groups = routeGroups(safe);
+  const byLine = new Map<number, string[]>();
+  for (const m of safe.matchAll(/\bRoute::(?:get|post|put|patch|delete|options|any|resource|apiResource)\s*\(/g)) {
+    let close = matchParen(safe, m.index! + m[0].length - 1);
+    const names = groups.filter((g) => g.open < m.index! && m.index! < g.close).flatMap((g) => g.middleware);
+    while (close >= 0) {
+      const next = /^\s*->\s*(\w+)\s*\(/.exec(safe.slice(close + 1, close + 200));
+      if (!next) break;
+      const open = close + next[0].length;
+      close = matchParen(safe, open);
+      if (close >= 0 && next[1] === 'middleware') names.push(...phpNames(safe.slice(open + 1, close)));
+    }
+    if (names.length > 0) byLine.set(lineAt(safe, m.index!), names);
+  }
+  return byLine;
 }
 
 /** The composed prefix of every group whose arguments contain `at`, outermost first. */

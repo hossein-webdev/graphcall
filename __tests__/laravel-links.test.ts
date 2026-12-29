@@ -202,3 +202,131 @@ describe('a call on what a getter returns', () => {
     ]);
   });
 });
+
+/** Every synthesized Laravel edge as `source -> target [kind of wiring]`. */
+async function wired(): Promise<string[]> {
+  const found: string[] = [];
+  for (const by of ['laravel-job', 'laravel-event', 'laravel-middleware']) {
+    for (const e of await project.edges(by)) found.push(`${e.replace(/App(\\[\w\\]+)?::/g, '')} [${by.slice('laravel-'.length)}]`);
+  }
+  return found.sort();
+}
+
+/** A class with a `handle` taking `param`. */
+function handler(rel: string, namespace: string, name: string, param = '') {
+  project.write(rel, `<?php
+namespace ${namespace};
+
+class ${name} {
+  public function handle(${param}) { return 1; }
+}
+`);
+}
+
+describe('code Laravel starts', () => {
+  it('links dispatched jobs, events and scheduled commands to their handle', async () => {
+    project.write('artisan', '');
+    handler('app/Jobs/SendInvoice.php', 'App\\Jobs', 'SendInvoice');
+    handler('app/Console/Commands/PruneOrders.php', 'App\\Console\\Commands', 'PruneOrders');
+    handler('app/Listeners/NotifyBuyer.php', 'App\\Listeners', 'NotifyBuyer', 'OrderShipped $event');
+    project.write('app/Events/OrderShipped.php', `<?php
+namespace App\\Events;
+
+class OrderShipped {}
+`);
+    project.write('app/Orders.php', `<?php
+namespace App;
+
+use App\\Events\\OrderShipped;
+use App\\Jobs\\SendInvoice;
+use Illuminate\\Support\\Facades\\Event;
+
+class Orders {
+  public function a() { SendInvoice::dispatch(1); }
+  public function b() { SendInvoice::dispatchIf(true, 1); }
+  public function c() { dispatch(new SendInvoice(1)); }
+  public function d() { OrderShipped::dispatch(); }
+  public function e() { Event::dispatch(new OrderShipped()); }
+  public function f() { event(new OrderShipped()); }
+}
+`);
+    project.write('app/Console/Kernel.php', `<?php
+namespace App\\Console;
+
+use App\\Console\\Commands\\PruneOrders;
+
+class Kernel {
+  protected function schedule($schedule) { $schedule->command(PruneOrders::class)->daily(); }
+}
+`);
+    project.write('routes/console.php', `<?php
+use App\\Jobs\\SendInvoice;
+use Illuminate\\Support\\Facades\\Schedule;
+
+Schedule::job(new SendInvoice)->hourly();
+`);
+    expect(await wired()).toEqual([
+      'Kernel::schedule -> PruneOrders::handle [job]',
+      'Orders::a -> SendInvoice::handle [job]',
+      'Orders::b -> SendInvoice::handle [job]',
+      'Orders::c -> SendInvoice::handle [job]',
+      'Orders::d -> NotifyBuyer::handle [event]',
+      'Orders::e -> NotifyBuyer::handle [event]',
+      'Orders::f -> NotifyBuyer::handle [event]',
+      'console.php -> SendInvoice::handle [job]',
+    ]);
+  });
+
+  it('links routes to the middleware they name, each app to its own', async () => {
+    for (const [app, aliases] of [
+      ['one/', ['bootstrap/app.php', `<?php
+use App\\Http\\Middleware\\EnsureRole;
+
+return Application::configure()->withMiddleware(function ($middleware) {
+  $middleware->alias([
+    'role' => EnsureRole::class,
+  ]);
+});
+`]],
+      ['two/', ['app/Http/Kernel.php', `<?php
+namespace App\\Http;
+
+class Kernel {
+  protected $middlewareAliases = [
+    'role' => \\App\\Http\\Middleware\\EnsureRole::class,
+  ];
+}
+`]],
+    ] as const) {
+      project.write(`${app}artisan`, '');
+      project.write(`${app}${aliases[0]}`, aliases[1]);
+      handler(`${app}app/Http/Middleware/EnsureRole.php`, 'App\\Http\\Middleware', 'EnsureRole', '$request, $next');
+    }
+    handler('one/app/Http/Middleware/Audit.php', 'App\\Http\\Middleware', 'Audit', '$request, $next');
+    project.write('one/routes/web.php', `<?php
+use App\\Http\\Middleware\\Audit;
+
+Route::get('/a', fn () => 1)->name('a')->middleware('role:admin');
+Route::middleware(['auth', 'role'])->group(function () {
+  Route::get('/b', fn () => 2);
+});
+Route::group(['middleware' => [Audit::class]], function () {
+  Route::get('/c', fn () => 3);
+});
+Route::get('/d', fn () => 4);
+`);
+    project.write('two/routes/web.php', `<?php
+Route::get('/e', fn () => 5)->middleware('role');
+`);
+    const links = await wired();
+    expect(links).toEqual([
+      'GET /a -> EnsureRole::handle [middleware]',
+      'GET /b -> EnsureRole::handle [middleware]',
+      'GET /c -> Audit::handle [middleware]',
+      'GET /e -> EnsureRole::handle [middleware]',
+    ]);
+    const files = (await edges('calls', true)).filter((e) => e.includes('EnsureRole'));
+    expect(files.filter((e) => e.startsWith('one/') && e.includes('-> one/'))).toHaveLength(2);
+    expect(files.filter((e) => e.startsWith('two/') && e.includes('-> two/'))).toHaveLength(1);
+  });
+});
