@@ -86,6 +86,24 @@ export function oneSymbolQueryName(query: string): string | null {
  */
 const WRITTEN_AS_CODE = /[\p{Lu}\p{N}_$]|\.|::/u;
 
+/** A word only code writes: `a-b`, `a_b`, `a.b`, `a:b`, `a::b`, `camelCase`. */
+const CODE_ONLY = /[\p{Ll}\p{N}]\p{Lu}|[\p{L}\p{N}](?:[-_.]|::?)[\p{L}\p{N}]/u;
+
+/**
+ * The names of a query made of nothing but names written like code (question
+ * words aside), or null when it holds any other word, which may be English.
+ */
+export function codeOnlyQueryNames(query: string): string[] | null {
+  const names: string[] = [];
+  for (const raw of query.split(/[\s,;?!]+/)) {
+    const token = raw.replace(/^[`'"([{<]+/, '').replace(/(?:\(\))?[`'")\]}>.:]*$/, '').replace(/\(\)$/, '');
+    if (!token || (token === token.toLowerCase() && QUESTION_WORDS.has(token))) continue;
+    if (!CODE_ONLY.test(token)) return null;
+    if (!names.includes(token)) names.push(token);
+  }
+  return names.length > 0 && names.length <= 16 ? names : null;
+}
+
 /** Symbols a query may be anchored on: more is a survey of an area. */
 export const MAX_NAMED_SYMBOLS = 8;
 

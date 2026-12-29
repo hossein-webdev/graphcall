@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- `graphcall_explore` now answers a search made only of code names your project doesn't have with a short note and the closest names, instead of pages of unrelated code; a file's name or a constant written as a string is found first.
 - Elementor widgets are followed: registering a widget links to its `register_controls` and `render` methods, and `graphcall callers` on a control ID shows the methods that add it and read its setting.
 - New `graphcall wp-report` lists WordPress things worth checking: functions nothing references, your own hooks with one side missing, and REST routes with no permission check (`--json` for the whole list).
 - WordPress option, post/user/term meta and transient keys written as plain strings are now searchable: `graphcall callers demo_last_paid` shows which functions read the key and which write it. Run `graphcall index` to pick this up.

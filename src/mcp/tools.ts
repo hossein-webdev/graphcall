@@ -102,11 +102,14 @@ import {
 import {
   namedSymbolAnchors,
   type NamedSymbolAnchors,
+  codeOnlyQueryNames,
+  codeShapedQueryTokens,
   oneSymbolDefinitions,
   oneSymbolQueryName,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
 } from './explore-one-symbol';
+import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
  * An expected, recoverable "graphcall can't serve this" condition — most
@@ -412,6 +415,52 @@ export function showsEveryNamedSymbol(
   emitted: ReadonlyArray<{ path: string; ranges: readonly ExploreLineRange[] }>,
 ): boolean {
   return namedSymbolsShown(defs, emitted).size === new Set(defs.map((def) => def.name)).size;
+}
+
+/**
+ * Symbols whose name holds the camelCase `token` at a hump boundary or as a
+ * prefix (#1196): an object key or API field no node is named after
+ * (`profileInfo`) reaches `getProfileInfoV2`.
+ */
+function camelDefiners(cg: GraphCall, token: string): Node[] {
+  if (/[.\/]|::/.test(token) || !/[a-z][A-Z]/.test(token)) return [];
+  const lcToken = token.toLowerCase();
+  return cg
+    .getNodesByNameSubstring(token, { kinds: ['function', 'method', 'component', 'variable', 'constant'], limit: 60 })
+    .filter((n) => {
+      const idx = n.name.toLowerCase().indexOf(lcToken);
+      if (idx < 0) return false;
+      if (idx === 0) return n.name.length > token.length; // prefix definer
+      return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
+    });
+}
+
+/** The indexed files `name` is the basename or file stem of (`undo_release` → `jobs/undo_release.py`). */
+function filesNamed(files: readonly string[], name: string): string[] {
+  const lower = name.toLowerCase();
+  return files.filter((file) => {
+    const base = file.slice(file.lastIndexOf('/') + 1).toLowerCase();
+    return base === lower || base.replace(/\.[^.]+$/, '') === lower;
+  });
+}
+
+/**
+ * Up to five indexed names near names the index does not have: a typo's
+ * spelling first (search falls back to edit distance when no text matches),
+ * then the names sharing most of their words.
+ */
+function closestNames(cg: GraphCall, names: readonly string[]): string[] {
+  const score = new Map<string, number>();
+  const add = (name: string, points: number) => score.set(name, (score.get(name) ?? 0) + points);
+  for (const name of names) {
+    for (const { node } of cg.searchNodes(name, { limit: 5 })) {
+      if (node.kind !== 'file' && node.kind !== 'import') add(node.name, 10);
+    }
+    for (const word of splitIdentifierSegments(name).filter((w) => w.length >= 3)) {
+      for (const candidate of cg.getExploreMissDiagnostics(word).candidates) add(candidate, 1);
+    }
+  }
+  return [...score].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).slice(0, 5).map(([name]) => name);
 }
 
 /** Lines shown of a container an anchored query named, whose whole range is not rendered. */
@@ -4819,6 +4868,23 @@ export class ToolHandler {
       }
     }
 
+    // A code name that no symbol has may be a file's name or stem, which names
+    // that file as surely as its path would.
+    try {
+      const unnamed = codeShapedQueryTokens(matchQuery).filter((t) => cg.getNodesByName(t).length === 0);
+      if (unnamed.length > 0 && lineAnchors.length === 0) {
+        const files = cg.getFiles().map((f) => f.path);
+        for (const token of unnamed) {
+          const found = filesNamed(files, token);
+          if (found.length === 0 || found.length > 3) continue;
+          for (const file of found) {
+            if (pinnedFiles.length < maxFiles && !pinnedFiles.includes(file)) pinnedFiles = [...pinnedFiles, file];
+          }
+          matchQuery = matchQuery.split(/\s+/).filter((word) => word !== token).join(' ');
+        }
+      }
+    } catch { /* never fail an explore call */ }
+
     // A query that names ONE symbol — "what is X", "who calls X", "what breaks
     // if X changes" — gets its definition and every line that depends on it,
     // sized to the symbol rather than to the budget (#3407). A query that pins
@@ -4826,6 +4892,15 @@ export class ToolHandler {
     if (pinnedFiles.length === 0 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
       const oneSymbol = this.exploreOneSymbol(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       if (oneSymbol) return oneSymbol;
+      // Names written like code, none of them in the index: nothing to show.
+      // Searched by their parts they filled the budget with unrelated files.
+      const unknown = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.unknownNamesAnswer(cg, matchQuery, query);
+      if (unknown) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no name of the query is indexed');
+        return { ...this.textResult(unknown), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: unknown.length,
+        } };
+      }
     }
 
     // A query that names two or more symbols the index defines —
@@ -5263,20 +5338,9 @@ export class ToolHandler {
         // token at a hump boundary or as a prefix.
         // Exact-empty + camel-shaped only (bare words keep the NL-stopword
         // guard below), shortest-first, capped so a hot infix can't flood.
-        if (cands.length === 0 && !isQual && /[a-z][A-Z]/.test(t)) {
-          const lcToken = t.toLowerCase();
-          cands = cg
-            .getNodesByNameSubstring(t, {
-              kinds: ['function', 'method', 'component', 'variable', 'constant'],
-              limit: 60,
-            })
+        if (cands.length === 0 && !isQual) {
+          cands = camelDefiners(cg, t)
             .filter((n) => SEEDABLE.has(n.kind) && !isTestPath(n.filePath))
-            .filter((n) => {
-              const idx = n.name.toLowerCase().indexOf(lcToken);
-              if (idx < 0) return false;
-              if (idx === 0) return n.name.length > t.length; // prefix definer
-              return /[A-Z]/.test(n.name.charAt(idx)); // camel-hump boundary
-            })
             .sort((a, b) => a.name.length - b.name.length)
             .slice(0, 3);
         }
@@ -8566,6 +8630,29 @@ export class ToolHandler {
   }
 
   /**
+   * The answer for a query of code names the index has none of: said plainly,
+   * with the nearest names and no source. Null when any of them is indexed, or
+   * the query holds anything else, which the general path answers.
+   */
+  private unknownNamesAnswer(cg: GraphCall, matchQuery: string, query: string): string | null {
+    const names = codeOnlyQueryNames(matchQuery);
+    if (!names) return null;
+    try {
+      // The whole string as written may be a name (a constant, a route).
+      if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
+      if (cg.getUnseenNames(names).length < names.length) return null;
+      if (names.some((n) => camelDefiners(cg, n).length > 0 || this.isListedMemberName(cg, n))) return null;
+      const near = closestNames(cg, names);
+      return `No relevant code found for "${query}"\n\n${notInIndexNote(names, false)}`
+        + (near.length > 0
+          ? `\n\nClosest indexed names (not confirmed matches): ${near.map((n) => `\`${n}\``).join(', ')}. Retry graphcall_explore with one if that is what you meant.`
+          : '');
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
    * graphcall_explore for a query that names one symbol (#3407; see
    * `explore-one-symbol.ts`). Null hands the query to the general path: no
    * single name, a name with no definition or more than three, or a definition
@@ -8583,15 +8670,21 @@ export class ToolHandler {
     driftCache: Map<string, boolean>,
   ): ToolResult | null {
     if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
-    const name = oneSymbolQueryName(matchQuery);
-    if (!name) return null;
+    let name = oneSymbolQueryName(matchQuery);
     let defs: Node[] | null;
     try {
-      defs = oneSymbolDefinitions(cg, name);
+      defs = name ? oneSymbolDefinitions(cg, name) : null;
+      // A constant written as a string (`billing:retry-limit`) is no token the
+      // query is split into: try the whole of it as written.
+      const whole = matchQuery.trim();
+      if (!defs && cg.getNodesByName(whole).length > 0) {
+        name = whole;
+        defs = oneSymbolDefinitions(cg, whole);
+      }
     } catch {
       return null;
     }
-    if (!defs) return null;
+    if (!name || !defs) return null;
 
     // Each file read once, and only trusted when it still matches the index:
     // a changed file's indexed line numbers can point at other code (#1474).
