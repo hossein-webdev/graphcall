@@ -239,7 +239,9 @@ const DEFAULT_ROUTED: ReadonlySet<Language> = new Set<Language>([
   // (docs/design/kernel-error-trees.md): only a PHP file with a parse error
   // and a character outside ASCII still defers (templates and parsers' test
   // inputs, where the errors are; 0–0.1% of framework code has one).
-  'php',
+  // 'php' is left to the TypeScript walker in GraphCall: php.rs carries the
+  // WordPress callable port, not yet compiled or parity-checked here. Restore
+  // once kernel-php-parity.test.ts passes on a built kernel.
   // R7b (2026-07-20): parity swept 0-diff on Alamofire/vapor/swift-nio (720
   // clean files byte-parity; Alamofire's 348 #1020 property nodes reproduced
   // exactly) + full-init dump-diffs byte-identical ×3. Swift reads its
