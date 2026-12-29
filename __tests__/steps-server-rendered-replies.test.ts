@@ -163,8 +163,7 @@ class BookController {
       'app/Models/View.php': '<?php\nclass View { public static function incrementFor($x) {} }\n',
     });
     try {
-      // (PHP has no condition rules yet, so the replies carry no WHEN.)
-      expect(await replies(cg, root, 'GET /books/{slug}')).toEqual(['200 · view', '302 · redirect']);
+      expect(await replies(cg, root, 'GET /books/{slug}')).toEqual(['200 · view · WHEN !is_null($book)', '302 · redirect · WHEN is_null($book)']);
       expect((await replies(cg, root, 'POST /books')).map((r) => r.split(' · ')[0])).toEqual(['302']);
       const show = cg.getNodesByKind('method').find((n) => n.name === 'show')!;
       const bound = cg.getCallees(show.id).map((c) => `${c.node.kind} ${c.node.name}`);

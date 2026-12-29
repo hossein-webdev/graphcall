@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- PHP code now shows the condition under which a call runs (`if`, `elseif`, `else`, `switch` and early returns), so flows and screens say “only if …” for WordPress and Laravel projects.
 - `graphcall wp-report` no longer lists as unused a method registered from a literal array in a loop, or a public method of a class or object given to `WP_CLI::add_command`.
 - An `add_action`, `add_filter` or `do_action` written inside a PHP string or heredoc, such as the source of a file a test writes, is no longer counted.
 - A WordPress hook named like one of your functions or methods, such as `init` or `body_class`, now has its own entry listing its listeners; no link is made to the function. Run `graphcall index` to pick this up.

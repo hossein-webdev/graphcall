@@ -34,9 +34,8 @@ async function siteAt(src: string, needle: string, language: Language) {
 
 describe('languages with rules', () => {
   it('names them', () => {
-    for (const l of ['python', 'java', 'kotlin', 'csharp', 'go', 'c', 'cpp']) expect(supportsBranchGuards(l)).toBe(true);
+    for (const l of ['python', 'java', 'kotlin', 'csharp', 'go', 'c', 'cpp', 'php']) expect(supportsBranchGuards(l)).toBe(true);
     expect(supportsBranchGuards('ruby')).toBe(false);
-    expect(supportsBranchGuards('php')).toBe(false);
   });
 });
 
@@ -447,5 +446,29 @@ fun run(items: List<Item>) {
 
   it('reads nothing for a language without rules', async () => {
     expect(await loopsInSource('def f\n  xs.each { save }\nend\n', 'ruby', 2, 2)).toEqual([]);
+  });
+});
+
+describe('PHP', () => {
+  const src = `<?php
+function save($id) {
+    if (!current_user_can('edit')) {
+        wp_die('no');
+    }
+    if ($id > 0) {
+        store($id);
+    } elseif ($id === 0) {
+        reset_all();
+    } else {
+        fail();
+    }
+}
+`;
+  const label = async (needle: string) => guardLabel(await guardsInSource(src, 'php', lineOf(src, needle), src.split('\n')[lineOf(src, needle) - 1]!.indexOf(needle)));
+
+  it('reads if / elseif / else and the exit before them', async () => {
+    expect(await label('store($id)')).toBe("current_user_can('edit') && $id > 0");
+    expect(await label('reset_all()')).toContain('$id === 0');
+    expect(await label('fail()')).toContain('!($id > 0)');
   });
 });

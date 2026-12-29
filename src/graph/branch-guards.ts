@@ -2042,6 +2042,89 @@ const C: Rules = {
   },
 };
 
+// ---------------------------------------------------------------------- PHP --
+
+const PHP_EXITS = new Set(['return_statement', 'exit_statement', 'break_statement', 'continue_statement', 'throw_expression']);
+/** Calls that end the request. */
+const PHP_EXIT_CALLS = new Set(['exit', 'die', 'wp_die', 'wp_send_json', 'wp_send_json_error', 'wp_send_json_success']);
+
+function phpAlwaysExits(node: SyntaxNode | null): boolean {
+  if (!node) return false;
+  if (PHP_EXITS.has(node.type)) return true;
+  if (node.type === 'compound_statement' || node.type === 'colon_block') return phpAlwaysExits(lastNamed(node));
+  if (node.type !== 'expression_statement') return false;
+  const inner = node.namedChild(0);
+  if (!inner) return false;
+  if (PHP_EXITS.has(inner.type)) return true;
+  return inner.type === 'function_call_expression' && PHP_EXIT_CALLS.has(inner.childForFieldName('function')?.text ?? '');
+}
+
+const PHP: Rules = {
+  boundaries: new Set(['function_definition', 'method_declaration', 'class_declaration', 'declaration_list', 'program']),
+  inlineFunctions: new Set(['anonymous_function', 'anonymous_function_creation_expression', 'arrow_function']),
+  bindingParents: new Set(['assignment_expression']),
+  blocks: new Set(['compound_statement', 'colon_block', 'case_statement', 'default_statement', 'program']),
+
+  enclosing(parent, child, out) {
+    switch (parent.type) {
+      case 'if_statement': {
+        const cond = parent.childForFieldName('condition');
+        if (isField(parent, 'body', child)) push(out, guard('if', cond, false));
+        else if (child.type === 'else_clause' || child.type === 'else_if_clause') push(out, guard('else', cond, true));
+        return;
+      }
+      case 'else_if_clause':
+        if (isField(parent, 'body', child)) push(out, guard('if', parent.childForFieldName('condition'), false));
+        return;
+      case 'conditional_expression': {
+        const cond = parent.childForFieldName('condition');
+        if (isField(parent, 'body', child)) push(out, guard('ternary', cond, false));
+        else if (isField(parent, 'alternative', child)) push(out, guard('ternary', cond, true));
+        return;
+      }
+      case 'case_statement':
+      case 'default_statement': {
+        const value = parent.childForFieldName('value');
+        if (value && child.id === value.id) return;
+        const stmt = parent.parent?.parent;
+        const subject = condText(stmt?.childForFieldName('condition'));
+        if (!value) push(out, guard('case', stmt?.childForFieldName('condition'), false, subject ? `${subject}: default` : 'default', stmt));
+        else {
+          const v = condText(value);
+          push(out, guard('case', value, false, subject ? `${subject} == ${v}` : v, stmt));
+        }
+        return;
+      }
+      case 'binary_expression': {
+        if (!isField(parent, 'right', child)) return;
+        const op = parent.childForFieldName('operator')?.text.toLowerCase();
+        const left = parent.childForFieldName('left');
+        if (op === '&&' || op === 'and') push(out, guard('and', left, false));
+        else if (op === '||' || op === 'or') push(out, guard('or', left, true));
+        return;
+      }
+      case 'catch_clause':
+        if (isField(parent, 'body', child)) push(out, guard('catch', null, false, 'on error'));
+        return;
+      default:
+        return;
+    }
+  },
+
+  earlyExits(parent, child, out) {
+    guardsBefore(
+      parent,
+      child,
+      out,
+      (s) => s.type === 'if_statement',
+      (s) => namedChildren(s).some((n) => n.type === 'else_clause' || n.type === 'else_if_clause'),
+      (s) => s.childForFieldName('body'),
+      phpAlwaysExits,
+      (s) => ({ node: s.childForFieldName('condition'), text: condText(s.childForFieldName('condition')) })
+    );
+  },
+};
+
 /** The rules per language. A language absent here yields no guards — never a wrong one. */
 const RULES_BY_LANGUAGE: ReadonlyMap<Language, Rules> = new Map<Language, Rules>([
   ['typescript', JS],
@@ -2057,6 +2140,7 @@ const RULES_BY_LANGUAGE: ReadonlyMap<Language, Rules> = new Map<Language, Rules>
   ['c', C],
   ['cpp', C],
   ['objc', C],
+  ['php', PHP],
 ]);
 
 // =============================================================================

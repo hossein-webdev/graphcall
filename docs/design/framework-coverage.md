@@ -226,13 +226,13 @@ label**.
 
 **Guard rules exist** (`RULES_BY_LANGUAGE` in `src/graph/branch-guards.ts`) for:
 TypeScript, TSX, JavaScript, JSX, Swift, Python, Java, Kotlin, C#, Go, C, C++,
-Objective-C.
+Objective-C, PHP.
 
 (Metal and CUDA parse **as** C++ and ArkTS does **not** parse as TypeScript, so
 the first two inherit the C rules and the third has none.)
 
 **No rules** — boxes draw, arrows carry no condition, and no arguments or
-trigger labels are read: PHP, Ruby, Rust, Scala, Dart, Erlang, Lua, Luau, R,
+trigger labels are read: Ruby, Rust, Scala, Dart, Erlang, Lua, Luau, R,
 Solidity, COBOL, CFML, VB.NET, Nix, Terraform, Pascal/Delphi, Liquid, Razor,
 Twig, ArkTS, and the `.svelte` / `.vue` / `.astro` template languages.
 
