@@ -35,7 +35,7 @@ import { commentedRegistrationNote } from '../graph/commented-registration';
  * it, and the question's own scaffolding. Lowercase only: `User` or `Value`
  * written by the agent is a name, never one of these.
  */
-const QUESTION_WORDS: ReadonlySet<string> = new Set([
+export const QUESTION_WORDS: ReadonlySet<string> = new Set([
   // the relation asked for
   'caller', 'callers', 'callee', 'callees', 'call', 'calls', 'called', 'calling',
   'use', 'uses', 'used', 'usage', 'usages', 'using', 'user', 'users',
@@ -102,6 +102,32 @@ export function codeOnlyQueryNames(query: string): string[] | null {
     if (!names.includes(token)) names.push(token);
   }
   return names.length > 0 && names.length <= 16 ? names : null;
+}
+
+/**
+ * `AcmeLinkService unlink`, in either order and with question words beside:
+ * one type and one member of it name that member. Null for any other query.
+ */
+export function typeMemberQuery(cg: GraphCall, query: string): { name: string; defs: Node[] } | null {
+  const tokens = queryNameTokens(query);
+  if (tokens.length < 2 || tokens.length > 4) return null;
+  for (const type of tokens) {
+    if (!cg.getNodesByName(type).some((n) => MEMBER_CONTAINER_KINDS.has(n.kind))) continue;
+    let member: { name: string; defs: Node[] } | null = null;
+    for (const token of tokens) {
+      if (token === type) continue;
+      const name = `${type}.${token}`;
+      const defs = oneSymbolDefinitions(cg, name);
+      if (!defs) {
+        if (QUESTION_WORDS.has(token)) continue;
+        return null;
+      }
+      if (member) return null;
+      member = { name, defs };
+    }
+    if (member) return member;
+  }
+  return null;
 }
 
 /** Symbols a query may be anchored on: more is a survey of an area. */

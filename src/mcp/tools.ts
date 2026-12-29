@@ -104,6 +104,8 @@ import {
   type NamedSymbolAnchors,
   codeOnlyQueryNames,
   codeShapedQueryTokens,
+  QUESTION_WORDS,
+  typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
   renderOneSymbolAnswer,
@@ -461,6 +463,32 @@ function closestNames(cg: GraphCall, names: readonly string[]): string[] {
     }
   }
   return [...score].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).slice(0, 5).map(([name]) => name);
+}
+
+/**
+ * For a query that pins files and names nothing but symbols in them (or
+ * nothing at all): those files and every file an edge connects to the named
+ * symbols. Null when it asks about more than the files, which the general
+ * ranking answers.
+ */
+function connectedToPinned(cg: GraphCall, pinned: readonly string[], query: string): Set<string> | null {
+  const inFiles = pinned.flatMap((file) => cg.getNodesInFile(file)).filter((n) => n.kind !== 'import' && n.kind !== 'export');
+  const names = new Set(inFiles.map((n) => n.name));
+  const words = query.split(/[\s,;?!()]+/).filter((w) => w && !QUESTION_WORDS.has(w));
+  if (!words.every((w) => names.has(w))) return null;
+  const focus = words.length > 0 ? inFiles.filter((n) => words.includes(n.name)) : inFiles;
+  const connected = new Set(pinned);
+  for (const node of focus.flatMap((n) => [n, ...(n.kind === 'file' ? [] : cg.getChildren(n.id))])) {
+    const ends = [
+      ...cg.getIncomingEdges(node.id).filter((e) => e.kind !== 'contains').map((e) => e.source),
+      ...cg.getOutgoingEdges(node.id).filter((e) => e.kind !== 'contains').map((e) => e.target),
+    ];
+    for (const id of ends) {
+      const other = cg.getNode(id);
+      if (other) connected.add(other.filePath);
+    }
+  }
+  return connected;
 }
 
 /** Lines shown of a container an anchored query named, whose whole range is not rendered. */
@@ -4563,6 +4591,8 @@ export class ToolHandler {
      * the agent took that as the tool having found the wrong method.
      */
     leadingIds: Iterable<string> = [],
+    /** The files a query pinned: the section is then about their symbols only. */
+    onlyFiles?: ReadonlySet<string>,
   ): string {
     const ROOT_CAP = 5; // only the symbols the query actually targeted
     const FILE_CAP = 4; // caller files listed per symbol before "+N more"
@@ -4574,14 +4604,16 @@ export class ToolHandler {
     const rel = (p: string) => p.replace(/\\/g, '/');
     const isTest = this.testCodeReading(cg);
 
-    const roots = [...new Set([...leadingIds, ...subgraph.roots])]
+    const roots = [...new Set([...leadingIds, ...subgraph.roots, ...(onlyFiles ? subgraph.nodes.keys() : [])])]
       .map((id) => subgraph.nodes.get(id))
-      .filter((n): n is Node => !!n && MEANINGFUL.has(n.kind))
-      .slice(0, ROOT_CAP);
+      .filter((n): n is Node => !!n && MEANINGFUL.has(n.kind) && (!onlyFiles || onlyFiles.has(n.filePath)))
+      // A pinned file's symbols are all candidates: the first five with callers.
+      .slice(0, onlyFiles ? undefined : ROOT_CAP);
     if (roots.length === 0) return '';
 
     const entries: string[] = [];
     for (const root of roots) {
+      if (entries.length >= ROOT_CAP) break;
       let callers: Array<{ node: Node }> = [];
       try { callers = cg.getCallers(root.id) as Array<{ node: Node }>; } catch { /* skip this root */ }
 
@@ -5435,6 +5467,20 @@ export class ToolHandler {
       }
     }
 
+    // A query that names a file, and nothing beyond what is in it, is about that
+    // file: only files a call or reference edge connects to what was named come
+    // with it. `acme_tool.py main` otherwise drew in every file with a `main`.
+    if (pinnedFiles.length > 0) {
+      const connected = connectedToPinned(cg, pinnedFiles, matchQuery);
+      if (connected) {
+        for (const [id, node] of subgraph.nodes) {
+          if (!connected.has(node.filePath)) subgraph.nodes.delete(id);
+        }
+        subgraph.roots = subgraph.roots.filter((id) => subgraph.nodes.has(id));
+        subgraph.edges = subgraph.edges.filter((e) => subgraph.nodes.has(e.source) && subgraph.nodes.has(e.target));
+      }
+    }
+
     // Step 2: Group nodes by file, score by relevance
     // `peripheral` accumulates separately so it can be capped — see
     // PERIPHERAL_SCORE_CAP; it is folded into `score` once the loop is done.
@@ -5992,7 +6038,9 @@ export class ToolHandler {
     // Blast radius (always-on, compact): for the entry symbols, who depends on
     // them + which tests cover them — locations only, no source — so the agent
     // knows what to update/verify before editing without a separate call.
-    const blastRadius = this.buildBlastRadiusSection(cg, subgraph, exactNodeIds);
+    const blastRadius = pinnedSet.size > 0
+      ? this.buildBlastRadiusSection(cg, subgraph, [...exactNodeIds, ...namedSeedIds], pinnedSet)
+      : this.buildBlastRadiusSection(cg, subgraph, exactNodeIds);
     if (blastRadius) lines.push(blastRadius);
 
     // Relationship map — show how symbols connect
@@ -8691,6 +8739,9 @@ export class ToolHandler {
     let defs: Node[] | null;
     try {
       defs = name ? oneSymbolDefinitions(cg, name) : null;
+      // A type and a member of it name the member (`Service unlink`).
+      const member = name ? null : typeMemberQuery(cg, matchQuery);
+      if (member) ({ name, defs } = member);
       // A constant written as a string (`billing:retry-limit`) is no token the
       // query is split into: try the whole of it as written.
       const whole = matchQuery.trim();
