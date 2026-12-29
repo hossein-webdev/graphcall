@@ -16,7 +16,7 @@
  */
 import type GraphCall from '../index';
 import type { Edge, Node, NodeKind } from '../types';
-import { isQueryNameToken, isTestPath } from '../search/query-utils';
+import { isQueryNameToken, isTestPath, hasCjk } from '../search/query-utils';
 import { findAllSymbols } from '../graph/named-symbol-flow';
 import {
   collectReferenceSites,
@@ -98,7 +98,8 @@ export function codeOnlyQueryNames(query: string): string[] | null {
   for (const raw of query.split(/[\s,;?!]+/)) {
     const token = raw.replace(/^[`'"([{<]+/, '').replace(/(?:\(\))?[`'")\]}>.:]*$/, '').replace(/\(\)$/, '');
     if (!token || (token === token.toLowerCase() && QUESTION_WORDS.has(token))) continue;
-    if (!CODE_ONLY.test(token)) return null;
+    // A CJK word beside a name (`NavMeshAgent类型`) is prose written without a space.
+    if (!CODE_ONLY.test(token) || hasCjk(token)) return null;
     if (!names.includes(token)) names.push(token);
   }
   return names.length > 0 && names.length <= 16 ? names : null;
