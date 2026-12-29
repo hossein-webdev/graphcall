@@ -94,7 +94,9 @@ async function conditionOf(cg: GraphCall, from: Node, step: Step): Promise<strin
   if (!site) return '';
   const callSite = { line: site.line, column: site.column };
   const guards = (await guardsForFile(path.join(cg.getProjectRoot(), site.file), from.language, [callSite])).get(siteKey(callSite));
-  return guards?.length ? `  only if ${guardLabel(guards)}` : '';
+  if (!guards?.length) return '';
+  // The two nearest conditions; a function's run of early returns repeats on every line.
+  return `  only if ${guards.length > 2 ? '… && ' : ''}${guardLabel(guards.slice(-2))}`;
 }
 
 export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<string> {
