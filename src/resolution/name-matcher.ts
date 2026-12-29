@@ -11410,7 +11410,54 @@ function matchPhpNamedReceiverCall(ref: UnresolvedRef, context: ResolutionContex
   const [, receiver, name] = call;
   const built = phpContainerCall(receiver!);
   if (built && built.length === receiver!.length) return phpCallOnClass(built.written, name!, ref, context);
+  // `$v = app(Foo::class); … $v->run()`: what `$v` holds, as `new Foo` types it.
+  if (/^\w+$/.test(receiver!)) {
+    const value = phpLocalValue(receiver!, ref, context);
+    const held = value === null ? null : phpContainerCall(value);
+    // Only the built object itself: `app(Foo::class)->other()` holds what `other` returns.
+    if (held && /^\s*;/.test(value!.slice(held.length))) return phpCallOnClass(held.written, name!, ref, context);
+  }
   return undefined;
+}
+
+/** A line that assigns a PHP variable, `$v = …`: its name, and what is written after the `=`. */
+const PHP_ASSIGNMENT = /^\s*\$(\w+)\s*=(?![=>])\s*(.*)$/;
+
+/** Each variable's assignment lines (0-based, ascending), by the lines of a file, read once. */
+const PHP_ASSIGNMENTS = new WeakMap<readonly string[], Map<string, number[]>>();
+
+/**
+ * What the nearest assignment to `$name` at or above the call, in the function
+ * making it, gives it: the text after the `=`, with the two lines after it for
+ * a value that wraps. Null when the function assigns it nowhere above.
+ */
+function phpLocalValue(name: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
+  const lines = context.getFileLines?.(ref.filePath) ?? context.readFile(ref.filePath)?.split(/\r?\n/);
+  if (!lines) return null;
+  let byName = PHP_ASSIGNMENTS.get(lines);
+  if (!byName) {
+    byName = new Map();
+    for (let i = 0; i < lines.length; i++) {
+      const assigned = PHP_ASSIGNMENT.exec(lines[i]!)?.[1];
+      if (!assigned) continue;
+      const at = byName.get(assigned);
+      if (at) at.push(i);
+      else byName.set(assigned, [i]);
+    }
+    PHP_ASSIGNMENTS.set(lines, byName);
+  }
+  const at = byName.get(name);
+  if (!at) return null;
+  let lo = 0;
+  let hi = at.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (at[mid]! <= ref.line - 1) lo = mid + 1;
+    else hi = mid;
+  }
+  const line = at[lo - 1];
+  if (line === undefined || line < enclosingScopeStartLine(ref, context) - 1) return null;
+  return [PHP_ASSIGNMENT.exec(lines[line]!)![2]!, ...lines.slice(line + 1, line + 3)].join('\n');
 }
 
 /**
@@ -11427,22 +11474,11 @@ const ELOQUENT_FACTORY_CALL = /^\s*(?:(?:\$\w+\s*=\s*)*)(?:tap\s*\(\s*)?(\\?[A-Z
  */
 function phpModelFactoryLocalType(receiver: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
   if (!/^\w+$/.test(receiver)) return null;
-  const lines = context.getFileLines?.(ref.filePath) ?? context.readFile(ref.filePath)?.split(/\r?\n/);
-  if (!lines) return null;
-  const from = Math.max(0, enclosingScopeStartLine(ref, context) - 1);
-  const variable = `$${receiver}`;
-  for (let i = Math.min(ref.line - 1, lines.length - 1); i >= from; i--) {
-    const line = lines[i]!;
-    const at = line.indexOf(variable);
-    if (at < 0 || line.slice(0, at).trim() !== '') continue;
-    const value = /^\s*=(?!=)\s*(.*)$/.exec(line.slice(at + variable.length))?.[1];
-    if (value === undefined) continue;
-    const named = ELOQUENT_FACTORY_CALL.exec(value)?.[1];
-    if (!named) return null;
-    const decls = context.getNodesByQualifiedName(phpTypeQn(named, ref.filePath, context)).filter((n) => n.language === 'php' && n.kind === 'class');
-    return decls.some((d) => [...phpAncestry([d.qualifiedName], context).qns].some((qn) => qn.endsWith('::Model'))) ? named : null;
-  }
-  return null;
+  const value = phpLocalValue(receiver, ref, context);
+  const named = value === null ? undefined : ELOQUENT_FACTORY_CALL.exec(value.split('\n', 1)[0]!)?.[1];
+  if (!named) return null;
+  const decls = context.getNodesByQualifiedName(phpTypeQn(named, ref.filePath, context)).filter((n) => n.language === 'php' && n.kind === 'class');
+  return decls.some((d) => [...phpAncestry([d.qualifiedName], context).qns].some((qn) => qn.endsWith('::Model'))) ? named : null;
 }
 
 /** Names the Rust prelude puts in every module; a project item of the same name needs a `use` to shadow one. */

@@ -150,3 +150,33 @@ describe('a call on what the container builds', () => {
     ]);
   });
 });
+
+describe('a variable holding what the container builds', () => {
+  it('is typed by the assignment, never by its name', async () => {
+    const calls = await runnerCalls(`
+  public function a() {
+    $tool = app(MoneyTool::class);
+    $tool->run();
+  }
+  public function b() {
+    $report = resolve(ParcelTool::class);
+    if (true) { $report->run(); }
+  }
+  public function c() {
+    $tool = app(QuietTool::class);
+    $tool->run();
+  }
+  public function d() {
+    $tool = $this->app->make(
+      ReportTool::class
+    );
+    $tool->boot();
+  }
+`);
+    expect(calls).toEqual([
+      'Runner::a -> MoneyTool::run',
+      'Runner::b -> ParcelTool::run',
+      'Runner::d -> BaseService::boot',
+    ]);
+  });
+});
