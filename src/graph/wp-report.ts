@@ -266,7 +266,13 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
     unreferenced: listed(unreferenced),
     unfiredHooks: listed(unfiredHooks),
     unheardHooks: listed(unheardHooks),
-    openRoutes: listed(openRoutes),
+    // One row per route, file, line and reason: two methods would print the same line twice.
+    // Where their callbacks differ, "checks access" holds only if each of them does.
+    openRoutes: listed([...openRoutes.reduce((rows, row) => {
+      const key = [row.name, row.file, row.line, row.reason].join('\0');
+      const same = rows.get(key);
+      return rows.set(key, same ? { ...same, checksAccess: same.checksAccess && row.checksAccess } : row);
+    }, new Map<string, WpReport['openRoutes'][number]>()).values()]),
     ownPrefixes: [...prefixes].sort(),
     hooksChecked: prefixes.length > 0,
     wordpressRoots: roots,
