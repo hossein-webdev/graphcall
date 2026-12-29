@@ -57,42 +57,35 @@ const classIs = (written: string | undefined, cls: string): boolean =>
 function typedCalls(safe: string, cls: string, method: string): Array<{ index: number; open: number }> {
   if (!safe.includes(cls)) return [];
   const functions = [...safe.matchAll(/\bfunction\s+&?\s*\w+\s*\(/g)].map((m) => m.index);
+  // Each table is read in one pass over the file, for every name at once.
   const bindings = new Map<string, Array<{ index: number; is: boolean }>>();
+  const BINDING = new RegExp(
+    String.raw`(?:(?<![\w\\$])${NOT_A_TYPE}(\??[A-Za-z_\\][\w\\|]*)\s+&?(?:\.\.\.)?)?(?<!::)\$(\w+)\b(\s*=(?![=>])\s*(?:new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)?)?`,
+    'g'
+  );
+  for (const m of safe.matchAll(BINDING)) {
+    if (!m[1] && !m[3]) continue;
+    const list = bindings.get(m[2]!) ?? [];
+    list.push({ index: m.index, is: classIs(m[1] ?? m[4] ?? m[5], cls) });
+    bindings.set(m[2]!, list);
+  }
   /** Whether `$name` is a `cls` at `at`, by its last declaration or assignment in that function. */
   const isAt = (name: string, at: number): boolean => {
-    let list = bindings.get(name);
-    if (!list) {
-      list = [];
-      const re = new RegExp(
-        String.raw`(?:(?<![\w\\$])${NOT_A_TYPE}(\??[A-Za-z_\\][\w\\|]*)\s+&?(?:\.\.\.)?)?(?<!::)\$${name}\b(\s*=(?![=>])\s*(?:new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)?)?`,
-        'g'
-      );
-      for (const m of safe.matchAll(re)) {
-        if (m[1]) list.push({ index: m.index, is: classIs(m[1], cls) });
-        else if (m[2]) list.push({ index: m.index, is: classIs(m[3] ?? m[4], cls) });
-      }
-      bindings.set(name, list);
-    }
     const from = lastBefore(functions, at, (i) => i) ?? 0;
-    const last = lastBefore(list, at, (b) => b.index);
+    const last = lastBefore(bindings.get(name) ?? [], at, (b) => b.index);
     return !!last && last.index >= from && last.is;
   };
+  // A declared type settles a property; else every `$this->name = …` must.
+  const DECLARED = /\b(?:private|protected|public|readonly|var)\s+(?:(?:static|readonly)\s+)*(\??[\w\\|]+)\s+&?\$(\w+)\b/g;
+  const SET = /\$this\s*->\s*(\w+)\s*=(?![=>])\s*(?:\$(\w+)\s*;|new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)/g;
   const properties = new Map<string, boolean>();
-  const isProperty = (name: string): boolean => {
-    let is = properties.get(name);
-    if (is === undefined) {
-      const declared = new RegExp(String.raw`\b(?:private|protected|public|readonly|var)\s+(?:(?:static|readonly)\s+)*(\??[\w\\|]+)\s+&?\$${name}\b`, 'g');
-      const types = [...safe.matchAll(declared)].map((m) => classIs(m[1], cls));
-      if (types.length) is = types.every(Boolean);
-      else {
-        const set = new RegExp(String.raw`\$this\s*->\s*${name}\s*=(?![=>])\s*(?:\$(\w+)\s*;|new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)`, 'g');
-        const values = [...safe.matchAll(set)].map((m) => (m[1] ? isAt(m[1], m.index) : classIs(m[2] ?? m[3], cls)));
-        is = values.length > 0 && values.every(Boolean);
-      }
-      properties.set(name, is);
-    }
-    return is;
-  };
+  for (const m of safe.matchAll(SET)) {
+    const is = m[2] ? isAt(m[2], m.index) : classIs(m[3] ?? m[4], cls);
+    properties.set(m[1]!, is && (properties.get(m[1]!) ?? true));
+  }
+  const declared = new Map<string, boolean>();
+  for (const m of safe.matchAll(DECLARED)) declared.set(m[2]!, classIs(m[1], cls) && (declared.get(m[2]!) ?? true));
+  const isProperty = (name: string): boolean => declared.get(name) ?? properties.get(name) ?? false;
   const call = new RegExp(String.raw`(?:\$this\s*->\s*(\w+)|\$(\w+))\s*\??->\s*${method}\s*\(`, 'g');
   return [...safe.matchAll(call)]
     .filter((m) => (m[1] ? isProperty(m[1]) : m[2] !== 'this' && isAt(m[2]!, m.index)))

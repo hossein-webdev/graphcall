@@ -236,6 +236,7 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
     const nodesInFile = ctx.getNodesInFile(file);
     const fileNode = nodesInFile.find((n) => n.kind === 'file');
     let added = 0;
+    let lineStarts: number[] | null = null;
     for (const m of safe.matchAll(LARAVEL_DISPATCH_RE)) {
       if (added >= FANOUT_CAP) break;
       if (m[4]) {
@@ -244,8 +245,9 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
         const source = fn ?? fileNode;
         if (!source) continue;
         const open = m.index! + m[0].length - 1;
-        let start = 0;
-        for (let l = 1; fn && l < fn.startLine; l++) start = safe.indexOf('\n', start) + 1;
+        lineStarts ??= [0, ...[...safe.matchAll(/\n/g)].map((n) => n.index! + 1)];
+        // shortcut: a job put into the list further back than this is not seen.
+        const start = Math.max(open - 20_000, fn ? lineStarts[fn.startLine - 1] ?? 0 : 0);
         for (const { written, index } of chainedJobs(safe, open, start)) {
           const job = handleOfClass(written, file, ctx);
           const line = lineAt(safe, index);

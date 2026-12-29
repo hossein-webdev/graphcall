@@ -465,7 +465,10 @@ function throughLocalAlias(facts: FileFacts, fn: Node, index: number, text: stri
       facts.aliases.set(m[1]!, list);
     }
   }
-  const nearest = facts.aliases.get(head[1]!)?.filter((a) => a.index < index).pop();
+  const list = facts.aliases.get(head[1]!) ?? [];
+  let i = list.length - 1;
+  while (i >= 0 && list[i]!.index >= index) i--;
+  const nearest = list[i];
   return nearest && facts.lineOf(nearest.index) >= fn.startLine ? nearest.target + text.slice(head[0].length) : text;
 }
 

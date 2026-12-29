@@ -830,9 +830,17 @@ const CLI_COMMAND = /\bWP_CLI\s*::\s*add_command\s*\(/g;
 const PHP_CLASS = /^\s*(?:(?:final|abstract)\s+)?class\s+(\w+)/gm;
 const SELF = /^(?:\$this|__CLASS__|(?:self|static)(?:::class)?|new\s+(?:self|static)\b.*)$/;
 
+/** The last file's class declarations, read once for all that ask. */
+let classesOf: { safe: string; found: RegExpMatchArray[] } | null = null;
+
 /** The short class name `written` holds, `self` and `$this` read as the class around `index`. */
 function classWritten(written: string, safe: string, index: number): string | null {
-  if (SELF.test(written)) return [...safe.slice(0, index).matchAll(PHP_CLASS)].pop()?.[1]?.toLowerCase() ?? null;
+  if (SELF.test(written)) {
+    if (classesOf?.safe !== safe) classesOf = { safe, found: [...safe.matchAll(PHP_CLASS)] };
+    let i = classesOf.found.length - 1;
+    while (i >= 0 && classesOf.found[i]!.index! >= index) i--;
+    return classesOf.found[i]?.[1]?.toLowerCase() ?? null;
+  }
   const named = /^(?:new\s+\\?([\w\\]+)|(['"])\\?([\w\\]+)\2|\\?([\w\\]+)::class)/.exec(written);
   return (named?.[1] ?? named?.[3] ?? named?.[4])?.split('\\').pop()!.toLowerCase() ?? null;
 }
@@ -887,7 +895,7 @@ function cliCommands(safe: string): { classes: string[]; spans: Array<[number, n
     if (/^new\s+class\b/.test(command)) spans.push([lineOf(m.index), lineOf(open + args!.join(',').length)]);
     // `$command = new X(); WP_CLI::add_command('x', $command);`
     else if (/^\$(?!this$)\w+$/.test(command)) {
-      const set = [...safe.slice(0, m.index).matchAll(new RegExp(String.raw`\${command}\s*=\s*(new\s+[\w\\]+)`, 'g'))].pop();
+      const set = [...safe.slice(Math.max(0, m.index - 5000), m.index).matchAll(new RegExp(String.raw`\${command}\s*=\s*(new\s+[\w\\]+)`, 'g'))].pop();
       command = set?.[1] ?? '';
     }
     const cls = classWritten(command, safe, m.index);
