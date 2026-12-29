@@ -15,8 +15,9 @@ export function wordpressFixture() {
       fs.writeFileSync(p, body);
     },
     async edges(synthesizedBy: string): Promise<string[]> {
-      const cg = await GraphCall.init(dir, { silent: true });
-      await cg.indexAll();
+      const indexed = GraphCall.isInitialized(dir);
+      const cg = indexed ? await GraphCall.open(dir) : await GraphCall.init(dir, { silent: true });
+      if (!indexed) await cg.indexAll();
       const rows = (cg as any).db.db
         .prepare(
           `SELECT s.qualified_name s, s.name sn, s.kind sk, t.qualified_name t, t.name tn, t.kind tk

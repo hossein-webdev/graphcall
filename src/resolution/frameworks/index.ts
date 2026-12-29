@@ -9,6 +9,7 @@ import type { Language } from '../../types';
 import { codeigniterResolver } from './codeigniter';
 import { drupalResolver } from './drupal';
 import { laravelResolver } from './laravel';
+import { wordpressResolver } from './wordpress';
 import { expressResolver } from './express';
 import { elysiaResolver } from './elysia';
 import { nestjsResolver } from './nestjs';
@@ -47,6 +48,8 @@ const FRAMEWORK_RESOLVERS: FrameworkResolver[] = [
   laravelResolver,
   drupalResolver,
   codeigniterResolver,
+  // WordPress — `register_rest_route` → route nodes
+  wordpressResolver,
   // JavaScript/TypeScript
   expressResolver,
   // Elysia (Bun) — chained `.get('/x', …)` on `new Elysia({ prefix })`, `.group()`, `.use(plugin)` → route nodes

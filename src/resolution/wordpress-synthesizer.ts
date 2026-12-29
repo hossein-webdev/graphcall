@@ -7,6 +7,9 @@
  *  - `wp-ajax`: a script's `action: 'x'` → the callables on `wp_ajax_x` /
  *    `wp_ajax_nopriv_x`.
  *
+ *  - `wp-rest`: a `register_rest_route` route → its `callback` and
+ *    `permission_callback`.
+ *
  * Only a literal name pairs; a name built at run time links nothing.
  */
 
@@ -15,6 +18,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
+import { restRoutes } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 
 const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
@@ -110,7 +114,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     if ((++scanned & 15) === 0) await onYield();
     if (!PHP_FILE.test(file)) continue;
     const content = ctx.readFile(file);
-    if (!content || !/add_action|add_filter|do_action|apply_filters/.test(content)) continue;
+    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route/.test(content)) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -122,6 +126,16 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       if (!target) continue;
       if (!hooks.has(hook)) hooks.set(hook, []);
       hooks.get(hook)!.push({ target, at: `${file}:${line}` });
+    }
+    for (const route of restRoutes(safe)) {
+      const node = php.nodes.find(
+        (n) => n.kind === 'route' && n.startLine === route.line && n.name === `${route.method} ${route.path}`,
+      );
+      if (!node) continue;
+      for (const written of route.callbacks) {
+        const target = callableNode(ctx, php, written, route.line);
+        if (target) add(node, target, 'references', route.line, { synthesizedBy: 'wp-rest', event: node.name, registeredAt: `${file}:${route.line}` });
+      }
     }
     for (const m of safe.matchAll(DISPATCH)) {
       const hook = literal(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);

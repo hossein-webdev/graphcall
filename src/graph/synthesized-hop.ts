@@ -69,6 +69,8 @@ export function describeSynthesizedHop(edge: Edge | null | undefined): Synthesiz
       return hop(`WordPress hook ${quoted(m.event, 'a hook')}`);
     case 'wp-ajax':
       return hop(`WordPress AJAX action ${quoted(m.event, 'an action')}`);
+    case 'wp-rest':
+      return hop(`WordPress REST route ${quoted(m.event, 'a route')}`);
     case 'react-render':
       return hop('React re-render via setState');
     case 'jsx-render':
