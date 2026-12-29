@@ -93,7 +93,7 @@ import { groupFilesByPackage, packageGroupTitle, packageListingTitle } from '../
 import { buildTypeHierarchy, canHaveHierarchy, MAX_DESCENDANTS, MAX_DESCENDANT_DEPTH } from '../graph/type-hierarchy';
 import { isTestCode, testCodeReading } from '../graph/test-code';
 import type { Node, Edge, Language } from '../types';
-import { isTestPath } from '../search/query-utils';
+import { isSuiteFile, isTestPath } from '../search/query-utils';
 
 // Decided once, before `--color`/`--no-color` are stripped from argv below
 // (#1281). Piped/redirected stdout, NO_COLOR, or --no-color -> plain output.
@@ -3510,7 +3510,7 @@ program
       // the MCP tools counted those very files as tests.
       function isTestFile(filePath: string): boolean {
         if (customFilter) return customFilter(filePath);
-        return isTestPath(filePath);
+        return isSuiteFile(filePath);
       }
 
       // BFS to find all transitive dependents of changed files, filtered to test files

@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- `graphcall affected` no longer lists a web route as a test just because its URL contains `test`, such as `app/api/flows/[id]/test/route.ts`.
 - `node`, `callers`, `callees` and `impact` now say when they answer a different spelling of the name you asked for, and `node` on a common name lists where it is defined with only a few bodies.
 - File headings in `graphcall_explore` answers no longer list `calls`, `imports` or `references` as if they were symbols.
 - `graphcall_explore` now answers a search made only of code names your project doesn't have with a short note and the closest names, instead of pages of unrelated code; a file's name or a constant written as a string is found first.
