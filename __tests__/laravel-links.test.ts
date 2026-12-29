@@ -377,3 +377,33 @@ class Billing {
     ]);
   });
 });
+
+describe('a controller held in a variable', () => {
+  it('is the handler of the routes naming the variable', async () => {
+    project.write('artisan', '');
+    for (const name of ['PostController', 'PageController']) {
+      project.write(`app/Http/Controllers/${name}.php`, `<?php
+namespace App\\Http\\Controllers;
+
+class ${name} {
+  public function show() { return 1; }
+}
+`);
+    }
+    project.write('routes/web.php', `<?php
+use App\\Http\\Controllers\\PostController;
+use App\\Http\\Controllers\\PageController;
+
+$c = PostController::class;
+Route::get('/a', [$c, 'show']);
+$c = PageController::class;
+Route::get('/b', [$c, 'show']);
+Route::get('/c', [$unknown, 'show']);
+`);
+    const links = (await edges('references')).filter((e) => e.startsWith('GET'));
+    expect(links).toEqual([
+      'GET /a -> App\\Http\\Controllers::PostController::show',
+      'GET /b -> App\\Http\\Controllers::PageController::show',
+    ]);
+  });
+});

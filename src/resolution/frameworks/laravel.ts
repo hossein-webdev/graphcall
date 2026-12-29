@@ -129,6 +129,8 @@ export const laravelResolver: FrameworkResolver = {
     // What the file's `use` imports name, read once, when a handler names a class.
     let scope: PhpRouteScope | undefined;
     const scopeOf = (): PhpRouteScope => (scope ??= phpRouteScope(safe));
+    // `$c = FooController::class; Route::get('/a', [$c, 'show'])` names the class.
+    const written = classVariables(safe);
 
     // Route::METHOD('/path', handler-expr)
     // handler-expr can be: [Class::class, 'method'] | 'Controller@method' | Closure | Class::class
@@ -154,7 +156,7 @@ export const laravelResolver: FrameworkResolver = {
       };
       nodes.push(routeNode);
 
-      const handlerName = extractLaravelHandler(handlerExpr!, scopeOf);
+      const handlerName = extractLaravelHandler(written(handlerExpr!, match.index), scopeOf);
       if (handlerName) {
         references.push({
           fromNodeId: routeNode.id,
@@ -191,7 +193,7 @@ export const laravelResolver: FrameworkResolver = {
 
       if (handlerExpr) {
         // The controller is the first argument; an options array may follow.
-        const controllerName = extractLaravelHandler(splitArgs(handlerExpr)[0] ?? handlerExpr, scopeOf);
+        const controllerName = extractLaravelHandler(written(splitArgs(handlerExpr)[0] ?? handlerExpr, match.index), scopeOf);
         if (controllerName) {
           references.push({
             fromNodeId: routeNode.id,
@@ -589,6 +591,32 @@ function routeClassName(written: string, scope: PhpRouteScope): string | null {
   const imported = scope.uses.get(head!.toLowerCase());
   if (imported) return `\\${[imported, ...rest].join('\\')}`;
   return scope.namespace ? `\\${scope.namespace}\\${written}` : null;
+}
+
+/**
+ * Reads a handler expression as written at `at`, with a leading variable that
+ * holds a class (`[$c, 'show']`, `$c`) replaced by that `X::class`: the nearest
+ * assignment above.
+ */
+function classVariables(safe: string): (expr: string, at: number) => string {
+  const assigned = new Map<string, Array<{ at: number; cls: string }>>();
+  for (const m of safe.matchAll(/\$(\w+)\s*=\s*(\\?[A-Za-z_][\w\\]*)::class\s*;/g)) {
+    const list = assigned.get(m[1]!);
+    const entry = { at: m.index!, cls: `${m[2]!}::class` };
+    if (list) list.push(entry);
+    else assigned.set(m[1]!, [entry]);
+  }
+  return (expr, at) => expr.replace(/^(\s*\[?\s*)\$(\w+)(?=\s*(?:,|\]|$))/, (whole, open: string, name: string) => {
+    const list = assigned.get(name) ?? [];
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]!.at < at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo === 0 ? whole : open + list[lo - 1]!.cls;
+  });
 }
 
 /**
