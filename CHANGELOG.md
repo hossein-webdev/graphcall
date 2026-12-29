@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- A React or TypeScript app now links to the API routes in the same repository when it names paths in a constant object (`API.invoices`, `API.invoice(id)`) or calls through an `axios.create` client whose base URL, such as `/api/v1`, comes from the environment. A path that could mean more than one route links to none. Run `graphcall index` to pick this up.
 - Elementor widgets are followed: registering a widget links to its `register_controls` and `render` methods, and `graphcall callers` on a control ID shows the methods that add it and read its setting.
 - New `graphcall wp-report` lists WordPress things worth checking: functions nothing references, your own hooks with one side missing, and REST routes with no permission check (`--json` for the whole list).
 - WordPress option, post/user/term meta and transient keys written as plain strings are now searchable: `graphcall callers demo_last_paid` shows which functions read the key and which write it. Run `graphcall index` to pick this up.
