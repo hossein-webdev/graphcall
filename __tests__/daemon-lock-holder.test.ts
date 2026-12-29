@@ -121,7 +121,7 @@ describe('what a lock holder is (#2770)', () => {
   it('recognizes a GraphCall MCP server by its command line', () => {
     expect(isGraphCallServerCommandLine(
       '"C:\\Program Files\\nodejs\\node.exe" --liftoff-only --disable-warning=ExperimentalWarning ' +
-      '"C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@colbymchenry\\graphcall\\lib\\dist\\bin\\graphcall.js" serve --mcp --path D:\\proj',
+      '"C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\graphcall\\lib\\dist\\bin\\graphcall.js" serve --mcp --path D:\\proj',
     )).toBe(true);
     expect(isGraphCallServerCommandLine('/opt/graphcall/node /opt/graphcall/lib/dist/bin/graphcall.js serve --mcp --path /src/app')).toBe(true);
     expect(isGraphCallServerCommandLine('node /usr/lib/node_modules/graphcall/dist/bin/graphcall.js index')).toBe(false);

@@ -37,7 +37,7 @@ function mkTmp(label: string): string {
 // SDK's `require.resolve('graphcall-<target>/...')` walks to it.
 function makeConsumer(): { root: string; mainPkg: string } {
   const root = mkTmp('consumer');
-  const mainPkg = path.join(root, 'node_modules', '@colbymchenry', 'graphcall');
+  const mainPkg = path.join(root, 'node_modules', 'graphcall');
   fs.mkdirSync(mainPkg, { recursive: true });
   fs.copyFileSync(SDK_SRC, path.join(mainPkg, 'npm-sdk.js'));
   fs.writeFileSync(
@@ -58,7 +58,7 @@ function writeFakeLib(libDistDir: string, sentinel: string): void {
 }
 
 function installPlatformPackage(root: string, sentinel: string): void {
-  const pkgRoot = path.join(root, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+  const pkgRoot = path.join(root, 'node_modules', `graphcall-${target}`);
   writeFakeLib(path.join(pkgRoot, 'lib', 'dist'), sentinel);
   fs.writeFileSync(
     path.join(pkgRoot, 'package.json'),

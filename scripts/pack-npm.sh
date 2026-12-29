@@ -19,7 +19,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:-$(node -p "require('$ROOT/package.json').version")}"
-SCOPE="@colbymchenry"
 REL="$ROOT/release"
 NPM="$REL/npm"
 
@@ -59,11 +58,11 @@ for archive in "${archives[@]}"; do
   # dropped dist/viewer would publish a platform package whose `graphcall ui`
   # serves a 404.
   node "$ROOT/scripts/check-ui-build.mjs" --root "$pkgdir/lib"
-  VERSION="$VERSION" SCOPE="$SCOPE" TARGET="$target" OSV="$os" ARCHV="$arch" NODEFILE="$nodefile" \
+  VERSION="$VERSION" TARGET="$target" OSV="$os" ARCHV="$arch" NODEFILE="$nodefile" \
     node -e '
       const fs=require("fs");
       fs.writeFileSync(process.argv[1], JSON.stringify({
-        name: `${process.env.SCOPE}/graphcall-${process.env.TARGET}`,
+        name: `graphcall-${process.env.TARGET}`,
         version: process.env.VERSION,
         description: `GraphCall self-contained bundle for ${process.env.TARGET}`,
         os: [process.env.OSV], cpu: [process.env.ARCHV],
@@ -75,7 +74,7 @@ for archive in "${archives[@]}"; do
       }, null, 2) + "\n");
     ' "$pkgdir/package.json"
   targets+=("$target")
-  echo "[pack-npm] ${SCOPE}/graphcall-${target}@${VERSION}"
+  echo "[pack-npm] graphcall-${target}@${VERSION}"
 done
 
 # Main shim package.
@@ -99,14 +98,14 @@ ROOT="$ROOT" DEST="$NPM/main" node -e '
   }});
 '
 
-VERSION="$VERSION" SCOPE="$SCOPE" TARGETS="${targets[*]}" \
+VERSION="$VERSION" TARGETS="${targets[*]}" \
   node -e '
     const fs=require("fs");
     const opt={};
     for (const t of process.env.TARGETS.split(/\s+/).filter(Boolean))
-      opt[`${process.env.SCOPE}/graphcall-${t}`]=process.env.VERSION;
+      opt[`graphcall-${t}`]=process.env.VERSION;
     fs.writeFileSync(process.argv[1], JSON.stringify({
-      name: `${process.env.SCOPE}/graphcall`,
+      name: `graphcall`,
       version: process.env.VERSION,
       description: "Local-first code intelligence for AI agents (MCP). Self-contained — bundles its own runtime.",
       bin: { graphcall: "npm-shim.js" },
@@ -123,7 +122,7 @@ VERSION="$VERSION" SCOPE="$SCOPE" TARGETS="${targets[*]}" \
     }, null, 2) + "\n");
   ' "$NPM/main/package.json"
 
-echo "[pack-npm] ${SCOPE}/graphcall@${VERSION} (${#targets[@]} platform packages in optionalDependencies)"
+echo "[pack-npm] graphcall@${VERSION} (${#targets[@]} platform packages in optionalDependencies)"
 echo "[pack-npm] output: $NPM"
 
 # ---------------------------------------------------------------------------
@@ -147,7 +146,7 @@ if [ "${GRAPHCALL_PACK_UI:-0}" = "1" ]; then
   # `npm pack` honours "files" and works on a private package; `npm publish`
   # does not, which is exactly the guard we want to keep for now.
   ( cd "$ROOT/ui" && npm pack --pack-destination "$UIREL" >/dev/null )
-  echo "[pack-npm] ${SCOPE}/graphcall-ui@${VERSION} packed (not published) -> $UIREL"
+  echo "[pack-npm] graphcall-ui@${VERSION} packed (not published) -> $UIREL"
 else
-  echo "[pack-npm] skipping ${SCOPE}/graphcall-ui (set GRAPHCALL_PACK_UI=1 to pack it)"
+  echo "[pack-npm] skipping graphcall-ui (set GRAPHCALL_PACK_UI=1 to pack it)"
 fi

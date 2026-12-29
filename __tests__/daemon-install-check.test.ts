@@ -46,7 +46,7 @@ describe('installChangedReason', () => {
   });
 
   it('waits for a package.json caught mid-write instead of exiting on it', () => {
-    fs.writeFileSync(pkg, '{"name": "@colbymchenry/codeg');
+    fs.writeFileSync(pkg, '{"name": "graphca');
     expect(installChangedReason(pkg, '1.6.2')).toBeNull();
     fs.writeFileSync(pkg, '');
     expect(installChangedReason(pkg, '1.6.2')).toBeNull();

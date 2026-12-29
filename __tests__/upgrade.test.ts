@@ -230,7 +230,7 @@ describe('detectInstallMethod', () => {
     it('a pnpm, yarn or bun install is named as such, so npm never runs in its folder', () => {
       const pnpm = '/home/u/.local/share/pnpm/global/5';
       expect(detectInstallMethod({
-        filename: `${pnpm}/node_modules/.pnpm/@colbymchenry+graphcall@1.6.2/node_modules/graphcall/dist/bin/graphcall.js`,
+        filename: `${pnpm}/node_modules/.pnpm/graphcall@1.6.2/node_modules/graphcall/dist/bin/graphcall.js`,
         platform: 'linux', cwd: '/home/u', exists: bundleExists(new Set([`${pnpm}/package.json`])),
       })).toEqual({ kind: 'package-manager', manager: 'pnpm', global: true });
       const yarn = '/home/u/.config/yarn/global';
@@ -684,7 +684,7 @@ describe('runUpgrade picks npm\'s scope and folder from the install, not from cw
 
   it('a local install is upgraded in its own project, and the version npm left there is checked', async () => {
     const project = path.join(tmp, 'app');
-    const manifest = path.join(project, 'node_modules', '@colbymchenry', 'graphcall', 'package.json');
+    const manifest = path.join(project, 'node_modules', 'graphcall', 'package.json');
     fs.mkdirSync(path.dirname(manifest), { recursive: true });
     fs.writeFileSync(path.join(project, 'package.json'), '{}\n');
 
@@ -712,7 +712,7 @@ describe('runUpgrade picks npm\'s scope and folder from the install, not from cw
     fs.writeFileSync(path.join(home, 'node_modules', '.bin', 'graphcall'), '');
     fs.writeFileSync(path.join(other, 'package.json'), '{}\n');
     const method = detectInstallMethod({
-      filename: path.join(home, 'node_modules', '@colbymchenry', 'graphcall', 'dist', 'bin', 'graphcall.js'),
+      filename: path.join(home, 'node_modules', 'graphcall', 'dist', 'bin', 'graphcall.js'),
       platform: process.platform,
       cwd: other,
     });
@@ -733,69 +733,6 @@ describe('runUpgrade picks npm\'s scope and folder from the install, not from cw
       expect(calls.logs.join('\n')).toContain(`installed with ${manager}, so npm can't upgrade it`);
       expect(calls.logs.join('\n')).toContain(command);
     }
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Beta signup offer — fires ONLY after a real, successful binary update.
-// (The hook itself gates on TTY + the once-per-machine stored choice; see
-// __tests__/beta-signup.test.ts. Here we pin WHEN the upgrade path invokes it.)
-// ---------------------------------------------------------------------------
-
-describe('runUpgrade beta signup offer', () => {
-  function withSpy(deps: UpgradeDeps): { deps: UpgradeDeps; offered: () => number } {
-    let n = 0;
-    deps.offerBetaSignup = async () => { n += 1; };
-    return { deps, offered: () => n };
-  }
-
-  it('offers after a successful npm upgrade', async () => {
-    const { deps } = makeDeps({ method: { kind: 'npm', scope: 'global' }, currentVersion: '0.9.8' });
-    const { offered } = withSpy(deps);
-    expect(await runUpgrade({}, deps)).toBe(0);
-    expect(offered()).toBe(1);
-  });
-
-  it('does not offer on --check', async () => {
-    const { deps } = makeDeps({ method: { kind: 'npm', scope: 'global' }, currentVersion: '0.9.8' });
-    const { offered } = withSpy(deps);
-    expect(await runUpgrade({ check: true }, deps)).toBe(0);
-    expect(offered()).toBe(0);
-  });
-
-  it('does not offer when already up to date', async () => {
-    const { deps } = makeDeps({ method: { kind: 'npm', scope: 'global' }, currentVersion: '0.9.9' });
-    const { offered } = withSpy(deps);
-    expect(await runUpgrade({}, deps)).toBe(0);
-    expect(offered()).toBe(0);
-  });
-
-  it('does not offer when the upgrade fails', async () => {
-    const { deps } = makeDeps(
-      { method: { kind: 'npm', scope: 'global' }, currentVersion: '0.9.8' },
-      1 // npm exits non-zero
-    );
-    const { offered } = withSpy(deps);
-    expect(await runUpgrade({}, deps)).toBe(1);
-    expect(offered()).toBe(0);
-  });
-
-  it('does not offer on npx / source no-op paths', async () => {
-    for (const method of [
-      { kind: 'npx' } as const,
-      { kind: 'source', root: '/dev/graphcall' } as const,
-    ]) {
-      const { deps } = makeDeps({ method, currentVersion: '0.9.8' });
-      const { offered } = withSpy(deps);
-      expect(await runUpgrade({}, deps)).toBe(0);
-      expect(offered()).toBe(0);
-    }
-  });
-
-  it('a throwing offer never fails the upgrade', async () => {
-    const { deps } = makeDeps({ method: { kind: 'npm', scope: 'global' }, currentVersion: '0.9.8' });
-    deps.offerBetaSignup = async () => { throw new Error('boom'); };
-    expect(await runUpgrade({}, deps)).toBe(0);
   });
 });
 

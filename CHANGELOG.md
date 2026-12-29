@@ -10,6 +10,10 @@ users will notice — followed by the full notes.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## GraphCall
+
+GraphCall is a fork of CodeGraph. Entries below this one are the upstream history.
+
 ## [Unreleased]
 
 ### New Features

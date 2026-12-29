@@ -104,7 +104,7 @@ describe('npm-shim windowsHide (#1092)', () => {
 describe('npm-shim exit status (#3277)', () => {
   function runStubbedShim(result: { status: number | null; signal: string | null }) {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     // Both layouts the shim resolves: Windows' node.exe + entry, and POSIX's launcher.
     for (const file of ['node.exe', path.join('lib', 'dist', 'bin', 'graphcall.js'), path.join('bin', 'graphcall')]) {
       fs.mkdirSync(path.dirname(path.join(platformPkg, file)), { recursive: true });
@@ -149,7 +149,7 @@ describe('npm-shim exit status (#3277)', () => {
 describe.skipIf(isWindows)('npm-shim launcher', () => {
   it('runs the installed optional-dependency bundle without any download', async () => {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     writeLauncher(path.join(platformPkg, 'bin'));
     fs.writeFileSync(path.join(platformPkg, 'package.json'),
       JSON.stringify({ name: `graphcall-${target}`, version: '9.9.9-test' }) + '\n');
@@ -225,7 +225,7 @@ describe.skipIf(isWindows)('npm-shim launcher', () => {
   // startup. The shim's own parent here is the vitest runner (a real live pid).
   it('threads GRAPHCALL_HOST_PPID to the bundled server (#1185)', async () => {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     writeHostPpidLauncher(path.join(platformPkg, 'bin'));
     fs.writeFileSync(path.join(platformPkg, 'package.json'),
       JSON.stringify({ name: `graphcall-${target}`, version: '9.9.9-test' }) + '\n');
@@ -240,7 +240,7 @@ describe.skipIf(isWindows)('npm-shim launcher', () => {
 
   it('does not clobber an already-set GRAPHCALL_HOST_PPID (#1185)', async () => {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     writeHostPpidLauncher(path.join(platformPkg, 'bin'));
     fs.writeFileSync(path.join(platformPkg, 'package.json'),
       JSON.stringify({ name: `graphcall-${target}`, version: '9.9.9-test' }) + '\n');
@@ -260,7 +260,7 @@ describe.skipIf(isWindows)('npm-shim launcher', () => {
     ['TERM', 143, 'graphcall: the process was stopped by SIGTERM.'],
   ])('reports a bundle killed by SIG%s and exits %i (#3277)', async (signal, code, message) => {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     const binDir = path.join(platformPkg, 'bin');
     fs.mkdirSync(binDir, { recursive: true });
     fs.writeFileSync(path.join(binDir, 'graphcall'), `#!/bin/sh\nkill -${signal} $$\n`);
@@ -275,7 +275,7 @@ describe.skipIf(isWindows)('npm-shim launcher', () => {
 
   it('passes a bundle\'s own exit code through unchanged (#3277)', async () => {
     const pkg = makePkg();
-    const platformPkg = path.join(pkg, 'node_modules', '@colbymchenry', `graphcall-${target}`);
+    const platformPkg = path.join(pkg, 'node_modules', `graphcall-${target}`);
     const binDir = path.join(platformPkg, 'bin');
     fs.mkdirSync(binDir, { recursive: true });
     fs.writeFileSync(path.join(binDir, 'graphcall'), '#!/bin/sh\nexit 3\n');
