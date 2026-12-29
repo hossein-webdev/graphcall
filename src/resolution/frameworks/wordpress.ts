@@ -5,6 +5,10 @@
  * method, `GET /wp-json/ns/v1/items/:id`. The synthesizer
  * (`wordpress-synthesizer.ts`) links each to its callbacks, and the cross-tier
  * pass links a script's request to the route.
+ *
+ * `get_option('x')`, `update_post_meta($id, 'x', …)`, `set_transient('x', …)` →
+ * a node named after the key, which the synthesizer links its readers and
+ * writers to.
  */
 
 import type { Node } from '../../types';
@@ -99,20 +103,92 @@ export function restRoutes(safe: string): RestRoute[] {
   return out;
 }
 
+export type DataAccess = 'reads' | 'writes';
+
+export interface DataUse {
+  line: number;
+  /** `option`, `post meta`, `site transient`, … */
+  store: string;
+  key: string;
+  access: DataAccess;
+}
+
+const DATA_CALL = /(?<![\w$>:]|function\s)(get|add|update|set|delete)_(site_)?(option|transient|post_meta|user_meta|term_meta)\s*\(/g;
+
+/**
+ * Every option, meta and transient call in `safe` that names its key literally.
+ * shortcut: a key held in a constant or variable is skipped; read constants if plugins need it.
+ */
+export function dataUses(safe: string): DataUse[] {
+  const out: DataUse[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  for (const m of safe.matchAll(DATA_CALL)) {
+    const [call, verb, site, subject] = m;
+    const args = argumentsAt(safe, m.index + call.length - 1);
+    const key = quoted(args?.[subject!.endsWith('_meta') ? 1 : 0]);
+    if (!key) continue;
+    out.push({
+      line: lineOf(m.index),
+      store: `${site ? 'site ' : ''}${subject!.replace('_', ' ')}`,
+      key,
+      access: verb === 'get' ? 'reads' : 'writes',
+    });
+  }
+  return out;
+}
+
+/** Ids of the key nodes. Name matching never lands on one (see `resolution/index.ts`). */
+export const DATA_NODE_PREFIX = 'wp-data:';
+
+/** One node per file and key; `callers` lists the files' definitions together. */
+export const dataNodeId = (filePath: string, store: string, key: string): string =>
+  `${DATA_NODE_PREFIX}${filePath}:${store}:${key}`;
+
+function dataNodes(filePath: string, safe: string, now: number): Node[] {
+  const nodes = new Map<string, Node>();
+  for (const { line, store, key } of dataUses(safe)) {
+    const id = dataNodeId(filePath, store, key);
+    if (nodes.has(id)) continue;
+    nodes.set(id, {
+      id,
+      kind: 'constant',
+      name: key,
+      qualifiedName: `${filePath}::${store}:${key}`,
+      signature: `WordPress ${store} key '${key}'`,
+      filePath,
+      startLine: line,
+      endLine: line,
+      startColumn: 0,
+      endColumn: 0,
+      language: 'php',
+      updatedAt: now,
+    });
+  }
+  return [...nodes.values()];
+}
+
+/** What a file must contain to be worth reading for keys. */
+export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(/;
+
 export const wordpressResolver: FrameworkResolver = {
   name: 'wordpress',
   languages: ['php'],
 
   detect(context) {
-    return context.getAllFiles().some((f) => f.endsWith('.php') && !!context.readFile(f)?.includes('register_rest_route'));
+    return context.getAllFiles().some((f) => {
+      const content = f.endsWith('.php') ? context.readFile(f) : null;
+      return !!content && (content.includes('register_rest_route') || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(/.test(content));
+    });
   },
 
   resolve: () => null,
 
   extract(filePath, content) {
-    if (!content.includes('register_rest_route')) return { nodes: [], references: [] };
+    const rest = content.includes('register_rest_route');
+    if (!rest && !DATA_HINT.test(content)) return { nodes: [], references: [] };
     const now = Date.now();
-    const nodes = restRoutes(stripCommentsForRegex(content, 'php')).map(
+    const safe = stripCommentsForRegex(content, 'php');
+    const nodes = (rest ? restRoutes(safe) : []).map(
       (r): Node => ({
         id: `route:${filePath}:${r.line}:${r.method}:${r.path}`,
         kind: 'route',
@@ -127,6 +203,6 @@ export const wordpressResolver: FrameworkResolver = {
         updatedAt: now,
       }),
     );
-    return { nodes, references: [] };
+    return { nodes: nodes.concat(dataNodes(filePath, safe, now)), references: [] };
   },
 };

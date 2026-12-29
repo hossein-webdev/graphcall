@@ -51,8 +51,9 @@ WordPress code mostly connects through strings, which leaves functions looking u
 | `action: 'demo_save'` in JavaScript | the request to the `wp_ajax_demo_save` handler |
 | `register_rest_route(...)` | the route to its callbacks, and `fetch` / `apiFetch` calls to the route |
 | `get_template_part`, `wc_get_template` | the call to the template file |
+| `get_option('x')`, `update_post_meta($id, 'x', ...)`, `set_transient('x', ...)` | each function to the key `x`, as a read or a write |
 
-Hook names, routes and template paths must be plain strings; names built at run time link nothing. `wc_get_template_part` is not covered yet.
+Hook names, routes, template paths and data keys must be plain strings; names built at run time link nothing. `wc_get_template_part` is not covered yet.
 
 ## Languages
 

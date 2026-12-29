@@ -9675,6 +9675,7 @@ export class ToolHandler {
    */
   private edgeLabel(edge: Edge): string | null {
     if (edge.kind === 'calls') return null;
+    if (edge.metadata?.synthesizedBy === 'wp-data') return String(edge.metadata.access);
     if (edge.metadata?.fnRef === true) return 'callback registration';
     if (edge.kind === 'instantiates') return 'instantiation';
     if (edge.kind === 'imports') return 'import';

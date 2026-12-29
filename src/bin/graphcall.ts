@@ -3017,6 +3017,9 @@ for (const direction of ['callers', 'callees'] as const) {
           const ownEdges = (node: Node, edges: Edge[]) =>
             edges.filter((edge) => (direction === 'callers' ? edge.source : edge.target) === node.id);
           const relationships = (node: Node, edges: Edge[]) => [...new Set(ownEdges(node, edges).map((edge) => edge.kind))];
+          // What the text row shows: a WordPress key's edges say reads or writes.
+          const shownRelations = (node: Node, edges: Edge[]) => [...new Set(ownEdges(node, edges).map((edge) =>
+            edge.metadata?.synthesizedBy === 'wp-data' ? String(edge.metadata.access) : edge.kind))];
           // A caller is listed at the lines its calls sit on, the lines to edit; a
           // callee at its own declaration, where a call leads.
           const location = (node: Node, edges: Edge[]) => {
@@ -3100,7 +3103,7 @@ for (const direction of ['callers', 'callees'] as const) {
                 else info(`No ${direction} found for "${symbol}"`);
               }
               for (const node of limited) {
-                const kinds = relationships(node, edges).filter((kind) => kind !== 'calls');
+                const kinds = shownRelations(node, edges).filter((kind) => kind !== 'calls');
                 const relation = kinds.length ? ` [${kinds.join(', ')}]` : '';
                 const itself = recursive.has(node.id) ? ' (calls itself)' : '';
                 console.log(chalk.cyan(node.kind.padEnd(12)) + chalk.white(node.name) + chalk.dim(itself + relation));

@@ -57,6 +57,7 @@ import { ResolverPool, poolStartBeforeFirstBatch, poolStartSettled, resolveWorke
 import { resolveAliasBinding } from './alias-binding';
 import { readCargoWorkspaceCrateMap } from './frameworks/cargo-workspace';
 import { detectFrameworks, getAllFrameworkResolvers, getResolvingFrameworks } from './frameworks';
+import { DATA_NODE_PREFIX } from './frameworks/wordpress';
 import { clearDeclaredDependencies } from './frameworks/package-deps';
 import { synthesizeCallbackEdges } from './callback-synthesizer';
 import { loadWebRoot, PROJECT_CONFIG_FILENAME } from '../project-config';
@@ -1882,6 +1883,8 @@ export class ReferenceResolver {
       scoped?.resolvedBy === 'framework' ? this.gateFrameworkLanguage(scoped, ref) : this.gateLanguage(scoped, ref),
       ref,
     ), ref, this.context), ref, this.context);
+    // A WordPress option or meta key is data: code naming the same word does not mean it.
+    if (resolved?.targetNodeId.startsWith(DATA_NODE_PREFIX)) return null;
     // A Dart class whose field holds its own type (`class Node { Node? next; }`)
     // names itself: a self-edge that says nothing (#2327).
     if (resolved && ref.language === 'dart' && ref.referenceKind === 'references' &&

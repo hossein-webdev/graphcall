@@ -9,6 +9,7 @@ export function wordpressFixture() {
   return {
     setup: () => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-')); },
     teardown: () => { fs.rmSync(dir, { recursive: true, force: true }); },
+    dir: () => dir,
     write(rel: string, body: string) {
       const p = path.join(dir, rel);
       fs.mkdirSync(path.dirname(p), { recursive: true });

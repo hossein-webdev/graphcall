@@ -11,6 +11,8 @@
  *    `permission_callback`.
  *  - `wp-template`: `get_template_part`, `locate_template` and
  *    `wc_get_template` → the template file.
+ *  - `wp-data`: a function that reads or writes an option, meta or transient
+ *    key → the key, with `access`.
  *
  * Only a literal name pairs; a name built at run time links nothing.
  */
@@ -20,7 +22,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
-import { restRoutes } from './frameworks/wordpress';
+import { DATA_HINT, dataNodeId, dataUses, restRoutes } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 
 const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
@@ -147,13 +149,15 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   const hooks = new Map<string, Array<{ target: Node; at: string }>>();
   const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
 
+  const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; access: Set<string> }>();
+
   let scanned = 0;
   let files: ReadonlySet<string> | undefined;
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
     if (!PHP_FILE.test(file)) continue;
     const content = ctx.readFile(file);
-    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route|_template/.test(content)) continue;
+    if (!content || !(/add_action|add_filter|do_action|apply_filters|register_rest_route|_template/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -165,6 +169,14 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       if (!target) continue;
       if (!hooks.has(hook)) hooks.set(hook, []);
       hooks.get(hook)!.push({ target, at: `${file}:${line}` });
+    }
+    for (const { line, store, key, access } of dataUses(safe)) {
+      const source = sourceAt(php.nodes, line);
+      const target = php.nodes.find((n) => n.id === dataNodeId(file, store, key));
+      if (!source || !target) continue;
+      const pair = `${source.id}>${target.id}`;
+      if (!data.has(pair)) data.set(pair, { source, target, line, key, store, access: new Set() });
+      data.get(pair)!.access.add(access);
     }
     for (const route of restRoutes(safe)) {
       const node = php.nodes.find(
@@ -196,6 +208,10 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       const source = sourceAt(php.nodes, line);
       if (source) dispatches.push({ hook, source, line });
     }
+  }
+
+  for (const { source, target, line, key, store, access } of data.values()) {
+    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store, access: [...access].sort().join(' and ') });
   }
 
   for (const { hook, source, line } of dispatches) {
