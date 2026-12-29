@@ -11369,6 +11369,51 @@ function matchPhpNewReceiverCall(ref: UnresolvedRef, context: ResolutionContext)
 }
 
 /**
+ * A call to Laravel's container naming the class to build: `app(Foo::class)`,
+ * `resolve(Foo::class)`, `app()->make(Foo::class)`, `$this->app->make(Foo::class)`
+ * (the `$` of a receiver is already gone). Captures the class as written.
+ */
+const PHP_CONTAINER_CALL = /^\\?(?:(?:app|resolve)\s*\(|(?:\$?this->app|app\(\))\s*->\s*(?:make|makeWith)\s*\()\s*(\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*)::class\b/;
+
+/** The length of the container call `text` starts with (through its closing paren), and the class it names. */
+function phpContainerCall(text: string): { written: string; length: number } | null {
+  const head = PHP_CONTAINER_CALL.exec(text);
+  if (!head) return null;
+  // The paren still open after `::class` is the last one the head opened.
+  const close = phpClosingParen(text, head[0].lastIndexOf('(', head[0].lastIndexOf(head[1]!)));
+  return close < 0 ? null : { written: head[1]!, length: close + 1 };
+}
+
+/** The class around the line of `ref`, innermost first. */
+function phpEnclosingClass(ref: UnresolvedRef, context: ResolutionContext): Node | undefined {
+  return nodesAroundLine(context, ref.filePath, ref.line)
+    .filter((n) => PHP_TYPE_KINDS.has(n.kind) && n.startLine <= ref.line && n.endLine >= ref.line)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+}
+
+/** `name` on the class `written` at `ref`, its own or inherited; null when the project has no such method. */
+function phpCallOnClass(written: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
+  const own = /^(?:self|static)$/i.test(written) ? phpEnclosingClass(ref, context)?.qualifiedName : undefined;
+  const method = phpTypeMethod(own ?? phpTypeQn(written, ref.filePath, context), name, context)?.method;
+  return method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : null;
+}
+
+/**
+ * A PHP call whose receiver's class the code names, though no declaration
+ * types it: `app(Foo::class)->run()`. Null when that class has no project
+ * method of the name — a guess by name would take another class's. Undefined
+ * for any other shape.
+ */
+function matchPhpNamedReceiverCall(ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null | undefined {
+  const call = /^([\s\S]+)\.(\w+)$/.exec(ref.referenceName);
+  if (!call) return undefined;
+  const [, receiver, name] = call;
+  const built = phpContainerCall(receiver!);
+  if (built && built.length === receiver!.length) return phpCallOnClass(built.written, name!, ref, context);
+  return undefined;
+}
+
+/**
  * Eloquent's static methods that hand back a model of the class they are
  * called on, through Laravel's `tap(…)`, which hands back what it is given.
  */
@@ -39596,6 +39641,9 @@ function matchReferenceInner(
     // `(new Foo())->bar()`: a method of the class built there, or nothing.
     const constructed = matchPhpNewReceiverCall(ref, context);
     if (constructed !== undefined) return constructed;
+    // `app(Foo::class)->bar()`: a method of the class the container builds.
+    const named = matchPhpNamedReceiverCall(ref, context);
+    if (named !== undefined) return named;
   }
 
   // A python name imported from a module the project does not provide — `from

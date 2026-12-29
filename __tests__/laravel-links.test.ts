@@ -87,3 +87,66 @@ async function routeNames(): Promise<string[]> {
   cg.close?.();
   return rows.map((r) => r.name);
 }
+
+/** Services with a same-named `run` on each, so a guess by name has namesakes to take. */
+function services() {
+  project.write('app/Services/BaseService.php', `<?php
+namespace App\\Services;
+
+class BaseService {
+  public function boot() { return 1; }
+}
+`);
+  for (const name of ['ReportTool', 'MoneyTool', 'ParcelTool']) {
+    project.write(`app/Services/${name}.php`, `<?php
+namespace App\\Services;
+
+class ${name} extends BaseService {
+  public function run() { return 1; }
+}
+`);
+  }
+  project.write('app/Services/QuietTool.php', `<?php
+namespace App\\Services;
+
+class QuietTool {
+  public function hush() { return 1; }
+}
+`);
+}
+
+/** `calls` edges from the methods of `Runner`. */
+async function runnerCalls(body: string): Promise<string[]> {
+  services();
+  project.write('app/Runner.php', `<?php
+namespace App;
+
+use App\\Services\\ReportTool;
+use App\\Services\\MoneyTool;
+use App\\Services\\ParcelTool;
+use App\\Services\\QuietTool;
+
+class Runner {
+${body}
+}
+`);
+  return (await edges()).filter((e) => e.startsWith('App::Runner::')).map((e) => e.replace(/App(\\Services)?::/g, ''));
+}
+
+describe('a call on what the container builds', () => {
+  it('reaches the method of the named class, inherited ones too', async () => {
+    const calls = await runnerCalls(`
+  public function a() { app(ReportTool::class)->run(); }
+  public function b() { resolve(MoneyTool::class)->run(); }
+  public function c() { $this->app->make(ParcelTool::class)->run(); }
+  public function d() { app(\\App\\Services\\ReportTool::class, ['x' => 1])->boot(); }
+  public function e() { app(QuietTool::class)->run(); }
+`);
+    expect(calls).toEqual([
+      'Runner::a -> ReportTool::run',
+      'Runner::b -> MoneyTool::run',
+      'Runner::c -> ParcelTool::run',
+      'Runner::d -> BaseService::boot',
+    ]);
+  });
+});
