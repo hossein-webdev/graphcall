@@ -104,6 +104,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- Asking `graphcall_explore` what is hooked on a WordPress hook now answers with its listeners first, however the question is worded.
 - A `graphcall_explore` question, a named class or a switched-off registration keeps the fuller answer it had.
 - Searching for a route like `GET /v1/orders` lists that route first, and `callers` lists the real definition before same-named test stubs.
 - `graphcall node` for a name that does not exist now says it was not found, with the closest names, instead of showing another symbol's code.

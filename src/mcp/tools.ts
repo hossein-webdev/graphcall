@@ -108,7 +108,7 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
-  loneNameQuery, writtenNameQuery,
+  loneNameQuery, writtenNameQuery, hookQuestion,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
@@ -8872,6 +8872,9 @@ export class ToolHandler {
     let defs: Node[] | null;
     try {
       defs = name ? oneSymbolDefinitions(cg, name) : null;
+      // A question about what a hook runs is about the hook, however worded.
+      const hook = hookQuestion(cg, matchQuery);
+      if (hook) ({ name, defs } = hook);
       // A type and a member of it name the member (`Service unlink`).
       const member = name ? null : typeMemberQuery(cg, matchQuery);
       if (member) ({ name, defs } = member);
