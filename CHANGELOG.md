@@ -30,6 +30,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - A Laravel app in a subfolder of a repository now has its routes, and several apps in one repository each link only to their own controllers. Run `graphcall index` to pick this up.
 - In PHP, a call on what Laravel's container builds, such as `app(ReportTool::class)->run()`, `resolve(…)` or `$this->app->make(…)`, now links to that class's method.
 - In PHP, a variable filled from Laravel's container (`$tool = app(MoneyTool::class)`) now has that class, so `$tool->run()` links to it and no longer to a same-named class guessed from the variable's name.
+- In PHP, a call on what a method returns, such as `$this->reports()->run()`, now links through the method's declared return type.
 
 - Svelte components are now read by the native engine, with the same results as before.
 - Vue single-file components are now read by the native engine, with the same results as before.

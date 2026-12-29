@@ -11394,13 +11394,36 @@ function phpEnclosingClass(ref: UnresolvedRef, context: ResolutionContext): Node
 /** `name` on the class `written` at `ref`, its own or inherited; null when the project has no such method. */
 function phpCallOnClass(written: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
   const own = /^(?:self|static)$/i.test(written) ? phpEnclosingClass(ref, context)?.qualifiedName : undefined;
-  const method = phpTypeMethod(own ?? phpTypeQn(written, ref.filePath, context), name, context)?.method;
+  return phpCallOnType(own ?? phpTypeQn(written, ref.filePath, context), name, ref, context);
+}
+
+/** `name` on the class qualified `qn`, its own or inherited; null when the project has no such method. */
+function phpCallOnType(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
+  const method = phpTypeMethod(qn, name, context)?.method;
   return method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : null;
 }
 
 /**
- * A PHP call whose receiver's class the code names, though no declaration
- * types it: `app(Foo::class)->run()`. Null when that class has no project
+ * The class a method of the current class declares it returns, qualified as
+ * PHP reads the name where the method is written; undefined when the project
+ * has no such method or it declares no class.
+ */
+function phpGetterType(getter: string, ref: UnresolvedRef, context: ResolutionContext): string | undefined {
+  const enclosing = phpEnclosingClass(ref, context);
+  const method = enclosing && phpTypeMethod(enclosing.qualifiedName, getter, context)?.method;
+  if (!method?.returnType) return undefined;
+  if (method.returnType === 'self') return enclosing!.qualifiedName;
+  const lines = context.getFileLines?.(method.filePath) ?? context.readFile(method.filePath)?.split(/\r?\n/) ?? [];
+  const head = lines.slice(method.startLine - 1, method.startLine + 8).join('\n');
+  const open = head.indexOf('(', head.search(/\bfunction\b/));
+  const close = open < 0 ? -1 : phpClosingParen(head, open);
+  const written = close < 0 ? undefined : /^\s*:\s*\??\s*(\\?[A-Za-z_][\w\\]*)/.exec(head.slice(close + 1))?.[1];
+  return written ? phpTypeQn(written, method.filePath, context) : undefined;
+}
+
+/**
+ * A PHP call whose receiver's class the code names, though no declaration of
+ * the receiver types it: `app(Foo::class)->run()`, `$this->getter()->run()`. Null when that class has no project
  * method of the name — a guess by name would take another class's. Undefined
  * for any other shape.
  */
@@ -11410,6 +11433,12 @@ function matchPhpNamedReceiverCall(ref: UnresolvedRef, context: ResolutionContex
   const [, receiver, name] = call;
   const built = phpContainerCall(receiver!);
   if (built && built.length === receiver!.length) return phpCallOnClass(built.written, name!, ref, context);
+  // `$this->getter()->run()`: what the getter declares it returns.
+  const getter = /^this->(\w+)\(/.exec(receiver!);
+  if (getter && phpClosingParen(receiver!, getter[0].length - 1) === receiver!.length - 1) {
+    const type = phpGetterType(getter[1]!, ref, context);
+    return type === undefined ? undefined : phpCallOnType(type, name!, ref, context);
+  }
   // `$v = app(Foo::class); … $v->run()`: what `$v` holds, as `new Foo` types it.
   if (/^\w+$/.test(receiver!)) {
     const value = phpLocalValue(receiver!, ref, context);

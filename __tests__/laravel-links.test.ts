@@ -180,3 +180,25 @@ describe('a variable holding what the container builds', () => {
     ]);
   });
 });
+
+describe('a call on what a getter returns', () => {
+  it('follows the declared return type', async () => {
+    const calls = await runnerCalls(`
+  private function money(): MoneyTool { return app(MoneyTool::class); }
+  private function parcel(string $at = ')'): ?\\App\\Services\\ParcelTool { return null; }
+  private function quiet(): QuietTool { return new QuietTool(); }
+  private function self(): static { return $this; }
+  public function go() { return 1; }
+
+  public function a() { $this->money()->run(); }
+  public function b() { $this->parcel('x')->boot(); }
+  public function c() { $this->quiet()->run(); }
+  public function d() { $this->self()->go(); }
+`);
+    expect(calls.filter((c) => !/-> Runner::(money|parcel|quiet|self)$/.test(c))).toEqual([
+      'Runner::a -> MoneyTool::run',
+      'Runner::b -> BaseService::boot',
+      'Runner::d -> Runner::go',
+    ]);
+  });
+});
