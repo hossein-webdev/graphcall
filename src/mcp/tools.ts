@@ -498,30 +498,43 @@ const NAMED_ENVELOPE_OPENING_LINES = 3;
 export const MIN_EXPLORE_CAP_CHARS = 6000;
 
 /**
- * `budget` with its answer held to `cap` characters, as a host sets it in
- * `GRAPHCALL_EXPLORE_MAX_CHARS`. The tiers are sized for an agent that answers a
- * question from one or two explore calls and reads nothing else. An agent that
- * edits code asks more often and for less, and pays for every answer again on
- * each later turn: measured on such agents, three answers a run at the tier's
- * ceiling brought in four times the text they saved in file reads. A host that
- * pays that way can ask for smaller answers; the default is unchanged.
+ * The most characters an explore answer may be, as a host sets it in
+ * `GRAPHCALL_EXPLORE_MAX_CHARS`; null when unset or not a whole number. Never
+ * less than {@link MIN_EXPLORE_CAP_CHARS}.
+ */
+export function exploreCapChars(cap: string | undefined): number | null {
+  if (cap === undefined || !/^\d+$/.test(cap.trim())) return null;
+  return Math.max(MIN_EXPLORE_CAP_CHARS, Number(cap.trim()));
+}
+
+/**
+ * `budget` with its answer held to `cap` characters. The tiers are sized for an
+ * agent that answers a question from one or two explore calls and reads nothing
+ * else. An agent that edits code asks more often and for less, and pays for
+ * every answer again on each later turn: measured on such agents, three answers
+ * a run at the tier's ceiling brought in four times the text they saved in file
+ * reads. A host that pays that way can ask for smaller answers; the default is
+ * unchanged.
  *
- * A cap is never less than {@link MIN_EXPLORE_CAP_CHARS} and never raises a
- * tier. Anything that is not a whole number leaves the budget as it is.
- *
- * Like a tier's own budget it is what the answer is built to, not the longest
- * the text can be: every budget has a hard ceiling half again above it (see
- * `hardCeiling`), which the closing notes and the allocator's bounded
- * overshoot may use. Measured at a cap of 8,000 over three real projects (579
- * questions): 85% of the answers were past 8,000 characters, most between
- * 10,000 and 12,000, and none past 12,000. A host that needs a hard limit of N
- * sets two thirds of N.
+ * A cap never raises a tier. It is also a hard limit on the whole text returned,
+ * headings and notes included: {@link exploreCapChars} bounds the ceiling every
+ * answer is cut to.
  */
 export function cappedExploreBudget(budget: ExploreOutputBudget, cap: string | undefined): ExploreOutputBudget {
-  if (cap === undefined || !/^\d+$/.test(cap.trim())) return budget;
-  const chars = Math.max(MIN_EXPLORE_CAP_CHARS, Number(cap.trim()));
-  if (chars >= budget.maxOutputChars) return budget;
+  const chars = exploreCapChars(cap);
+  if (chars === null || chars >= budget.maxOutputChars) return budget;
   return heldTo(budget, chars);
+}
+
+/** `result`'s text cut at a line to `cap` characters: the backstop for the notices put around an answer. */
+function heldToChars(result: ToolResult, cap: number): ToolResult {
+  const first = result.content[0];
+  if (!first || first.text.length <= cap) return result;
+  const note = '\n… (cut to fit the answer\'s size limit)';
+  const cut = first.text.slice(0, cap - note.length);
+  const at = cut.lastIndexOf('\n');
+  first.text = (at > 0 ? cut.slice(0, at) : cut) + note;
+  return result;
 }
 
 export function getExploreOutputBudget(fileCount: number): ExploreOutputBudget {
@@ -3570,11 +3583,13 @@ export class ToolHandler {
         withWorktree,
         args.projectPath as string | undefined,
       );
-      return this.withIndexVersionNotice(
+      const answer = this.withIndexVersionNotice(
         withStaleness,
         args.projectPath as string | undefined,
         indexVersionWarnings,
       );
+      const cap = toolName === 'graphcall_explore' ? exploreCapChars(process.env.GRAPHCALL_EXPLORE_MAX_CHARS) : null;
+      return cap === null ? answer : heldToChars(answer, cap);
     } catch (err) {
       // Expected condition, not a malfunction: answer as a SUCCESS so the
       // agent keeps trusting the toolset for projects that ARE indexed.
@@ -6239,7 +6254,9 @@ export class ToolHandler {
     // tool-result limit (~25K chars): above it the result is externalized to a
     // file the agent Reads back (a 35K vscode explore did exactly this in the
     // n=4 A/B).
-    const hardCeiling = Math.min(Math.round(budget.maxOutputChars * 1.5), 25000);
+    // A host's cap is the ceiling itself: nothing is allowed past it.
+    const cap = exploreCapChars(process.env.GRAPHCALL_EXPLORE_MAX_CHARS);
+    const hardCeiling = Math.min(Math.round(budget.maxOutputChars * 1.5), 25000, cap ?? Infinity);
     // What the epilogue is OWED — the part of it the loop must not spend (CG-26).
     // Not a flat margin: the old 600 was neither the epilogue's size (1,064 on
     // gin, 2,231 on excalidraw) nor a bound on it, so the loop budgeted for a
@@ -6553,7 +6570,7 @@ export class ToolHandler {
       // carry-forward the `allowance` line grants is exactly the carry-forward
       // this bound funds.
       const headroom = Math.max(0, renderCeiling - totalChars - sectionOverhead(filePath, group.nodes));
-      const fundedHeadroom = Math.max(
+      let fundedHeadroom = Math.max(
         Math.min(guaranteed, headroom),
         headroom - owedPayableBelow(fileIndex, Math.max(0, headroom - guaranteed)),
       );
@@ -6930,6 +6947,20 @@ export class ToolHandler {
           .sort((a, b) => a.start - b.start)
           .map((r) => ({ range: r, text: renderSpan(r) }));
       };
+
+      // Under a host's cap the files below are not all payable, so the
+      // definitions the query named are funded before them: a weaker file is
+      // dropped rather than a named body cut.
+      if (cap !== null) {
+        const named = group.nodes
+          .filter((n) => (namedSeedIds.has(n.id) || exactNodeIds.has(n.id)) && !TYPE_KINDS.has(n.kind))
+          .reduce((sum, n) => sum + renderedSpanCost(n.startLine, n.endLine), 0);
+        if (named > 0) {
+          const need = Math.min(headroom, named + 200);
+          allowance = Math.max(allowance, need);
+          fundedHeadroom = Math.max(fundedHeadroom, need);
+        }
+      }
 
       // Disk-drift gate (#1474): every render branch below except whole-file
       // slices fileContent (CURRENT bytes) at INDEXED line ranges. Content is
@@ -8579,18 +8610,21 @@ export class ToolHandler {
     const EPILOGUE_CUT_NOTE = EXPLORE_FALLBACK_NOTES.cut[
       epilogueOnlyCut !== null && trimmedIn(epilogueOnlyCut) ? 'trimmed' : 'complete'];
 
-    if (output.length > hardCeiling
+    // Under a cap, the summary line still to be filled in counts against it.
+    const ceiling = cap === null ? hardCeiling : hardCeiling - Math.max(0, summaryReserve - SUMMARY_SENTINEL.length);
+    if (output.length > ceiling
         && epilogueOnlyCut !== null
-        && epilogueOnlyCut.length + EPILOGUE_CUT_NOTE.length <= hardCeiling) {
+        && epilogueOnlyCut.length + EPILOGUE_CUT_NOTE.length <= ceiling) {
       finalText = epilogueOnlyCut + EPILOGUE_CUT_NOTE;
-    } else if (output.length > hardCeiling) {
+    } else if (output.length > ceiling) {
       // Still over with the epilogue gone: cut at a FILE-SECTION boundary (the
       // last ``**` `` file header before the ceiling) so we drop whole trailing
       // file-sections rather than slicing
       // through a method body — a half-rendered method just forces the Read this
       // tool exists to prevent. Fall back to a line boundary only if no section
       // header sits in the back half (degenerate single-giant-section case).
-      const cut = output.slice(0, hardCeiling);
+      const cut = output.slice(0, cap === null ? ceiling : ceiling
+        - Math.max(EXPLORE_FALLBACK_NOTES.truncated.trimmed.length, EXPLORE_FALLBACK_NOTES.truncated.complete.length));
       const lastSection = cut.lastIndexOf('\n' + FILE_SECTION_PREFIX);
       const boundary = lastSection > hardCeiling * 0.5 ? lastSection : cut.lastIndexOf('\n');
       const safe = boundary > 0 ? cut.slice(0, boundary) : cut;
