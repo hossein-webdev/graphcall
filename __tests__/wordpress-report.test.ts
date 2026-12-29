@@ -157,3 +157,36 @@ register_rest_route('demo/v1', '/old', ['callback' => function () {}, 'permissio
     ]);
   });
 });
+
+describe('methods WordPress and WP-CLI call by a name written elsewhere', () => {
+  const fx = wordpressFixture();
+  beforeEach(fx.setup);
+  afterEach(fx.teardown);
+
+  it('counts the names of a literal loop, and the public methods of a WP-CLI command', async () => {
+    fx.write('wp-content/plugins/acme-shop/acme-shop.php', `<?php
+/* Plugin Name: Demo */
+class Demo_Shop {
+  public static function remind_today($n) {}
+  public static function remind_later($n) {}
+  public static function never($n) {}
+}
+foreach ( array( 'remind_today' => 3, 'remind_later' => 1 ) as $name => $n ) {
+  add_filter( "demo_flow_$name", array( 'Demo_Shop', $name ), 10, $n );
+}
+class Demo_Command {
+  public function sync() {}
+  private function hidden() {}
+}
+WP_CLI::add_command( 'demo', Demo_Command::class );
+WP_CLI::add_command( 'demo tools', new class() {
+  public function purge() {}
+} );
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const unused = buildWpReport(cg).unreferenced.map((f) => f.name);
+    cg.close();
+    expect(unused).toEqual(['Demo_Shop::never', 'Demo_Command::hidden']);
+  });
+});

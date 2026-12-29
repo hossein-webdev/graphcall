@@ -105,6 +105,9 @@ import type { EdgeKind, Node, NodeKind } from '../types';
 import { isTestFile } from '../search/query-utils';
 import { lexicalPathWithinRoot } from '../utils';
 import { isObjectDataMember } from '../resolution/object-members';
+import { argumentsAt } from '../resolution/tier-synthesizer';
+import { elements } from '../resolution/frameworks/wordpress';
+import { makeLineAt } from '../resolution/synth-utils';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 
 // =============================================================================
@@ -821,10 +824,83 @@ const VARIABLE_CALLABLE = /(?:\[|array\s*\()\s*\$(?!this\b)\w+\s*,\s*(['"])([A-Z
 /** `call_user_func('prefix_' . $x`: any function with that start. */
 const BUILT_FUNCTION = /call_user_func(?:_array)?\s*\(\s*(['"])([A-Za-z_]\w*_)(?=\1\s*\.|\{\$|\$)/g;
 
+/** `foreach (…` and `WP_CLI::add_command(`; each match ends on its `(`. */
+const FOREACH = /\bforeach\s*\(/g;
+const CLI_COMMAND = /\bWP_CLI\s*::\s*add_command\s*\(/g;
+const PHP_CLASS = /^\s*(?:(?:final|abstract)\s+)?class\s+(\w+)/gm;
+const SELF = /^(?:\$this|__CLASS__|(?:self|static)(?:::class)?|new\s+(?:self|static)\b.*)$/;
+
+/** The short class name `written` holds, `self` and `$this` read as the class around `index`. */
+function classWritten(written: string, safe: string, index: number): string | null {
+  if (SELF.test(written)) return [...safe.slice(0, index).matchAll(PHP_CLASS)].pop()?.[1]?.toLowerCase() ?? null;
+  const named = /^(?:new\s+\\?([\w\\]+)|(['"])\\?([\w\\]+)\2|\\?([\w\\]+)::class)/.exec(written);
+  return (named?.[1] ?? named?.[3] ?? named?.[4])?.split('\\').pop()!.toLowerCase() ?? null;
+}
+
+/**
+ * `foreach (array('a' => 1) as $name => $n) add_filter("x_$name", array('Shop', $name));`
+ * calls `Shop::a`: each as `class::method`, lowercase.
+ */
+function loopCallables(safe: string): string[] {
+  const out: string[] = [];
+  for (const m of safe.matchAll(FOREACH)) {
+    const open = m.index + m[0].length - 1;
+    const head = argumentsAt(safe, open)?.join(',');
+    const loop = head && /^(?:array\s*\(|\[)([\s\S]*)[\])]\s*as\s+(?:\$(\w+)\s*=>\s*)?\$(\w+)$/.exec(head);
+    if (!loop) continue;
+    // The body: its braces, else the one statement after the `)`.
+    let at = safe.indexOf(loop[3]!, safe.indexOf(' as ', open)) + loop[3]!.length;
+    at = safe.indexOf(')', at) + 1;
+    while (/\s/.test(safe[at] ?? '')) at++;
+    const body = safe[at] === '{' ? argumentsAt(safe, at)?.join(',') ?? '' : safe.slice(at, safe.indexOf(';', at) + 1);
+    const entries = elements(`[${loop[1]!}]`) ?? [];
+    for (const [variable, side] of [[loop[2], 1], [loop[3], 2]] as const) {
+      if (!variable) continue;
+      const callable = new RegExp(String.raw`(?:\[|array\s*\()\s*([^,\[\]()]+?)\s*,\s*\$${variable}\s*[\])]`, 'g');
+      for (const use of body.matchAll(callable)) {
+        const cls = classWritten(use[1]!, safe, m.index);
+        if (!cls) continue;
+        for (const entry of entries) {
+          const pair = /^(?:([\s\S]*?)=>)?([\s\S]*)$/.exec(entry)!;
+          const name = /^\s*['"](\w+)['"]\s*$/.exec(pair[side] ?? '')?.[1];
+          if (name) out.push(`${cls}::${name.toLowerCase()}`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * What WP-CLI is given to run: the classes (lowercase) whose public methods it
+ * calls, and the lines of each call, which hold an inline `new class() {}`.
+ */
+function cliCommands(safe: string): { classes: string[]; spans: Array<[number, number]> } {
+  const classes: string[] = [];
+  const spans: Array<[number, number]> = [];
+  const lineOf = makeLineAt(safe, 1);
+  for (const m of safe.matchAll(CLI_COMMAND)) {
+    const open = m.index + m[0].length - 1;
+    const args = argumentsAt(safe, open);
+    let command = args?.[1];
+    if (!command) continue;
+    if (/^new\s+class\b/.test(command)) spans.push([lineOf(m.index), lineOf(open + args!.join(',').length)]);
+    // `$command = new X(); WP_CLI::add_command('x', $command);`
+    else if (/^\$(?!this$)\w+$/.test(command)) {
+      const set = [...safe.slice(0, m.index).matchAll(new RegExp(String.raw`\${command}\s*=\s*(new\s+[\w\\]+)`, 'g'))].pop();
+      command = set?.[1] ?? '';
+    }
+    const cls = classWritten(command, safe, m.index);
+    if (cls && cls !== 'class') classes.push(cls);
+  }
+  return { classes, spans };
+}
+
 /**
  * PHP functions and methods a call may reach by a name the source does not
  * write whole: a method call with a fixed start (in their class, a parent or a
- * child of it), a callable on a variable, a function name finished at run time.
+ * child of it), a callable on a variable or filled from a literal array, a
+ * function name finished at run time; and what WP-CLI runs.
  */
 function dynamicallyCalled(
   cg: GraphCall,
@@ -844,8 +920,8 @@ function dynamicallyCalled(
     }
     return found;
   };
-  const families = new Map<string, string[]>();
-  const familyStarts = (type: Node): string[] => {
+  const families = new Map<string, Node[]>();
+  const familyOf = (type: Node): Node[] => {
     let found = families.get(type.id);
     if (!found) {
       const family = new Map([[type.id, type]]);
@@ -864,7 +940,7 @@ function dynamicallyCalled(
           }
         }
       }
-      found = [...family.values()].flatMap(startsIn);
+      found = [...family.values()];
       families.set(type.id, found);
     }
     return found;
@@ -875,19 +951,34 @@ function dynamicallyCalled(
   // One pass over the project's PHP for the calls that name no class.
   const methods = new Set<string>();
   const prefixes = new Set<string>();
+  const loops = new Set<string>();
+  const commands = new Set<string>();
+  const inline = new Map<string, Array<[number, number]>>();
   for (const { path } of cg.getFiles()) {
     const source = path.endsWith('.php') ? readSource(path) : null;
     if (!source || !/\$|call_user_func/.test(source)) continue;
     const safe = stripCommentsForRegex(source, 'php');
     for (const m of safe.matchAll(VARIABLE_CALLABLE)) methods.add(m[2]!.toLowerCase());
     for (const m of safe.matchAll(BUILT_FUNCTION)) prefixes.add(m[2]!.toLowerCase());
+    for (const pair of loopCallables(safe)) loops.add(pair);
+    const cli = cliCommands(safe);
+    for (const cls of cli.classes) commands.add(cls);
+    if (cli.spans.length) inline.set(path, cli.spans);
   }
   for (const node of php) {
     const type = node.kind === 'method' ? containers.get(node.id) : undefined;
     const name = node.name.toLowerCase();
-    const reached = node.kind === 'method'
-      ? methods.has(name) || (!!type && familyStarts(type).some((start) => name.startsWith(start)))
-      : [...prefixes].some((prefix) => name.startsWith(prefix));
+    // WP-CLI runs a command object's public methods, and no others.
+    const command = node.visibility !== 'private' && node.visibility !== 'protected';
+    // An inline `new class() {}` has no class node: its methods are read as functions.
+    const inCommand = command && !!inline.get(node.filePath)?.some(([from, to]) => node.startLine >= from && node.startLine <= to);
+    const reached = inCommand || (node.kind === 'method'
+      ? methods.has(name) ||
+        (!!type && familyOf(type).some((member) =>
+          loops.has(`${member.name.toLowerCase()}::${name}`) ||
+          (command && commands.has(member.name.toLowerCase())) ||
+          startsIn(member).some((start) => name.startsWith(start))))
+      : [...prefixes].some((prefix) => name.startsWith(prefix)));
     if (reached) out.add(node.id);
   }
   return out;
