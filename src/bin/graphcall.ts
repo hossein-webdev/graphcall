@@ -86,7 +86,7 @@ import { getTelemetry, TELEMETRY_DOCS, recordIndexEvent } from '../telemetry';
 // server itself is loaded lazily inside the `ui` action. See ui-server/constants.
 import { BROWSER_ENV, DEFAULT_UI_PORT } from '../ui-server/constants';
 import type { UiServerHandle } from '../ui-server';
-import { lookupSymbolNodes, describeSymbolNode, groupDefinitions, otherCaseName, otherCaseNote } from '../graph/symbol-lookup';
+import { lookupSymbolNodes, describeSymbolNode, exactNameFirst, groupDefinitions, otherCaseName, otherCaseNote } from '../graph/symbol-lookup';
 import { callSiteLines, formatCallSiteLines, nonTestFirst } from '../graph/call-sites';
 import { goPackageReaderFor } from '../graph/go-package';
 import { groupFilesByPackage, packageGroupTitle, packageListingTitle } from '../graph/owning-package';
@@ -1938,14 +1938,14 @@ program
       const cg = await openIndexToRead(projectPath);
 
       const limit = parseInt(options.limit || '10', 10);
-      const rawResults = cg.searchNodes(search, {
+      const rawResults = exactNameFirst(cg, search, cg.searchNodes(search, {
         // Fetch one extra row so the CLI can report a cut without changing the
         // long-standing bare-array contract of `query --json` (#1639).
         limit: limit + 1,
         kinds: options.kind ? [options.kind as any] : undefined,
         // As `graphcall_search` does: the fields object literals list by name (#3408).
         listedMembers: true,
-      });
+      }), limit + 1, options.kind ? [options.kind] : undefined);
 
       // Mirror the MCP search down-rank so the CLI also surfaces the
       // hand-written implementation before protobuf/gRPC scaffolding
@@ -3037,7 +3037,7 @@ for (const direction of ['callers', 'callees'] as const) {
             return;
           }
 
-          const { groups, filteredOut } = groupDefinitions(targets, options.file);
+          const { groups, filteredOut } = groupDefinitions(targets, options.file, testCodeReading(projectPath));
           const ambiguous = groups.length > 1;
           const note = filteredOut
             ? `no definition of "${symbol}" matches file "${options.file}" — showing all definitions instead.`
@@ -3216,7 +3216,7 @@ program
           return;
         }
 
-        const { groups, filteredOut } = groupDefinitions(targets, options.file);
+        const { groups, filteredOut } = groupDefinitions(targets, options.file, testCodeReading(projectPath));
         const ambiguous = groups.length > 1;
         const note = filteredOut
           ? `no definition of "${symbol}" matches file "${options.file}" — showing all definitions instead.`
@@ -3382,7 +3382,7 @@ program
           return;
         }
 
-        const { groups, filteredOut } = groupDefinitions(targets, options.file);
+        const { groups, filteredOut } = groupDefinitions(targets, options.file, testCodeReading(projectPath));
         const ambiguous = groups.length > 1;
         const note = filteredOut
           ? `no definition of "${symbol}" matches file "${options.file}" — showing all definitions instead.`

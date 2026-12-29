@@ -37,7 +37,7 @@ import {
 import type { PendingFile } from '../sync';
 import type { Node, Edge, SearchResult, Subgraph, NodeKind, Language } from '../types';
 import { isTestFile, isTestPath, normalizeNameToken, splitAtCjkSwitches, isQueryNameToken } from '../search/query-utils';
-import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
+import { exactNameFirst, groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
 import { goPackageReaderFor } from '../graph/go-package';
 import {
   extractQueryPaths,
@@ -3791,13 +3791,13 @@ export class ToolHandler {
     const rawLimit = Number(args.limit) || 10;
     const limit = clamp(rawLimit, 1, 100);
 
-    const results = cg.searchNodes(query, {
+    const results = exactNameFirst(cg, query, cg.searchNodes(query, {
       limit,
       kinds: kind ? [kind as NodeKind] : undefined,
       // A field of an object literal with no node of its own (#3408) is a
       // match to list like any other: name, file and line.
       listedMembers: true,
-    });
+    }), limit, kind ? [kind] : undefined);
 
     if (results.length === 0) {
       return this.textResult(`No results found for "${query}"`);
@@ -3826,9 +3826,10 @@ export class ToolHandler {
    */
   private groupDefinitions(
     nodes: Node[],
-    fileFilter: string | undefined
+    fileFilter: string | undefined,
+    cg: GraphCall
   ): { groups: Node[][]; filteredOut: boolean } {
-    return groupDefinitions(nodes, fileFilter);
+    return groupDefinitions(nodes, fileFilter, this.testCodeReading(cg));
   }
 
   /** Section heading for one distinct definition in grouped output. */
@@ -3855,7 +3856,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
@@ -3953,7 +3954,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
@@ -4034,7 +4035,7 @@ export class ToolHandler {
       return this.textResult(`Symbol "${symbol}" not found in the codebase${allMatches.note}`);
     }
 
-    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter);
+    const { groups, filteredOut } = this.groupDefinitions(allMatches.nodes, fileFilter, cg);
     const answerPaths = new Set(groups.flat().map(node => node.filePath));
     const filterNote = filteredOut
       ? `\n\n> **Note:** no definition of "${symbol}" matches file "${fileFilter}" — showing all definitions instead.`
