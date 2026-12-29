@@ -330,3 +330,50 @@ Route::get('/e', fn () => 5)->middleware('role');
     expect(files.filter((e) => e.startsWith('two/') && e.includes('-> two/'))).toHaveLength(1);
   });
 });
+
+describe('Eloquent local scopes', () => {
+  it('are linked only where the model is known', async () => {
+    project.write('app/Models/Invoice.php', `<?php
+namespace App\\Models;
+
+class Invoice {
+  public function scopeDue($query) { return $query->whereNull('paid_at'); }
+  public function scopeLate($query) { $query->due(); return $query; }
+  public function refresh() { return self::due(); }
+}
+`);
+    project.write('app/Models/Customer.php', `<?php
+namespace App\\Models;
+
+class Customer {
+  public function open() { return 1; }
+}
+`);
+    project.write('app/Billing.php', `<?php
+namespace App;
+
+use App\\Models\\Invoice;
+use App\\Models\\Customer;
+
+class Billing {
+  public function a() { return Invoice::due(); }
+  public function b() { return Invoice::query()->where('x', fn ($q) => $q->x())->latest()->due()->get(); }
+  public function c(Invoice $invoice) { return $invoice->late(); }
+  public function d() { return Invoice::find(1)->customer()->due(); }
+  public function e($thing) { return $thing->due(); }
+  public function f(Customer $customer) { return $customer->due(); }
+  public function g() { return Customer::due(); }
+}
+`);
+    const calls = (await edges())
+      .filter((e) => /scope(Due|Late)$/.test(e))
+      .map((e) => e.replace(/App(\\Models)?::/g, ''));
+    expect(calls).toEqual([
+      'Billing::a -> Invoice::scopeDue',
+      'Billing::b -> Invoice::scopeDue',
+      'Billing::c -> Invoice::scopeLate',
+      'Invoice::refresh -> Invoice::scopeDue',
+      'Invoice::scopeLate -> Invoice::scopeDue',
+    ]);
+  });
+});

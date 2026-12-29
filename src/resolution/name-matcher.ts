@@ -11407,7 +11407,8 @@ function phpCallOnClass(written: string, name: string, ref: UnresolvedRef, conte
 
 /** `name` on the class qualified `qn`, its own or inherited; null when the project has no such method. */
 function phpCallOnType(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | null {
-  const method = phpTypeMethod(qn, name, context, ref.filePath)?.method;
+  // Else a local scope of an Eloquent model: `->due()` runs `scopeDue`.
+  const method = phpTypeMethod(qn, name, context, ref.filePath)?.method ?? phpScopeMethod(qn, name, ref, context);
   return method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : null;
 }
 
@@ -11427,6 +11428,83 @@ function phpGetterType(getter: string, ref: UnresolvedRef, context: ResolutionCo
   const close = open < 0 ? -1 : phpClosingParen(head, open);
   const written = close < 0 ? undefined : /^\s*:\s*\??\s*(\\?[A-Za-z_][\w\\]*)/.exec(head.slice(close + 1))?.[1];
   return written ? phpTypeQn(written, method.filePath, context) : undefined;
+}
+
+/** The local scope `$model->name()` reaches, `scopeName`, on the class qualified `qn` or one it extends or uses. */
+function phpScopeMethod(qn: string, name: string, ref: UnresolvedRef, context: ResolutionContext): Node | null {
+  return phpTypeMethod(qn, `scope${name.charAt(0).toUpperCase()}${name.slice(1)}`, context, ref.filePath)?.method ?? null;
+}
+
+/** Query-builder methods that hand back a query (or one model) of the class the chain started on. */
+const PHP_SAME_MODEL_STEP = /^(?:query|newQuery|on|when|unless|where\w*|orWhere\w*|with\w*|has|orHas|doesntHave|orDoesntHave|orderBy\w*|latest|oldest|reorder|inRandomOrder|limit|take|skip|offset|forPage|select\w*|addSelect|distinct|join\w*|leftJoin\w*|rightJoin\w*|groupBy\w*|having\w*|orHaving\w*|lockForUpdate|sharedLock|find|findOrFail|first|firstOrFail|firstOrCreate|updateOrCreate|create|sole)$/;
+
+/** The class of the PHP variable (or `this->prop`) `receiver` where the call reads it, qualified. */
+function phpVariableClass(receiver: string, ref: UnresolvedRef, context: ResolutionContext): string | null {
+  // The first parameter of a scope is a query of the model declaring it.
+  const around = nodesAroundLine(context, ref.filePath, ref.line)
+    .filter((n) => n.kind === 'method' && n.startLine <= ref.line && n.endLine >= ref.line)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+  if (around && /^scope[A-Z]/.test(around.name)) {
+    const lines = context.getFileLines?.(around.filePath) ?? [];
+    const first = /\(\s*(?:\??[\w\\]+\s+)?\$(\w+)/.exec(lines.slice(around.startLine - 1, around.startLine + 3).join('\n'))?.[1];
+    if (first === receiver) return phpEnclosingClass(ref, context)?.qualifiedName ?? null;
+  }
+  const value = /^\w+$/.test(receiver) ? phpLocalValue(receiver, ref, context) : null;
+  const written = (value === null ? undefined : phpContainerCall(value)?.written)
+    ?? inferLocalReceiverType(receiver, ref, context)
+    ?? phpModelFactoryLocalType(receiver, ref, context);
+  return written ? phpTypeQn(written, ref.filePath, context) : null;
+}
+
+/**
+ * An Eloquent local scope called on a model the code names: `Invoice::due()`,
+ * `Invoice::query()->where(…)->due()`, `$invoice->due()`, `self::due()`. Never
+ * by the method's name alone, and undefined whenever the model has no such
+ * scope or declares the method itself.
+ */
+export function matchPhpScopeCall(ref: UnresolvedRef, context: ResolutionContext): ResolvedRef | undefined {
+  const link = (method: Node | null): ResolvedRef | undefined =>
+    method ? { original: ref, targetNodeId: method.id, confidence: 0.9, resolvedBy: 'instance-method' } : undefined;
+  const declares = (qn: string, name: string): boolean => !!phpTypeMethod(qn, name, context, ref.filePath)?.method;
+  const direct = (qn: string | null | undefined, name: string): ResolvedRef | undefined =>
+    qn && !declares(qn, name) ? link(phpScopeMethod(qn, name, ref, context)) : undefined;
+
+  if (/^\w+$/.test(ref.referenceName)) {
+    return phpSelfReceiver(ref, context) === 'self' ? direct(phpEnclosingClass(ref, context)?.qualifiedName, ref.referenceName) : undefined;
+  }
+  const call = /^([\s\S]+)\.(\w+)$/.exec(ref.referenceName);
+  if (!call) return undefined;
+  const [, receiver, name] = call;
+  // `X::a(…)…`, else one name: a variable, `this->prop`, or the class of `X::name()` (recorded `X.name`).
+  const start = /^(\\?[A-Za-z_][\w\\]*)::(\w+)\(|^(this->\w+(?![\w(])|\\?[A-Za-z_][\w\\]*(?![\w(:\\]))/.exec(receiver!);
+  if (!start) return undefined;
+  const written = start[3];
+  const qn = written === undefined
+    ? phpTypeQn(start[1]!, ref.filePath, context)
+    : phpVariableClass(written, ref, context) ??
+      (/^(?:\\|[A-Z])/.test(written) ? phpTypeQn(written, ref.filePath, context) : null);
+  if (!qn) return undefined;
+  // Every step of the chain has to keep the model: a relation or a property changes it.
+  const keeps = (step: string): boolean => PHP_SAME_MODEL_STEP.test(step) || !!phpScopeMethod(qn, step, ref, context);
+  let at = start[0].length;
+  let steps = 0;
+  let open = start[3] === undefined ? at - 1 : -1;
+  let step = start[2];
+  for (;;) {
+    if (open >= 0) {
+      if (!keeps(step!)) return undefined;
+      const close = phpClosingParen(receiver!, open);
+      if (close < 0) return undefined;
+      at = close + 1;
+      steps++;
+    }
+    if (receiver!.slice(at).trim() === '') break;
+    const next = /^\s*\??->\s*(\w+)\s*\(/.exec(receiver!.slice(at));
+    if (!next) return undefined;
+    step = next[1];
+    open = at + next[0].length - 1;
+  }
+  return steps === 0 ? direct(qn, name!) : link(phpScopeMethod(qn, name!, ref, context));
 }
 
 /**
