@@ -29,7 +29,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
-import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, controlUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
@@ -186,7 +186,8 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   };
 
   const hooks = new Map<string, Array<{ target: Node; at: string }>>();
-  const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
+  const dispatches: Array<{ hook: string; source: Node; line: number; access?: string }> = [];
+  const mentions: Array<{ hook: string; source: Node; line: number }> = [];
   const listeners: Array<{ hook: string; source: Node; line: number; at: string }> = [];
 
   const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; access: Set<string> }>();
@@ -206,7 +207,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     const content = ctx.readFile(file);
     if (!content) continue;
     const appUses = appKeyUses(content, keyMethods);
-    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
+    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -291,6 +292,13 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       const source = sourceAt(php.nodes, line);
       if (source) dispatches.push({ hook, source, line });
     }
+    for (const { index, hook, access } of cronUses(safe)) {
+      const line = php.lineOf(index);
+      const source = sourceAt(php.nodes, line);
+      if (!source) continue;
+      if (access === 'schedules') dispatches.push({ hook, source, line, access });
+      else mentions.push({ hook, source, line });
+    }
   }
 
   for (const { source, target, line, key, store, access } of data.values()) {
@@ -302,12 +310,13 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     if (node) add(source, node, kind, line, { synthesizedBy: 'wp-data', event: hook, store: 'hook', access, registeredAt: at });
   };
   for (const { hook, source, line, at } of listeners) named(hook, source, 'references', line, 'listens to', at);
-  for (const { hook, source, line } of dispatches) {
-    named(hook, source, 'calls', line, 'fires');
+  for (const { hook, source, line, access = 'fires' } of dispatches) {
+    named(hook, source, 'calls', line, access);
     for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {
       add(source, target, 'calls', line, { synthesizedBy: 'wp-hook', event: hook, registeredAt: at });
     }
   }
+  for (const { hook, source, line } of mentions) named(hook, source, 'references', line, 'names');
   const ajax = new Map<string, Array<{ target: Node; at: string }>>();
   for (const [hook, handlers] of hooks) {
     const action = /^wp_ajax_(?:nopriv_)?(.+)$/.exec(hook)?.[1];

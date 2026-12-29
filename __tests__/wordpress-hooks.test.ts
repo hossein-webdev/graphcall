@@ -61,3 +61,22 @@ function demo_go() { do_action('demo_show'); }
     expect(await fx.edges('wp-hook')).toContain('demo_go -> demo_render');
   });
 });
+
+describe('WordPress cron hooks', () => {
+  const fx = wordpressFixture();
+  beforeEach(fx.setup);
+  afterEach(fx.teardown);
+
+  it('links scheduling to the callback, and lists who clears the hook', async () => {
+    // The hook and its callback share a name, which alone gets no hook node.
+    fx.write('a.php', `<?php
+function demo_digest() {}
+add_action('demo_digest', 'demo_digest');
+function demo_plan() { if (!wp_next_scheduled('demo_digest')) { wp_schedule_event(time(), 'hourly', 'demo_digest'); } }
+function demo_stop() { wp_clear_scheduled_hook('demo_digest'); }
+`);
+    expect(await fx.edges('wp-hook')).toContain('demo_plan -> demo_digest');
+    const named = await fx.edges('wp-data');
+    expect(named.filter((e) => /^demo_(plan|stop) -> demo_digest$/.test(e)).length).toBeGreaterThanOrEqual(2);
+  });
+});

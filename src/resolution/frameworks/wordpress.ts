@@ -218,7 +218,27 @@ function dataNodes(filePath: string, safe: string, now: number): Node[] {
 /** What a file must contain to be worth reading for keys. */
 export const DATA_HINT = /_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|add_(?:responsive_)?control\s*\(/;
 
-const HOOK_HINT = /add_action|add_filter|do_action|apply_filters/;
+/** WP-Cron calls that name a hook: the argument holding the name, and what the call does to it. */
+export const CRON_CALLS: Record<string, [number, 'schedules' | 'names']> = {
+  wp_schedule_event: [2, 'schedules'],
+  wp_schedule_single_event: [1, 'schedules'],
+  wp_next_scheduled: [0, 'names'],
+  wp_clear_scheduled_hook: [0, 'names'],
+  wp_unschedule_hook: [0, 'names'],
+  wp_unschedule_event: [1, 'names'],
+};
+export const CRON = callRe(Object.keys(CRON_CALLS).join('|'));
+
+/** The hook each WP-Cron call in comment-stripped `safe` names. */
+export function cronUses(safe: string): Array<{ index: number; hook: string; access: 'schedules' | 'names' }> {
+  return [...safe.matchAll(CRON)].flatMap((m) => {
+    const [position, access] = CRON_CALLS[m[0].replace(/\s*\($/, '')]!;
+    const hook = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[position]);
+    return hook ? [{ index: m.index, hook, access }] : [];
+  });
+}
+
+const HOOK_HINT = /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled/;
 
 /** Under `DATA_NODE_PREFIX`, so name matching never lands on a hook either. */
 export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${name}`;
@@ -242,6 +262,10 @@ function hookNodes(context: ResolutionContext): Node[] {
         const name = quoted(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
         if (name && !found.has(name)) found.set(name, { file, line: lineOf(m.index) });
       }
+    }
+    // A scheduled hook is fired by cron, so it gets a node like a fired one.
+    for (const { index, hook } of cronUses(safe)) {
+      if (!fired.has(hook)) fired.set(hook, { file, line: lineOf(index) });
     }
   }
   for (const name of registered.keys()) {
