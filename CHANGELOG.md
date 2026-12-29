@@ -80,7 +80,8 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
-- The prompt hook no longer adds context when a question shares only common words (such as "link", "user" or "update") with your project.
+- The prompt hook adds source only when a question names a symbol, or one symbol holds two of its uncommon words; single-word matches get a short list of names. Pasted text and session delivery notices are ignored.
+- `graphcall wp-report` now marks a public REST route whose callback checks access itself, and a route in a file nothing includes.
 - When a PHP function has no callers because its WordPress registration is commented out, `graphcall callers` and `graphcall_explore` now say so, with the file and line.
 - `graphcall callers` and `graphcall impact`, and their MCP tools, now warn when unresolved references to the same name mean the list may be incomplete (upstream #3867).
 - Live updates can resume after a database write lock clears and catch up on edits made while watching was paused.

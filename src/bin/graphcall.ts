@@ -51,9 +51,9 @@ import '../compile-cache';
 import { Command } from 'commander';
 import * as path from 'path';
 import * as fs from 'fs';
-import { createDirectory, getGraphCallDir, makeGitignoreLocalOnly, isInitialized, inspectGraphCallRemovalSchema, hasSchemalessDb, hasForeignDbFile, unsafeIndexRootReason, findNearestGraphCallRoot, planFrontload, isTaskNotification, isAgentMessage, isCrossSessionMessage, stripSystemReminders, hasStructuralKeyword, extractCodeTokens, capPromptHookInjection, graphCallDirName, DEFAULT_GRAPHCALL_DIR, WSL_GRAPHCALL_DIR } from '../directory';
+import { createDirectory, getGraphCallDir, makeGitignoreLocalOnly, isInitialized, inspectGraphCallRemovalSchema, hasSchemalessDb, hasForeignDbFile, unsafeIndexRootReason, findNearestGraphCallRoot, planFrontload, isTaskNotification, stripPastedContent, isAgentMessage, isCrossSessionMessage, stripSystemReminders, hasStructuralKeyword, extractCodeTokens, capPromptHookInjection, graphCallDirName, DEFAULT_GRAPHCALL_DIR, WSL_GRAPHCALL_DIR } from '../directory';
 import { LockUnavailableError } from '../errors';
-import { extractProseCandidates, isCommonWord, onlyCommonWordsMatch } from '../search/identifier-segments';
+import { extractProseCandidates, isCommonWord, wordsInIndex } from '../search/identifier-segments';
 import { isWslWindowsDrive } from '../sync/watch-policy';
 import { detectWorktreeIndexMismatch, worktreeMismatchWarning } from '../sync/worktree';
 import { createShimmerProgress } from '../ui/shimmer-progress';
@@ -2114,11 +2114,14 @@ program
       // The desktop app's <system-reminder> blocks are host status, not what
       // the user typed: gate, pick the project and explore on the rest
       // (#2635).
-      const prompt = stripSystemReminders(String(input.prompt || ''));
+      const whole = stripSystemReminders(String(input.prompt || ''));
       // System-injected task notifications, subagent hand-backs and messages
       // from other sessions are not user prompts, and neither is nothing:
       // exit before any project lookup or explore work (#1832, #2184, #2635).
-      if (!prompt || isTaskNotification(prompt) || isAgentMessage(prompt) || isCrossSessionMessage(prompt)) return;
+      if (!whole || isTaskNotification(whole) || isAgentMessage(whole) || isCrossSessionMessage(whole)) return;
+      // Gate and explore on what was typed, not on what was pasted.
+      const prompt = stripPastedContent(whole);
+      if (!prompt) return;
 
       // Gate telemetry: how often each tier fires vs. no-ops — counter names
       // only, NEVER prompt content (see TELEMETRY.md). This is the data that
@@ -2142,7 +2145,7 @@ program
       // merely looks like code doesn't inject spurious context.
       const keyworded = hasStructuralKeyword(prompt);
       const codeTokens = keyworded ? [] : extractCodeTokens(prompt);
-      const proseWords = keyworded ? [] : extractProseCandidates(prompt);
+      const proseWords = extractProseCandidates(prompt).filter((w) => !isCommonWord(w));
       if (!keyworded && codeTokens.length === 0 && proseWords.length === 0) { gate('noop-shape'); return; }
 
       // Decide what to inject, shaped by WHERE the index(es) are: the nearest
@@ -2181,15 +2184,26 @@ program
           // must not inject). Keyword-bearing prompts skip verification — the
           // keyword is signal enough.
           const tokenVerified = !keyworded && codeTokens.some((t) => cg.getNodesByName(t).length > 0);
-          // A keyword such as "how" opens any question. Stay silent when all the
-          // prompt shares with this index is common words, unless it names a symbol.
-          if (keyworded
-              && !extractCodeTokens(prompt).some((t) => cg.getNodesByName(t).length > 0)
-              && onlyCommonWordsMatch(prompt, (w) => cg.hasSymbolWord(w))) {
-            gate('noop-common-words');
-            return;
+          // A keyword such as "how" opens any question, and in a large index
+          // almost any word is part of some name. Full source needs a symbol the
+          // prompt names, or one name holding two of its uncommon words; a
+          // single-word match gets the short list below at most.
+          let full = tokenVerified;
+          if (keyworded) {
+            const shared = wordsInIndex(prompt, (w) => cg.hasSymbolWord(w));
+            if (extractCodeTokens(prompt).some((t) => cg.getNodesByName(t).length > 0)) full = true;
+            else if (shared.length === 0) {
+              // Nothing in common (a question in another language): the keyword
+              // decides, except where a paste was cut and little may be left.
+              full = prompt === whole;
+              if (!full) { gate('noop-unverified'); return; }
+            } else {
+              // Three letters and up, so that "fee" or "api" counts beside another.
+              const uncommon = [...new Set(shared.filter((w) => !isCommonWord(w)))];
+              full = cg.getSegmentMatches(uncommon).some((m) => m.matchedWords.length >= 2);
+            }
           }
-          if (keyworded || tokenVerified) {
+          if (full) {
             const exploreHere = async (): Promise<string> => {
               const { ToolHandler } = await import('../mcp/tools');
               const result = await new ToolHandler(cg).execute('graphcall_explore', { query: prompt });
@@ -2244,7 +2258,7 @@ program
           // vocab from polluting the noop-unverified recall signal.
           const vocabReady = await cg.healSegmentVocabIfEmpty().catch(() => false);
           if (!vocabReady) { gate('noop-vocab-empty'); return; }
-          const related = cg.getSegmentMatches(proseWords).filter((m) => m.matchedWords.some((w) => !isCommonWord(w)));
+          const related = cg.getSegmentMatches(proseWords);
           if (related.length === 0) { gate('noop-unverified'); return; }
           const lines = related
             .map((m) => `  - ${m.name} (${m.kind} — ${m.filePath}:${m.startLine})`)
@@ -3641,7 +3655,11 @@ program
         section('Possibly unused functions and methods', report.unreferenced);
         section('Your hooks registered but never fired here', report.unfiredHooks);
         section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
-        section('REST routes open to anyone', report.openRoutes, (row) => row.reason);
+        section('REST routes open to anyone', report.openRoutes, (row) => [
+          row.reason,
+          ...(row.checksAccess ? ['public route, but the callback appears to check access'] : []),
+          ...(row.notIncluded ? ['no include of this file found'] : []),
+        ].join('; '));
         const { dynamicDispatches, unreadableRoutes, unreachableFiles } = report.notChecked;
         console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found, so no hooks are listed'}`));
         console.log(chalk.dim(`Not checked: ${dynamicDispatches} hook calls named at run time, ${unreadableRoutes} REST routes with options built at run time, ${unreachableFiles} unreferenced symbols in files nothing links to.`));

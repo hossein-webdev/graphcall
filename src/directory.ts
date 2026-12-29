@@ -1390,7 +1390,17 @@ export function isAgentMessage(prompt: string): boolean {
  * skipped.
  */
 export function isCrossSessionMessage(prompt: string): boolean {
-  return /^\s*<cross-session-message(?:\s[^>]*)?>[\s\S]*<\/cross-session-message>\s*$/.test(prompt);
+  return /^\s*<cross-session-message(?:\s[^>]*)?>[\s\S]*<\/cross-session-message>\s*$/.test(prompt)
+    // The host's note on what became of a message this session sent.
+    || /^\s*\[Cross-session [a-z ]*notice\]/i.test(prompt);
+}
+
+/**
+ * The prompt without what the user pasted into it: a pasted log or status report
+ * is full of words that are not the question.
+ */
+export function stripPastedContent(prompt: string): string {
+  return prompt.replace(/<pasted_content(?:\s[^<>]*)?>[\s\S]*?<\/pasted_content(?:\s[^<>]*)?>/g, ' ').trim();
 }
 
 const SYSTEM_REMINDER_CLOSE = '</system-reminder>';

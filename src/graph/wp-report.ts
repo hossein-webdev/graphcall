@@ -27,7 +27,13 @@ export interface WpReport {
   unfiredHooks: WpFinding[];
   /** `do_action` of the project's own hook with no listener in the project. */
   unheardHooks: WpFinding[];
-  openRoutes: Array<WpFinding & { reason: 'no permission_callback' | '__return_true' }>;
+  openRoutes: Array<WpFinding & {
+    reason: 'no permission_callback' | '__return_true';
+    /** The callback itself checks a token, nonce or capability. */
+    checksAccess: boolean;
+    /** No file of the project writes this file's name, so it may never be loaded. */
+    notIncluded: boolean;
+  }>;
   /** The prefixes a hook name must start with to count as the project's own. */
   ownPrefixes: string[];
   notChecked: {
@@ -51,6 +57,34 @@ const CORE_SUFFIX = /_(?:row_actions|add_form|pre_add_form|add_form_fields|edit_
 
 /** A file WordPress runs: it registers something, or guards against being opened directly. */
 const RUN_BY_WORDPRESS = /\b(?:add_action|add_filter|add_shortcode|register_rest_route|register_\w+_hook)\s*\(|\bABSPATH\b/;
+
+/** A check a callback can make on its own when its route is public. */
+const ACCESS_CHECK = /\b(?:hash_equals|wp_verify_nonce|check_ajax_referer|current_user_can)\s*\(/;
+
+/** Files WordPress loads by their name. */
+const LOADED_BY_NAME = /(?:^|\/)(?:functions|uninstall)\.php$/;
+
+/** Whether the function or method a REST `callback` names, or the closure it is, checks access. */
+function checksAccess(cg: GraphCall, sources: ReadonlyMap<string, string>, callback: string, file: string): boolean {
+  if (/^(?:static\s+)?(?:function|fn)\b/.test(callback)) return ACCESS_CHECK.test(callback);
+  const name = /(\w+)['"]\s*(?:,\s*)?[\])]?$/.exec(callback)?.[1];
+  if (!name) return false;
+  const found = cg.getNodesByName(name).filter((n) => n.kind === 'function' || n.kind === 'method');
+  const here = found.filter((n) => n.filePath === file);
+  return (here.length ? here : found).some((n) =>
+    ACCESS_CHECK.test((sources.get(n.filePath) ?? '').split('\n').slice(n.startLine - 1, n.endLine).join('\n')));
+}
+
+/** Whether nothing shows that `file` is ever loaded. */
+function isNotIncluded(root: string, sources: ReadonlyMap<string, string>, file: string): boolean {
+  if (LOADED_BY_NAME.test(file)) return false;
+  const base = file.slice(file.lastIndexOf('/') + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const written = new RegExp(`['"/]${base}['"]`);
+  if ([...sources].some(([other, source]) => other !== file && written.test(source))) return false;
+  const absolute = lexicalPathWithinRoot(root, file);
+  // A plugin's main file is loaded for its header.
+  return !!absolute && !/^[ \t/*#@]*Plugin Name:/mi.test(fs.readFileSync(absolute, 'utf8'));
+}
 
 /** Calls whose hook-name argument does not fire the hook. */
 const MENTIONS = callRe('add_action|add_filter|remove_action|remove_filter|has_action|has_filter|did_action|doing_action');
@@ -134,7 +168,16 @@ export function buildWpReport(cg: GraphCall): WpReport {
       const permission = values?.get('permission_callback');
       const reason = permission === undefined ? 'no permission_callback' : /^['"]__return_true['"]$/.test(permission) ? '__return_true' : null;
       if (!values) unreadableRoutes++;
-      else if (reason) openRoutes.push({ name: `${literal(namespace) ?? namespace} ${literal(route) ?? route}`, file, line, reason });
+      else if (reason) {
+        openRoutes.push({
+          name: `${literal(namespace) ?? namespace} ${literal(route) ?? route}`,
+          file,
+          line,
+          reason,
+          checksAccess: checksAccess(cg, all, values.get('callback')!, file),
+          notIncluded: isNotIncluded(root, all, file),
+        });
+      }
     }
   }
 

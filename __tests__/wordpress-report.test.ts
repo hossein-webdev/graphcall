@@ -65,4 +65,33 @@ add_action('rest_api_init', 'demo_routes');
     cg.close();
     expect(report.unreferenced.map((f) => f.name)).toEqual(['demo_forgotten']);
   });
+
+  it('says when a public route checks access itself, or its file is never included', async () => {
+    fx.write('demo.php', `<?php
+/* Plugin Name: Demo */
+require_once DEMO_DIR . 'routes.php';
+`);
+    fx.write('routes.php', `<?php
+function demo_hook_in($request) {
+    if (!hash_equals(DEMO_TOKEN, $request->get_header('x-demo'))) { return new WP_Error('no', 'no', ['status' => 403]); }
+}
+function demo_open() {}
+add_action('rest_api_init', function () {
+    register_rest_route('demo/v1', '/token', ['callback' => 'demo_hook_in', 'permission_callback' => '__return_true']);
+    register_rest_route('demo/v1', '/open', ['callback' => 'demo_open', 'permission_callback' => '__return_true']);
+});
+`);
+    fx.write('old.php', `<?php
+register_rest_route('demo/v1', '/old', ['callback' => function () {}, 'permission_callback' => '__return_true']);
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const report = buildWpReport(cg);
+    cg.close();
+    expect(report.openRoutes.map((r) => [r.name, r.checksAccess, r.notIncluded])).toEqual([
+      ['demo/v1 /old', false, true],
+      ['demo/v1 /token', true, false],
+      ['demo/v1 /open', false, false],
+    ]);
+  });
 });
