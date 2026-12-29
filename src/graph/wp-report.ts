@@ -6,11 +6,11 @@
 import fs from 'fs';
 import type GraphCall from '../index';
 import { isTestFile } from '../search/query-utils';
-import { restEndpoints } from '../resolution/frameworks/wordpress';
+import { DISPATCH, PHP_FILE, REGISTER, callRe, restEndpoints } from '../resolution/frameworks/wordpress';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 import { argumentsAt } from '../resolution/tier-synthesizer';
 import { makeLineAt } from '../resolution/synth-utils';
-import { DISPATCH, PHP_FILE, REGISTER, callRe, literal } from '../resolution/wordpress-synthesizer';
+import { literal } from '../resolution/wordpress-synthesizer';
 import { lexicalPathWithinRoot } from '../utils';
 import { buildDeadCodeReport, isVendoredPath } from './dead-code';
 
