@@ -3921,7 +3921,10 @@ export class QueryBuilder {
     excludeKinds: readonly string[],
     limit: number,
   ): { refs: UnresolvedReference[]; total: number } {
-    if (!tail) return { refs: [], total: 0 };
+    // An index an older release built records no failures to count.
+    if (!tail || !this.hasSchema('unresolved_refs', 'status') || !this.hasSchema('unresolved_refs', 'name_tail')) {
+      return { refs: [], total: 0 };
+    }
     const kindFilter = excludeKinds.length > 0
       ? ` AND reference_kind NOT IN (${excludeKinds.map(() => '?').join(',')})`
       : '';
