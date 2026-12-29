@@ -21,6 +21,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - Elementor widgets are followed: registering a widget links to its `register_controls` and `render` methods, and `graphcall callers` on a control ID shows the methods that add it and read its setting.
 - WordPress hook names are now searchable: `graphcall callers acme_panel_tabs` or `graphcall explore` lists the code that fires the hook and everything registered on it, including closures and arrow functions. Run `graphcall index` to pick this up.
 - A PHP method reached through a name finished at run time, such as `$this->{'do' . $name}()`, is no longer listed as unused.
+- PHP magic methods such as `__call`, `__callStatic` and `__get` are no longer listed as unused.
 - `graphcall wp-report <folder>` inside an indexed project now lists only what is under that folder, and says so, instead of silently reporting everything.
 - In a repository that also holds another app, such as Laravel, `graphcall wp-report` now looks only at your WordPress plugins and themes, so the other app's files are no longer listed or read as your hook prefixes.
 - `graphcall wp-report` now accepts a two-letter hook prefix that many of your functions share, takes `--prefix` to name yours, and says the hook checks were skipped when it finds none instead of listing zero.

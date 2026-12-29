@@ -37,4 +37,18 @@ class Acme_Other {
 `);
     expect(await unused()).toEqual(['acmeForgotten', 'doNothing']);
   });
+
+  it('does not list magic methods', async () => {
+    fx.write('magic.php', `<?php
+class Acme_Magic {
+    public function __call($n, $a) {}
+    public static function __callStatic($n, $a) {}
+    public function __get($n) {}
+    public function __invoke() {}
+    public function acmeForgotten() {}
+}
+new Acme_Magic();
+`);
+    expect(await unused()).toEqual(['acmeForgotten']);
+  });
 });

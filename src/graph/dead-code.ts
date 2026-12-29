@@ -531,7 +531,8 @@ export function buildDeadCodeReport(cg: GraphCall, query: DeadCodeQuery = {}): D
       excluded.declarations += 1;
       continue;
     }
-    if (isImplicitEntryName(node.name)) {
+    // PHP keeps every `__` method name for itself: `__call`, `__get`, `__invoke`.
+    if (isImplicitEntryName(node.name) || (node.language === 'php' && node.kind === 'method' && node.name.startsWith('__'))) {
       excluded.implicit += 1;
       continue;
     }
