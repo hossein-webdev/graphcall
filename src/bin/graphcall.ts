@@ -3038,6 +3038,11 @@ for (const direction of ['callers', 'callees'] as const) {
             ...collected.flatMap(({ nodes }) => nodes.slice(0, limit).map((node) => node.filePath)),
           ]);
           warnChangedOnDisk(changedOnDisk, options.json);
+          let incomplete: { unresolvedReferences: number; message: string } | undefined;
+          if (direction === 'callers') {
+            const { unresolvedWarning } = await import('../graph/unresolved-warning');
+            incomplete = unresolvedWarning(cg, groups.flat());
+          }
           if (options.json) {
             const definitions = collected.map(({ group, nodes, edges, recursive }) => {
               const limited = nodes.slice(0, limit);
@@ -3072,6 +3077,7 @@ for (const direction of ['callers', 'callees'] as const) {
               total,
               limit,
               truncated: total > limit,
+              ...(incomplete ? { incomplete } : {}),
             }, null, 2));
           } else {
             if (note) warn(note);
@@ -3103,6 +3109,7 @@ for (const direction of ['callers', 'callees'] as const) {
               }
               if (truncated) console.log(chalk.dim(`Showing ${limited.length} of ${total}; pass --limit to widen.`));
             }
+            if (incomplete) warn(incomplete.message);
           }
         } finally {
           cg.destroy();
@@ -3166,6 +3173,8 @@ program
           ...collected.flatMap(({ nodes }) => [...nodes.values()].map((node) => node.filePath)),
         ]);
         warnChangedOnDisk(changedOnDisk, options.json);
+        const { unresolvedWarning } = await import('../graph/unresolved-warning');
+        const incomplete = unresolvedWarning(cg, groups.flat());
 
         if (options.json) {
           const unionNodes = new Map<string, Node>();
@@ -3197,6 +3206,7 @@ program
             edgeCount: unionEdges.size,
             ...(truncated ? { truncated } : {}),
             affected: [...unionNodes.values()].map(cliNode),
+            ...(incomplete ? { incomplete } : {}),
           }, null, 2));
         } else {
           if (note) warn(note);
@@ -3226,6 +3236,7 @@ program
             }
           }
           if (truncated) warn('Result truncated at the safety limit. Narrow it with --file or a smaller --depth.');
+          if (incomplete) warn(incomplete.message);
         }
       } finally {
         cg.destroy();

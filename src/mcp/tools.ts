@@ -57,6 +57,7 @@ import { findDynamicBoundaries, type BoundarySite } from '../graph/dynamic-bound
 import { countImplementers } from '../graph/type-hierarchy';
 import { testCodeReading } from '../graph/test-code';
 import { describeSynthesizedHop } from '../graph/synthesized-hop';
+import { unresolvedWarning } from '../graph/unresolved-warning';
 import { callSiteLines, formatCallSiteLines, nonTestFirst } from '../graph/call-sites';
 import { DEFAULT_IMPACT_MAX_EDGES, DEFAULT_IMPACT_MAX_NODES, type CallSiteRow } from '../graph/traversal';
 import { isCopybookInclude, MAX_COPYBOOK_INCLUDES, type NamedCopybook } from '../graph/cobol-copybooks';
@@ -3754,12 +3755,15 @@ export class ToolHandler {
       const locations = new Map(callers.map((n) => [n.id, this.callSiteLocation(n, sites.get(n.id) ?? [])]));
       return { callers: nonTestFirst(callers, isTest), labels, locations, recursive };
     };
+    // Appended after truncation, so a long list never cuts it off.
+    const warning = unresolvedWarning(cg, groups.flat());
+    const incomplete = warning ? `\n\n> **Warning:** ${warning.message}` : '';
 
     // Single definition (or same-file overloads): the familiar flat list.
     if (groups.length === 1) {
       const { callers, labels, locations, recursive } = collect(groups[0]!);
       if (callers.length === 0) {
-        return this.answerResult(cg, `No callers found for "${symbol}"${allMatches.note}${filterNote}`, answerPaths);
+        return this.answerResult(cg, `No callers found for "${symbol}"${allMatches.note}${filterNote}${incomplete}`, answerPaths);
       }
       // A successful `file` narrowing makes the multi-symbol aggregation note
       // stale — suppress it.
@@ -3768,7 +3772,7 @@ export class ToolHandler {
       // no marker reads as the complete set, and an agent under-counts from it.
       const cut = pageNote('callers', callers.length, offset, limit);
       const formatted = this.formatNodeList(callers.slice(offset, offset + limit), `Callers of ${symbol}`, labels, locations, recursive) + cut + note + filterNote;
-      return this.answerResult(cg, this.truncateOutput(formatted), answerPaths);
+      return this.answerResult(cg, this.truncateOutput(formatted) + incomplete, answerPaths);
     }
 
     // Multiple DISTINCT definitions (#764): one section per definition so an
@@ -3792,7 +3796,7 @@ export class ToolHandler {
         lines.push(`- … +${callers.length - offset - limit} more (pass \`limit\` to widen, or \`offset: ${offset + limit}\` for the next page)`);
       }
     }
-    return this.answerResult(cg, this.truncateOutput(lines.join('\n') + filterNote), answerPaths);
+    return this.answerResult(cg, this.truncateOutput(lines.join('\n') + filterNote) + incomplete, answerPaths);
   }
 
   /**
@@ -3933,11 +3937,13 @@ export class ToolHandler {
       }
       return { nodes: mergedNodes, edges: mergedEdges, roots: defNodes.map((n) => n.id), truncated };
     };
+    const warning = unresolvedWarning(cg, groups.flat());
+    const incomplete = warning ? `\n\n> **Warning:** ${warning.message}` : '';
 
     // Single definition (or same-file overloads): the familiar merged report.
     if (groups.length === 1) {
       const formatted = this.formatImpact(symbol, impactOf(groups[0]!)) + (fileFilter && !filteredOut ? "" : allMatches.note) + filterNote;
-      return this.answerResult(cg, this.truncateOutput(formatted), answerPaths);
+      return this.answerResult(cg, this.truncateOutput(formatted) + incomplete, answerPaths);
     }
 
     // Multiple DISTINCT definitions (#764): a blast radius PER definition —
@@ -3954,7 +3960,7 @@ export class ToolHandler {
         this.formatImpact(`${head.qualifiedName} (${head.filePath}${line})`, impactOf(group))
       );
     }
-    return this.answerResult(cg, this.truncateOutput(sections.join('\n') + filterNote), answerPaths);
+    return this.answerResult(cg, this.truncateOutput(sections.join('\n') + filterNote) + incomplete, answerPaths);
   }
 
   /**
