@@ -60,7 +60,7 @@ import { detectFrameworks, getAllFrameworkResolvers, getResolvingFrameworks } fr
 import { DATA_NODE_PREFIX } from './frameworks/wordpress';
 import { clearDeclaredDependencies } from './frameworks/package-deps';
 import { synthesizeCallbackEdges } from './callback-synthesizer';
-import { loadWebRoot, PROJECT_CONFIG_FILENAME } from '../project-config';
+import { loadWebRoot, isProjectConfigFile, PROJECT_CONFIG_FILENAME, LEGACY_CONFIG_FILENAME } from '../project-config';
 import { folderOf, inferPhpWebRoots, phpWebRootSnapshot, phpWebRootsMoved } from './php-web-root';
 import { PHP_DOCUMENT_ROOT } from '../extraction/languages/php';
 import { createYielder, type MaybeYield } from './cooperative-yield';
@@ -313,7 +313,7 @@ const CPP_BUILT_INS = new Set([
  * The module-config files at the project root a resolver reads, present or not
  * (#2977): `graphcall.json` for its PHP `webRoot` (#3298).
  */
-const MODULE_CONFIG_ROOT_FILES = ['tsconfig.json', 'jsconfig.json', 'tsconfig.base.json', 'go.mod', 'Cargo.toml', ...CPP_COMPILE_DB_FILES, PROJECT_CONFIG_FILENAME] as const;
+const MODULE_CONFIG_ROOT_FILES = ['tsconfig.json', 'jsconfig.json', 'tsconfig.base.json', 'go.mod', 'Cargo.toml', ...CPP_COMPILE_DB_FILES, PROJECT_CONFIG_FILENAME, LEGACY_CONFIG_FILENAME] as const;
 
 /**
  * Project-relative config path → `<digest>@<stamp>`: a digest of what
@@ -378,7 +378,7 @@ function moduleConfigDigest(abs: string, projectRoot: string): string {
   // include of `$_SERVER['DOCUMENT_ROOT'] . '/x.php'` (#3298). One that sets
   // none reads as no file, so writing one to `exclude` a folder, or a snapshot
   // from before it counted, re-opens nothing.
-  if (file === PROJECT_CONFIG_FILENAME) {
+  if (isProjectConfigFile(file)) {
     const webRoot = loadWebRoot(path.dirname(abs));
     return webRoot === null ? 'absent' : createHash('sha256').update(`webRoot=${webRoot}`).digest('hex').slice(0, 16);
   }
@@ -445,7 +445,7 @@ export function moduleConfigLanguages(changed: readonly string[]): Set<Language>
   const languages = new Set<Language>();
   for (const rel of changed) {
     if (/(?:^|\/)go\.mod$/.test(rel)) languages.add('go');
-    else if (rel === PROJECT_CONFIG_FILENAME) languages.add('php');
+    else if (isProjectConfigFile(rel)) languages.add('php');
     else if (/(?:^|\/)Cargo\.toml$/.test(rel)) languages.add('rust');
     else if (/(?:^|\/)compile_commands\.json$/.test(rel)) for (const language of ['c', 'cpp'] as const) languages.add(language);
     else for (const language of ESM_IMPORT_LANGUAGES) languages.add(language);

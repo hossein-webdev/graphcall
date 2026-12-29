@@ -31,6 +31,20 @@ import { readRegularFileSync, writeRegularFileSync } from './file-limits';
 
 /** Filename of the project-scoped config, resolved relative to the project root. */
 export const PROJECT_CONFIG_FILENAME = 'graphcall.json';
+/** The original project's name for the file, read when there is no graphcall.json. */
+export const LEGACY_CONFIG_FILENAME = 'codegraph.json';
+
+/** Whether a project-relative path is a config file this module reads. */
+export function isProjectConfigFile(rel: string): boolean {
+  return rel === PROJECT_CONFIG_FILENAME || rel === LEGACY_CONFIG_FILENAME;
+}
+
+function configFile(rootDir: string): string {
+  const own = path.join(rootDir, PROJECT_CONFIG_FILENAME);
+  if (fs.existsSync(own)) return own;
+  const legacy = path.join(rootDir, LEGACY_CONFIG_FILENAME);
+  return fs.existsSync(legacy) ? legacy : own;
+}
 
 export interface ProjectConfig {
   /** Map of custom file extension (`.foo`) to a supported language id. */
@@ -123,6 +137,7 @@ interface ParsedConfig {
 }
 
 interface CacheEntry {
+  file: string;
   mtimeMs: number;
   config: ParsedConfig;
 }
@@ -396,7 +411,7 @@ function extractInclude(parsed: object, file: string): string[] {
  * read/parse) while a single config file is in force, shared across every field.
  */
 function loadParsedConfig(rootDir: string): ParsedConfig {
-  const file = path.join(rootDir, PROJECT_CONFIG_FILENAME);
+  const file = configFile(rootDir);
 
   let mtimeMs: number;
   try {
@@ -408,10 +423,10 @@ function loadParsedConfig(rootDir: string): ParsedConfig {
   }
 
   const entry = cache.get(rootDir);
-  if (entry && entry.mtimeMs === mtimeMs) return entry.config;
+  if (entry && entry.mtimeMs === mtimeMs && entry.file === file) return entry.config;
 
   const config = parseConfig(file);
-  cache.set(rootDir, { mtimeMs, config });
+  cache.set(rootDir, { file, mtimeMs, config });
   return config;
 }
 
@@ -514,7 +529,7 @@ export function addIncludeIgnoredPatterns(rootDir: string, patterns: string[]): 
   let config: Record<string, unknown> = {};
   let raw: string | null = null;
   try {
-    raw = readRegularFileSync(file, 'utf-8');
+    raw = readRegularFileSync(configFile(rootDir), 'utf-8');
   } catch {
     raw = null; // missing file — create a fresh one below
   }

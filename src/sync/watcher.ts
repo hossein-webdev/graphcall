@@ -36,7 +36,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isSourceFile, buildScopeIgnore, type ScopeIgnore } from '../extraction';
-import { loadExtensionOverrides, PROJECT_CONFIG_FILENAME } from '../project-config';
+import { loadExtensionOverrides, isProjectConfigFile } from '../project-config';
 import { LockUnavailableError, logDebug, logWarn } from '../errors';
 import { escapesRoot, normalizePath } from '../utils';
 import { isGraphCallDataDir } from '../directory';
@@ -668,7 +668,7 @@ export class FileWatcher {
     // The two root files the scope matcher is derived from are handled BEFORE
     // the matcher is consulted: a user `exclude` pattern that happens to cover
     // them (`*.json`, `.*`) must not be able to hide their own edits (#1590).
-    if (rel === PROJECT_CONFIG_FILENAME || rel === '.gitignore') {
+    if (isProjectConfigFile(rel) || rel === '.gitignore') {
       this.refreshScope(rel);
       return;
     }
