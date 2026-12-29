@@ -38,7 +38,7 @@ const METHODS: Record<string, string> = {
 };
 
 /** The elements of the array written at the start of `text`; null when it is not one. */
-function elements(text: string): string[] | null {
+export function elements(text: string): string[] | null {
   const head = /^(?:array\s*)?[[(]/.exec(text);
   if (!head) return null;
   const open = head[0].length - 1;
@@ -62,7 +62,7 @@ function elements(text: string): string[] | null {
 }
 
 /** A quoted string with nothing interpolated, as written between its quotes. */
-const quoted = (arg: string | undefined): string | null => {
+export const quoted = (arg: string | undefined): string | null => {
   const m = /^(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\$]|\$(?![\w{]))*)")$/.exec(arg ?? '');
   return m ? (m[1] ?? m[2]!) : null;
 };

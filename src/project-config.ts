@@ -95,6 +95,19 @@ export interface ProjectConfig {
    * file wherever two folders hold one of the same name.
    */
   webRoot?: string;
+  /**
+   * The project's own key readers and writers, beside Laravel's `config`, `env`
+   * and `Cache`: `{ "read": ["SettingsService::get"], "write": ["set_setting"] }`.
+   * A literal first argument of one is a key `graphcall callers` can list.
+   */
+  keyMethods?: { read?: string[]; write?: string[] };
+}
+
+/** One `keyMethods` entry; `cls` is the class's short name, null for a function. */
+export interface KeyMethod {
+  cls: string | null;
+  method: string;
+  access: 'reads' | 'writes';
 }
 
 /** Parsed, validated view of a project's `graphcall.json`. */
@@ -106,6 +119,7 @@ interface ParsedConfig {
   include: string[];
   /** Project-root-relative, `/`-separated, no trailing `/`; '' is the project root. Null when unset or invalid. */
   webRoot: string | null;
+  keyMethods: KeyMethod[];
 }
 
 interface CacheEntry {
@@ -130,6 +144,7 @@ const EMPTY_CONFIG: ParsedConfig = Object.freeze({
   include: Object.freeze([]) as unknown as string[],
   deprioritize: Object.freeze([]) as unknown as string[],
   webRoot: null,
+  keyMethods: Object.freeze([]) as unknown as KeyMethod[],
 });
 
 /**
@@ -184,7 +199,9 @@ function parseConfig(file: string): ParsedConfig {
   const include = extractInclude(parsed, file);
   const deprioritize = extractPatternList(parsed, file, 'deprioritize');
   const webRoot = extractWebRoot(parsed, file);
+  const keyMethods = extractKeyMethods(parsed, file);
   if (
+    keyMethods.length === 0 &&
     extensions === EMPTY_EXTENSIONS &&
     includeIgnored.length === 0 &&
     exclude.length === 0 &&
@@ -194,7 +211,26 @@ function parseConfig(file: string): ParsedConfig {
   ) {
     return EMPTY_CONFIG;
   }
-  return { extensions, includeIgnored, exclude, include, deprioritize, webRoot };
+  return { extensions, includeIgnored, exclude, include, deprioritize, webRoot, keyMethods };
+}
+
+/** Validate `keyMethods`: `Class::method` or function names under `read` / `write`; others warn and are skipped. */
+function extractKeyMethods(parsed: object, file: string): KeyMethod[] {
+  const raw: unknown = (parsed as ProjectConfig).keyMethods;
+  if (raw === undefined) return [];
+  const lists = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: KeyMethod[] = [];
+  for (const [list, access] of [['read', 'reads'], ['write', 'writes']] as const) {
+    for (const entry of Array.isArray(lists[list]) ? (lists[list] as unknown[]) : []) {
+      const m = typeof entry === 'string' ? /^(?:\\?(?:\w+\\)*(\w+)::)?(\w+)$/.exec(entry.trim()) : null;
+      if (m) out.push({ cls: m[1] ?? null, method: m[2]!, access });
+      else logWarn(`Ignoring a "keyMethods" entry in ${PROJECT_CONFIG_FILENAME}: write "Class::method" or a function name`, { file });
+    }
+  }
+  if (out.length === 0) {
+    logWarn(`Ignoring "keyMethods" in ${PROJECT_CONFIG_FILENAME}: it must be { "read": [...], "write": [...] }`, { file });
+  }
+  return out;
 }
 
 /**
@@ -448,6 +484,11 @@ export function loadIncludePatterns(rootDir: string): string[] {
  */
 export function loadWebRoot(rootDir: string): string | null {
   return loadParsedConfig(rootDir).webRoot;
+}
+
+/** The project's `keyMethods`, mtime-cached; empty when `graphcall.json` names none. */
+export function loadKeyMethods(rootDir: string): KeyMethod[] {
+  return loadParsedConfig(rootDir).keyMethods;
 }
 
 /** Test/maintenance hook: forget cached config (e.g. after rewriting it in a test). */

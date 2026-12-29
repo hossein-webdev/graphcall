@@ -17,6 +17,7 @@
 import type GraphCall from '../index';
 import type { Edge, Node, NodeKind } from '../types';
 import { isQueryNameToken, isTestPath } from '../search/query-utils';
+import { isConfigLeafNode } from '../utils';
 import { findAllSymbols } from '../graph/named-symbol-flow';
 import {
   collectReferenceSites,
@@ -446,7 +447,12 @@ function renderDefinition(
   // The definition's source.
   const lines = ctx.readLines(def.filePath)!;
   out.push(`**\`${def.filePath}\`** — \`${def.name}\`, line${end > def.startLine ? 's' : ''} ${span}`, '');
-  const body = definitionSource(ctx, def, lines, bodyChars, caps.members);
+  // SECURITY (#383): a config key's line, and the lines that use it, carry
+  // values (`key = secret`, `env('X', 'sk_…')`): places are listed, text is not.
+  const bare = isConfigLeafNode(def);
+  const body = bare
+    ? { text: def.signature ?? def.name, note: null, cut: false, shownFrom: 1, shownTo: 0 }
+    : definitionSource(ctx, def, lines, bodyChars, caps.members);
   out.push('```' + (def.language || ''), body.text, '```');
   if (body.note) out.push(body.note);
   out.push('');
@@ -468,7 +474,7 @@ function renderDefinition(
     out.push(`**${RELATION_TITLE[relation]}** (${plural(total, 'site')}, ${plural(groupFiles, 'file')})`);
     for (const site of group) {
       files.add(site.filePath);
-      out.push(`- ${siteLine(ctx, site)}${redefinedNote(cg, site, memberNames)}`);
+      out.push(`- ${siteLine(ctx, site, bare)}${redefinedNote(cg, site, memberNames)}`);
       if (holders < caps.holders && site.owner && HOLDER_KINDS.has(site.owner.kind) && site.owner.id !== def.id) {
         const next = holderLine(ctx, memo, site.owner, caps.holderSites, files);
         if (next) { out.push(`  - ${next}`); holders++; }
@@ -582,10 +588,10 @@ function redefinedNote(cg: GraphCall, site: ReferenceSite, memberNames: Readonly
 }
 
 /** `ModelAdmin._changeform_view` — `options.py:2070`: `if to_field and not …` */
-function siteLine(ctx: OneSymbolContext, site: ReferenceSite): string {
+function siteLine(ctx: OneSymbolContext, site: ReferenceSite, bare = false): string {
   const where = `\`${site.filePath}${site.line > 0 ? `:${site.line}` : site.owner ? `:${site.owner.startLine}` : ''}\``;
   const who = site.owner ? `\`${displayName(site.owner)}\` — ` : '';
-  const text = site.line > 0 ? siteText(ctx.readLines(site.filePath), site.line) : null;
+  const text = !bare && site.line > 0 ? siteText(ctx.readLines(site.filePath), site.line) : null;
   const synth = site.edge ? ctx.synthNote(site.edge) : null;
   return `${who}${where}${text ? `: ${inlineCode(text)}` : ''}${synth ? ` [${synth}]` : ''}`;
 }

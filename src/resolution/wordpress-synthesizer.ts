@@ -14,6 +14,7 @@
  *  - `wp-data`: a function that reads or writes an option, meta or transient
  *    key → the key, with `access`. An Elementor control is such a key: the
  *    method adding it `defines` it, a method reading the setting `reads` it.
+ *    A Laravel config, env or cache key is one too (frameworks/laravel-keys.ts).
  *  - `wp-widget`: `->register(new X())` → X's `register_controls` and `render`.
  *
  * Only a literal name pairs; a name built at run time links nothing.
@@ -26,6 +27,9 @@ import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './tier-synthesizer';
 import { DATA_HINT, controlUses, dataNodeId, dataUses, restRoutes, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
+import { loadKeyMethods } from '../project-config';
+import { APP_KEY_PREFIX } from '../utils';
+import { appKeyId, appKeyUses } from './frameworks/laravel-keys';
 
 export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 /** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
@@ -188,13 +192,16 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     data.get(pair)!.access.add(access);
   };
 
+  const keyMethods = loadKeyMethods(ctx.getProjectRoot());
   let scanned = 0;
   let files: ReadonlySet<string> | undefined;
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
     if (!PHP_FILE.test(file)) continue;
     const content = ctx.readFile(file);
-    if (!content || !(/add_action|add_filter|do_action|apply_filters|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
+    if (!content) continue;
+    const appUses = appKeyUses(content, keyMethods);
+    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -210,6 +217,13 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     for (const { line, store, key, access } of [...dataUses(safe), ...controlUses(safe)]) {
       const source = sourceAt(php.nodes, line);
       const target = php.nodes.find((n) => n.id === dataNodeId(file, store, key));
+      if (source && target) use(source, target, line, key, store, access);
+    }
+    // One lookup per use: a config file names hundreds of keys.
+    const byId = appUses.length ? new Map(php.nodes.map((n) => [n.id, n])) : null;
+    for (const { line, store, key, access } of appUses) {
+      const source = sourceAt(php.nodes, line);
+      const target = byId!.get(appKeyId(file, store, key));
       if (source && target) use(source, target, line, key, store, access);
     }
     if (safe.includes('get_settings')) {
@@ -272,7 +286,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   }
 
   for (const { source, target, line, key, store, access } of data.values()) {
-    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access: [...access].sort().join(' and ') });
+    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access: [...access].sort().join(' and '), ...(target.id.startsWith(APP_KEY_PREFIX) ? { app: true } : {}) });
   }
 
   for (const { hook, source, line } of dispatches) {
