@@ -66,7 +66,7 @@ describe('Laravel keys', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const keys = () => cg.getNodesByKind('constant').filter((n) => n.id.startsWith('wp-data:'));
+  const keys = () => cg.getNodesByKind('constant').filter((n) => n.id.startsWith('constant:wp-data:'));
   const access = (key: string): string[] =>
     keys()
       .filter((n) => n.name === key)

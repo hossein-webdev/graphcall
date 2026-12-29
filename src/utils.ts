@@ -88,9 +88,9 @@ export function isConfigLeafNode(node: { kind: string; language?: string; id?: s
 /**
  * Ids of the Laravel key nodes (frameworks/laravel-keys.ts). Their line can
  * carry a default or a written value (`env('X', 'sk_…')`), so they are config
- * leaves too. Under `wp-data:`, so name matching never lands on one.
+ * leaves too. Under `constant:wp-data:` (an id starts with its kind), so name matching never lands on one.
  */
-export const APP_KEY_PREFIX = 'wp-data:app:';
+export const APP_KEY_PREFIX = 'constant:wp-data:app:';
 
 /**
  * Whether `child` is `parent` or lies under it, compared exactly as given.

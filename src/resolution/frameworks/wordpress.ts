@@ -186,7 +186,7 @@ export function controlUses(safe: string): DataUse[] {
 }
 
 /** Ids of the key nodes. Name matching never lands on one (see `resolution/index.ts`). */
-export const DATA_NODE_PREFIX = 'wp-data:';
+export const DATA_NODE_PREFIX = 'constant:wp-data:';
 
 /** One node per file and key; `callers` lists the files' definitions together. */
 export const dataNodeId = (filePath: string, store: string, key: string): string =>
