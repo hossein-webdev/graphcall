@@ -113,7 +113,7 @@ import {
   type OneSymbolAnswer,
   type OneSymbolContext,
 } from './explore-one-symbol';
-import { findTextMentions, type TextMentions } from '../graph/symbol-references';
+import { findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -3844,13 +3844,14 @@ export class ToolHandler {
     // calls sit on, and the symbol itself when it calls itself. Callers outside
     // tests come first, so a cap never shows tests in their place.
     const isTest = this.testCodeReading(cg);
+    const readLines = lineReader(cg.getProjectRoot());
     const collect = (defNodes: Node[]) => {
       const callers: Node[] = [];
       const labels = new Map<string, string>();
       const sites = new Map<string, Edge[]>();
       const recursive = new Set<string>();
       for (const node of defNodes) {
-        for (const c of cg.getCallSites(node.id, 'callers')) {
+        for (const c of placeCallSites(node, cg.getCallSites(node.id, 'callers'), readLines)) {
           const known = sites.get(c.node.id);
           if (known) {
             known.push(...c.edges);

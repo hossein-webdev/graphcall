@@ -3048,12 +3048,15 @@ for (const direction of ['callers', 'callees'] as const) {
           // their place, by the same reading of a test as graphcall_callers.
           const isTest = testCodeReading(projectPath);
           const ordered = (nodes: Node[]) => (direction === 'callers' ? nonTestFirst(nodes, isTest) : nodes);
+          const { lineReader, placeCallSites } = await import('../graph/symbol-references');
+          const readLines = lineReader(projectPath);
           const collected = groups.map((group) => {
             const nodes = new Map<string, Node>();
             const edges = new Map<string, Edge>();
             const recursive = new Set<string>();
             for (const target of group) {
-              for (const row of cg.getCallSites(target.id, direction)) {
+              const found = cg.getCallSites(target.id, direction);
+              for (const row of direction === 'callers' ? placeCallSites(target, found, readLines) : found) {
                 nodes.set(row.node.id, row.node);
                 if (row.recursive) recursive.add(row.node.id);
                 for (const edge of row.edges) {

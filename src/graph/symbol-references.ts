@@ -16,9 +16,12 @@
  *
  * Read-only and query-time: nothing here writes the index.
  */
+import { readFileSync } from 'fs';
+import { validatePathWithinRoot } from '../utils';
 import type GraphCall from '../index';
 import type { Edge, EdgeKind, Node, NodeKind, UnresolvedReference } from '../types';
 import { goPackageReaderFor } from './go-package';
+import type { CallSiteRow } from './traversal';
 
 /** How a site depends on the definition, in the order an answer lists them. */
 export type ReferenceRelation =
@@ -275,6 +278,11 @@ export function findTextMentions(
   return { hits, searched };
 }
 
+/** `</Panel>` closes the use above it; it is not another one. */
+function closingTag(name: string): RegExp {
+  return new RegExp(`</\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+}
+
 /** `->` reaches a member here; elsewhere it opens a return type or a lambda's body. */
 const ARROW_MEMBER_LANGUAGES: ReadonlySet<string> = new Set(['c', 'cpp', 'objc', 'php']);
 /** `::` names a scope here; elsewhere it is a slice (`xs[0::STEP]`), a cons or a type annotation. */
@@ -411,6 +419,59 @@ function relationOfKind(kind: string): ReferenceRelation {
 }
 
 /**
+ * The lines where `source` uses `def`, for an edge recorded at the line its
+ * source STARTS on (a component that renders another, a route that names its
+ * handler). Null when the edge's own line is the use, or none better is found.
+ */
+export function useLinesFor(
+  def: Node,
+  source: Node,
+  edge: Edge,
+  read: (filePath: string) => readonly string[] | null,
+): number[] | null {
+  if (!edge.line || (edge.provenance !== 'heuristic' && source.kind !== 'route')) return null;
+  const lines = read(source.filePath);
+  if (!lines) return null;
+  const pattern = wholeNamePattern(def.name);
+  const closing = closingTag(def.name);
+  const names = (code: string) => pattern.test(code.replace(closing, ''));
+  if (codeMentionLines(lines, edge.line, edge.line, pattern, source.language, names).length > 0) return null;
+  // A route's node is often its first line only; its handler sits a few below.
+  const end = Math.max(source.endLine ?? source.startLine, source.kind === 'route' ? source.startLine + 10 : 0);
+  const found = codeMentionLines(lines, source.startLine, end, pattern, source.language, names);
+  return found.length === 0 ? null : source.kind === 'route' ? found.slice(0, 1) : found;
+}
+
+/**
+ * Caller rows with one row per use, at the line of the use: a row that only
+ * repeats, through a synthesized edge, a line another caller holds is dropped.
+ */
+export function placeCallSites(
+  def: Node,
+  rows: readonly CallSiteRow[],
+  read: (filePath: string) => readonly string[] | null,
+): CallSiteRow[] {
+  const direct = new Set<string>();
+  const placed = rows.map((row) => {
+    let moved = 0;
+    const edges = row.edges.flatMap((edge) => {
+      const lines = useLinesFor(def, row.node, edge, read);
+      if (!lines) {
+        direct.add(`${row.node.filePath}\0${edge.line}`);
+        return [edge];
+      }
+      moved++;
+      return lines.map((line) => ({ ...edge, line }));
+    });
+    return { row: { ...row, edges }, synthesized: moved === row.edges.length };
+  });
+  return placed
+    .filter(({ row, synthesized }) => !synthesized
+      || !row.edges.every((e) => direct.has(`${row.node.filePath}\0${e.line}`)))
+    .map(({ row }) => row);
+}
+
+/**
  * Every site that refers to `def`. See the module comment for where the lines
  * come from.
  */
@@ -428,8 +489,9 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
    * name an attribute that is spelled the same (#3431). A member is told from
    * its class by the caller, so a member's mentions are taken as they come.
    */
+  const closing = closingTag(def.name);
   const namesIt = (language: string | undefined, through?: ReadonlySet<string>) => (code: string): boolean =>
-    mentionQualifiers(code, everyMention, language).some((q) =>
+    mentionQualifiers(code.replace(closing, ''), everyMention, language).some((q) =>
       container !== null || q === '' || homes.includes(q) || modules.includes(q) || (through?.has(q) ?? false));
   const linked = incoming.filter((e) => e.kind !== 'contains' && RELATION_OF[e.kind] !== undefined);
   const sources = cg.getNodesByIds([...new Set(linked.map((e) => e.source))]);
@@ -460,13 +522,16 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
   // One site per file and line; when two relations land on one line, the one
   // listed first in REFERENCE_RELATION_ORDER keeps it.
   const byLine = new Map<string, ReferenceSite>();
+  /** Sites moved off the line their edge recorded: a direct site of the same line replaces one. */
+  const moved = new Set<ReferenceSite>();
   const rank = (r: ReferenceRelation) => REFERENCE_RELATION_ORDER.indexOf(r);
   const keyOf = (filePath: string, line: number) => `${filePath}\0${line}`;
   const add = (site: ReferenceSite): void => {
     if (site.relation === 'uses' && site.owner && ownMembers.has(site.owner.id)) return;
     const key = keyOf(site.filePath, site.line);
     const held = byLine.get(key);
-    if (!held || rank(site.relation) < rank(held.relation)) byLine.set(key, site);
+    if (!held || (moved.has(held) && !moved.has(site) && site.edge)
+        || (rank(site.relation) < rank(held.relation) && !(moved.has(site) && held.edge && !moved.has(held)))) byLine.set(key, site);
   };
 
   const importingFiles: string[] = [];
@@ -491,7 +556,12 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
     if (relation === 'imports' && !importingFiles.includes(filePath)) importingFiles.push(filePath);
     if (!atFileLevel) filesWithSymbolSites.add(filePath);
     if (typeof edge.line === 'number' && edge.line > 0) {
-      add({ relation, filePath, line: edge.line, owner: atFileLevel ? null : ownerAt(source, edge.line), edge });
+      const used = useLinesFor(def, source, edge, opts.readLines);
+      for (const line of used ?? [edge.line]) {
+        const site = { relation, filePath, line, owner: atFileLevel ? null : ownerAt(source, line), edge };
+        if (used) moved.add(site);
+        add(site);
+      }
       if (BODY_SCANNED_KINDS.has(source.kind) && BODY_SCANNED_RELATIONS.has(relation)
           && bodiesToScan.size < MAX_BODIES_SCANNED) bodiesToScan.set(source.id, source);
       continue;
@@ -582,4 +652,22 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
     } catch { /* never fail an answer over the unlinked list */ }
   }
   return { sites, unlinked, unlinkedTotal };
+}
+
+/** A project file's lines as they are on disk, read once; null when unreadable or outside the root. */
+export function lineReader(projectRoot: string): (filePath: string) => readonly string[] | null {
+  const held = new Map<string, readonly string[] | null>();
+  return (filePath) => {
+    let lines = held.get(filePath);
+    if (lines === undefined) {
+      try {
+        const abs = validatePathWithinRoot(projectRoot, filePath);
+        lines = abs ? readFileSync(abs, 'utf-8').split(/\r?\n/) : null;
+      } catch {
+        lines = null; // deleted since indexing
+      }
+      held.set(filePath, lines);
+    }
+    return lines;
+  };
 }
