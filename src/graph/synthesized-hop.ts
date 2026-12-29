@@ -65,6 +65,8 @@ export function describeSynthesizedHop(edge: Edge | null | undefined): Synthesiz
       const direction = m.tier === 'server→client' ? ' → frontend' : m.tier === 'client→server' ? ' → Rust' : '';
       return hop(`Tauri event ${quoted(m.event, 'an event')}`, direction);
     }
+    case 'wp-hook':
+      return hop(`WordPress hook ${quoted(m.event, 'a hook')}`);
     case 'react-render':
       return hop('React re-render via setState');
     case 'jsx-render':

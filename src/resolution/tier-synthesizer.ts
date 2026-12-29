@@ -121,7 +121,7 @@ function templateEnd(s: string, open: number): number {
 }
 
 /** The arguments of the call whose `(` is at `open`, split at depth-0 commas. */
-function argumentsAt(s: string, open: number): string[] | null {
+export function argumentsAt(s: string, open: number): string[] | null {
   const close = closeParen(s, open);
   if (close < 0) return null;
   const inner = s.slice(open + 1, close);

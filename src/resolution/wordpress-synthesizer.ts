@@ -1,0 +1,135 @@
+/**
+ * WordPress wiring the parser cannot see: a string on one side, a callable
+ * registered under that string on the other.
+ *
+ *  - `wp-hook`: `do_action('x')` / `apply_filters('x')` → every callable the
+ *    project passes to `add_action('x', …)` / `add_filter('x', …)`.
+ *
+ * Only a literal name pairs; a name built at run time links nothing.
+ */
+
+import type { Edge, Node } from '../types';
+import type { ResolutionContext } from './types';
+import type { MaybeYield } from './cooperative-yield';
+import { stripCommentsForRegex } from './strip-comments';
+import { argumentsAt } from './tier-synthesizer';
+import { enclosingFn, makeLineAt } from './synth-utils';
+
+const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+/** shortcut: a hook with more callbacks than this links the first ones only; raise if a real plugin hits it. */
+const MAX_PER_NAME = 40;
+
+/** A call of a plain (not member, not declared) function; match ends on its `(`. */
+const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
+const REGISTER = callRe('add_action|add_filter');
+const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
+
+/** The text of a string argument that is one literal with nothing interpolated; else null. */
+function literal(arg: string | undefined): string | null {
+  const m = /^(?:'([^'\\$]*)'|"([^"\\$]*)")$/.exec(arg ?? '');
+  return m ? (m[1] ?? m[2]!) : null;
+}
+
+interface PhpFile {
+  file: string;
+  safe: string;
+  nodes: Node[];
+  lineOf: (idx: number) => number;
+}
+
+/** The function a line runs in, or the file itself for top-level code. */
+function sourceAt(nodes: readonly Node[], line: number): Node | null {
+  return enclosingFn(nodes, line) ?? nodes.find((n) => n.kind === 'file') ?? null;
+}
+
+const only = <T>(xs: T[]): T | null => (xs.length === 1 ? xs[0]! : null);
+
+/** A method on the class, its own or an inherited one. */
+function methodOf(ctx: ResolutionContext, cls: Node, name: string): Node | null {
+  const seen = new Set<string>();
+  const level: Node[] = [cls];
+  for (const type of level) {
+    if (seen.has(type.id) || seen.size > 8) continue;
+    seen.add(type.id);
+    const own = ctx.getNodesInFile(type.filePath).find(
+      (n) => n.kind === 'method' && n.name === name && n.qualifiedName === `${type.qualifiedName}::${name}`,
+    );
+    if (own) return own;
+    level.push(...(ctx.getSupertypeNodes?.(type.id) ?? []));
+  }
+  return null;
+}
+
+const STRING_CALLABLE = /^['"]\\?(?:([A-Za-z_][\w\\]*)::)?([A-Za-z_]\w*)['"]$/;
+const ARRAY_CALLABLE = /^(?:\[|array\s*\()\s*(\$this|__CLASS__|(?:\\?[\w\\]+)::class|['"][\w\\]+['"])\s*,\s*['"](\w+)['"]\s*,?\s*[\])]$/;
+
+/** The project function or method a callable argument names; null unless exactly one. */
+function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: number): Node | null {
+  const str = STRING_CALLABLE.exec(arg);
+  if (str && !str[1]) {
+    const found = ctx.getNodesByName(str[2]!).filter((n) => n.kind === 'function' && n.language === 'php');
+    return only(found.filter((n) => n.filePath === php.file)) ?? only(found);
+  }
+  const arr = str ? null : ARRAY_CALLABLE.exec(arg);
+  if (!str && !arr) return null;
+  const receiver = str ? str[1]! : arr![1]!;
+  const method = str ? str[2]! : arr![2]!;
+  let cls: Node | null | undefined;
+  if (/^(?:\$this|__CLASS__|self::class|static::class)$/.test(receiver)) {
+    cls = php.nodes
+      .filter((n) => (n.kind === 'class' || n.kind === 'trait') && n.startLine <= line && n.endLine >= line)
+      .pop();
+  } else {
+    const name = receiver.replace(/::class$|['"]/g, '').split('\\').pop()!;
+    cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
+  }
+  return cls ? methodOf(ctx, cls, method) : null;
+}
+
+export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield): Promise<Edge[]> {
+  const edges: Edge[] = [];
+  const seen = new Set<string>();
+  const add = (source: Node, target: Node, kind: Edge['kind'], line: number, metadata: Record<string, unknown>): void => {
+    const key = `${source.id}>${target.id}`;
+    if (source.id === target.id || seen.has(key)) return;
+    seen.add(key);
+    edges.push({ source: source.id, target: target.id, kind, line, provenance: 'heuristic', metadata });
+  };
+
+  const hooks = new Map<string, Array<{ target: Node; at: string }>>();
+  const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
+
+  let scanned = 0;
+  for (const file of ctx.getAllFiles()) {
+    if ((++scanned & 15) === 0) await onYield();
+    if (!PHP_FILE.test(file)) continue;
+    const content = ctx.readFile(file);
+    if (!content || !/add_action|add_filter|do_action|apply_filters/.test(content)) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
+    for (const m of safe.matchAll(REGISTER)) {
+      const args = argumentsAt(safe, m.index + m[0].length - 1);
+      const hook = literal(args?.[0]);
+      if (!hook || !args![1]) continue;
+      const line = php.lineOf(m.index);
+      const target = callableNode(ctx, php, args![1], line);
+      if (!target) continue;
+      if (!hooks.has(hook)) hooks.set(hook, []);
+      hooks.get(hook)!.push({ target, at: `${file}:${line}` });
+    }
+    for (const m of safe.matchAll(DISPATCH)) {
+      const hook = literal(argumentsAt(safe, m.index + m[0].length - 1)?.[0]);
+      if (!hook) continue;
+      const line = php.lineOf(m.index);
+      const source = sourceAt(php.nodes, line);
+      if (source) dispatches.push({ hook, source, line });
+    }
+  }
+
+  for (const { hook, source, line } of dispatches) {
+    for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {
+      add(source, target, 'calls', line, { synthesizedBy: 'wp-hook', event: hook, registeredAt: at });
+    }
+  }
+  return edges;
+}
