@@ -53,7 +53,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { createDirectory, getGraphCallDir, makeGitignoreLocalOnly, isInitialized, inspectGraphCallRemovalSchema, hasSchemalessDb, hasForeignDbFile, unsafeIndexRootReason, findNearestGraphCallRoot, planFrontload, isTaskNotification, isAgentMessage, isCrossSessionMessage, stripSystemReminders, hasStructuralKeyword, extractCodeTokens, capPromptHookInjection, graphCallDirName, DEFAULT_GRAPHCALL_DIR, WSL_GRAPHCALL_DIR } from '../directory';
 import { LockUnavailableError } from '../errors';
-import { extractProseCandidates } from '../search/identifier-segments';
+import { extractProseCandidates, isCommonWord, onlyCommonWordsMatch } from '../search/identifier-segments';
 import { isWslWindowsDrive } from '../sync/watch-policy';
 import { detectWorktreeIndexMismatch, worktreeMismatchWarning } from '../sync/worktree';
 import { createShimmerProgress } from '../ui/shimmer-progress';
@@ -2181,6 +2181,14 @@ program
           // must not inject). Keyword-bearing prompts skip verification — the
           // keyword is signal enough.
           const tokenVerified = !keyworded && codeTokens.some((t) => cg.getNodesByName(t).length > 0);
+          // A keyword such as "how" opens any question. Stay silent when all the
+          // prompt shares with this index is common words, unless it names a symbol.
+          if (keyworded
+              && !extractCodeTokens(prompt).some((t) => cg.getNodesByName(t).length > 0)
+              && onlyCommonWordsMatch(prompt, (w) => cg.hasSymbolWord(w))) {
+            gate('noop-common-words');
+            return;
+          }
           if (keyworded || tokenVerified) {
             const exploreHere = async (): Promise<string> => {
               const { ToolHandler } = await import('../mcp/tools');
@@ -2236,7 +2244,7 @@ program
           // vocab from polluting the noop-unverified recall signal.
           const vocabReady = await cg.healSegmentVocabIfEmpty().catch(() => false);
           if (!vocabReady) { gate('noop-vocab-empty'); return; }
-          const related = cg.getSegmentMatches(proseWords);
+          const related = cg.getSegmentMatches(proseWords).filter((m) => m.matchedWords.some((w) => !isCommonWord(w)));
           if (related.length === 0) { gate('noop-unverified'); return; }
           const lines = related
             .map((m) => `  - ${m.name} (${m.kind} — ${m.filePath}:${m.startLine})`)

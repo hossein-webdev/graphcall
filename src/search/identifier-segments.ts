@@ -103,6 +103,31 @@ const ENGLISH_PROSE_STOPWORDS = new Set([
   'update', 'value', 'values', 'warning', 'warnings', 'work', 'working', 'write', 'writing',
 ]);
 
+/** Words too general to mean "this code" on their own, beside the stopwords. */
+const COMMON_WORDS = new Set([
+  'add', 'all', 'and', 'any', 'are', 'but', 'can', 'for', 'get', 'has', 'how', 'its', 'new', 'not', 'now',
+  'our', 'out', 'set', 'the', 'use', 'was', 'way', 'who', 'why', 'you',
+  'button', 'close', 'data', 'date', 'feature', 'find', 'flow', 'form', 'improve', 'item', 'link', 'list',
+  'load', 'main', 'page', 'path', 'plugin', 'popular', 'post', 'read', 'release', 'save', 'send', 'start',
+  'stop', 'text', 'time', 'user', 'view', 'where',
+]);
+
+/** Whether a prompt word is too general to be evidence about the code. */
+export function isCommonWord(word: string): boolean {
+  return segmentLookupVariants(word).some((v) => COMMON_WORDS.has(v) || ENGLISH_PROSE_STOPWORDS.has(v));
+}
+
+/**
+ * True when some words of `prompt` are in the index's symbol names, and every
+ * one of them is a common word. False when none are: that says nothing, as with
+ * a prompt in a language the code is not written in.
+ */
+export function onlyCommonWordsMatch(prompt: string, inIndex: (word: string) => boolean): boolean {
+  const words = (prompt.match(/[\p{L}\p{N}]+/gu) ?? []).map(normalizeProseWord);
+  const matched = words.filter((w) => w.length >= 3 && w.length <= MAX_PROSE_CHARS && inIndex(w));
+  return matched.length > 0 && matched.every(isCommonWord);
+}
+
 /**
  * Candidate words from a prompt for segment-vocabulary lookup, in order of
  * appearance: Unicode letter/digit runs, normalized via

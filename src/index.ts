@@ -2825,6 +2825,11 @@ export class GraphCall {
     return findNamedCopybooks(this.queries, query);
   }
 
+  /** Whether any symbol name has `word` as one of its parts. */
+  hasSymbolWord(word: string): boolean {
+    return this.queries.getSegmentNameCounts(segmentLookupVariants(word)).size > 0;
+  }
+
   /**
    * Graph-derived prompt matching for the front-load hook's MEDIUM tier:
    * which indexed symbols do these prose words name? "state machine des
