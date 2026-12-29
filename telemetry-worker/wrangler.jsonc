@@ -1,18 +1,18 @@
-// codegraph telemetry ingest — see README.md and docs/design/telemetry.md.
+// graphcall telemetry ingest — see README.md and docs/design/telemetry.md.
 // Accepted events go straight into the bound D1 database and the worker makes no
 // outbound requests. The only secret is ADMIN_TOKEN, which guards the manual rollup
 // trigger (`wrangler secret put ADMIN_TOKEN`); leave it unset and that route 404s.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "codegraph-telemetry",
+  "name": "graphcall-telemetry",
   "main": "src/index.ts",
   "compatibility_date": "2026-06-12",
   "compatibility_flags": ["nodejs_compat"],
 
   // First-party endpoint. The custom domain auto-provisions DNS + cert when the
-  // getcodegraph.com zone is on the deploying account. workers.dev stays off so
+  // getgraphcall.com zone is on the deploying account. workers.dev stays off so
   // the only public surface is the documented one.
-  "routes": [{ "pattern": "telemetry.getcodegraph.com", "custom_domain": true }],
+  "routes": [{ "pattern": "telemetry.getgraphcall.com", "custom_domain": true }],
   "workers_dev": false,
 
   "observability": { "enabled": true, "head_sampling_rate": 1 },
@@ -46,7 +46,7 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "codegraph-telemetry",
+      "database_name": "graphcall-telemetry",
       "database_id": "5ed36dfb-d2d7-4e35-9e63-a1b99d0b1ed3",
       "migrations_dir": "migrations"
     }

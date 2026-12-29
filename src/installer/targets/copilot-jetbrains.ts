@@ -121,7 +121,7 @@ function parseConfig(text: string): Record<string, any> {
   return result as Record<string, any>;
 }
 
-const SERVER_PATH = ['servers', 'codegraph'];
+const SERVER_PATH = ['servers', 'graphcall'];
 
 class CopilotJetbrainsTarget implements AgentTarget {
   readonly id = 'copilot-jetbrains' as const;
@@ -139,7 +139,7 @@ class CopilotJetbrainsTarget implements AgentTarget {
     const file = mcpJsonPath();
     const text = readConfigText(file);
     const config = parseConfig(text);
-    const alreadyConfigured = !!config.servers?.codegraph || containsServerPath(text, SERVER_PATH);
+    const alreadyConfigured = !!config.servers?.graphcall || containsServerPath(text, SERVER_PATH);
     // The `intellij/` subdir is created by the Copilot plugin itself;
     // fall back to "some JetBrains IDE is installed" for first-time
     // plugin users.
@@ -171,7 +171,7 @@ class CopilotJetbrainsTarget implements AgentTarget {
     if (loc !== 'global') {
       return '# The JetBrains Copilot plugin has no project-local MCP config — use --location=global.\n';
     }
-    const snippet = JSON.stringify({ servers: { codegraph: getMcpServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ servers: { graphcall: getMcpServerConfig() } }, null, 2);
     return `# Add to ${mcpJsonPath()}\n# (Settings → Tools → GitHub Copilot → Model Context Protocol → Configure)\n\n${snippet}\n`;
   }
 
@@ -188,7 +188,7 @@ function writeMcpEntry(): WriteResult['files'][number] {
   if (!text.trim()) text = '{}\n';
 
   const config = parseConfig(text);
-  const current = config.servers?.codegraph;
+  const current = config.servers?.graphcall;
   const defaults = getMcpServerConfig();
   if (hasSyntaxError(text) && jsonDeepEqual(current, defaults)) {
     return { path: file, action: 'unchanged' };
@@ -206,7 +206,7 @@ function removeMcpEntry(): WriteResult['files'][number] {
   if (!fs.existsSync(file)) return { path: file, action: 'not-found' };
   const text = readConfigText(file);
   const config = parseConfig(text);
-  if (hasSyntaxError(text)) return { path: file, action: config.servers?.codegraph ? 'kept' : 'not-found' };
+  if (hasSyntaxError(text)) return { path: file, action: config.servers?.graphcall ? 'kept' : 'not-found' };
   assertUniquePath(file, text, SERVER_PATH, true);
   const withoutServer = removeInPlace(text, SERVER_PATH);
   if (withoutServer === text) return { path: file, action: 'not-found' };

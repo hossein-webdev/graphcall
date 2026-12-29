@@ -115,7 +115,7 @@ function mayGateTypeParameter(resolved: ResolvedRef | null, ref: UnresolvedRef):
 
 /**
  * `gateTypeParameterReference`, answered by the native kernel's port where it
- * has one (codegraph-kernel/src/resolve/type_parameters.rs; the gate form of
+ * has one (graphcall-kernel/src/resolve/type_parameters.rs; the gate form of
  * kernel-route.ts). The gate is its first refusals that read the reference
  * alone (`mayGateTypeParameter`); check mode holds every call it keeps back to
  * the very object.

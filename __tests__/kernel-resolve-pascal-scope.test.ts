@@ -1,5 +1,5 @@
 /**
- * pascal-scope.ts in the native kernel (codegraph-kernel/src/resolve/pascal_scope.rs,
+ * pascal-scope.ts in the native kernel (graphcall-kernel/src/resolve/pascal_scope.rs,
  * pascal_with.rs, pascal_text.rs), held to the TypeScript reference
  * (docs/design/kernel-resolution.md, "Pascal's scope rules"):
  *
@@ -42,27 +42,27 @@ import { installGateReplay } from '../scripts/resolve-pascal-gate-lib.mjs';
 // against (the route's counts, the routed functions and the reference functions are dist's own).
 const DIST = path.join(__dirname, '..', 'dist');
 const dreq = createRequire(path.join(DIST, 'index.js'));
-const { CodeGraph } = dreq(path.join(DIST, 'index.js')) as typeof import('../src');
+const { GraphCall } = dreq(path.join(DIST, 'index.js')) as typeof import('../src');
 const { getKernel } = dreq(path.join(DIST, 'extraction/kernel/loader.js')) as typeof import('../src/extraction/kernel/loader');
 const {
   bindKernelContext, createKernelSession, kernelDeferralReasons, kernelPascalMemoSizes, kernelRouteCounts, kernelSessionIdOf, kernelViewIdOf,
   resetKernelRouteCounts,
 } = dreq(path.join(DIST, 'resolution/kernel-route.js')) as typeof import('../src/resolution/kernel-route');
 const pascal = dreq(path.join(DIST, 'resolution/pascal-scope.js')) as typeof import('../src/resolution/pascal-scope');
-type CodeGraph = import('../src').CodeGraph;
+type GraphCall = import('../src').GraphCall;
 const kernel = getKernel();
 const ready = !!kernel?.debugResolvePascalGate && (kernel.contractInfo?.().resolve ?? []).includes('matchPascalHelperCall');
 const run = ready ? describe : describe.skip;
 
 // The route is opt-in (unset is the reference). These tests mean the route on, so each one sets it
 // (and puts the file's own value back after), unless it sets the switch itself.
-const routeSwitchBeforeFile = process.env.CODEGRAPH_KERNEL_RESOLVE;
+const routeSwitchBeforeFile = process.env.GRAPHCALL_KERNEL_RESOLVE;
 beforeEach(() => {
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
 });
 afterEach(() => {
-  if (routeSwitchBeforeFile === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-  else process.env.CODEGRAPH_KERNEL_RESOLVE = routeSwitchBeforeFile;
+  if (routeSwitchBeforeFile === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+  else process.env.GRAPHCALL_KERNEL_RESOLVE = routeSwitchBeforeFile;
 });
 
 type Files = Record<string, string>;
@@ -1401,7 +1401,7 @@ const WRITTEN: { name: string; files: Files }[] = [
 ];
 
 const roots: string[] = [];
-const graphs: CodeGraph[] = [];
+const graphs: GraphCall[] = [];
 afterEach(() => {
   for (const g of graphs.splice(0)) g.close();
   for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true });
@@ -1433,11 +1433,11 @@ function withEnv<T>(env: Record<string, string | undefined>, fn: () => Promise<T
 
 /** Index `files` with the route in `mode` on this thread; the graph and the route's counts of the Pascal functions. */
 async function indexed(files: Files, mode: 'check' | 'on' | '0' = 'check') {
-  return withEnv({ CODEGRAPH_KERNEL_RESOLVE: mode, CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, async () => {
+  return withEnv({ GRAPHCALL_KERNEL_RESOLVE: mode, GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, async () => {
     resetKernelRouteCounts();
     const root = writeProject(files);
     roots.push(root);
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     graphs.push(cg);
     const all = kernelRouteCounts();
     const counts = Object.fromEntries(FUNCTIONS.map((f) => [f, all[f]]));
@@ -1446,7 +1446,7 @@ async function indexed(files: Files, mode: 'check' | 'on' | '0' = 'check') {
 }
 
 /** Every calls and references edge of the graph, as `kind from -> to`, sorted. */
-function edgeList(cg: CodeGraph): string[] {
+function edgeList(cg: GraphCall): string[] {
   const out: string[] = [];
   for (const kind of ['function', 'method', 'file', 'module'] as const) {
     for (const n of cg.getNodesByKind(kind)) {
@@ -1491,12 +1491,12 @@ run('pascal-scope.ts in the native kernel', () => {
         const route = replay.req(path.join(DIST, 'resolution/kernel-route.js'));
         const answered: Record<string, number> = {};
         try {
-          await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, async () => {
+          await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, async () => {
             for (const files of groups) {
               route.resetKernelRouteCounts();
               const root = writeProject(variant === 'as written' ? files : crlf(files));
               roots.push(root);
-              const cg = await replay.CodeGraph.init(root, { index: true });
+              const cg = await replay.GraphCall.init(root, { index: true });
               cg.close();
               const counts = route.kernelRouteCounts();
               for (const f of [...FUNCTIONS, 'gatePascalCall']) {
@@ -1562,7 +1562,7 @@ run('pascal-scope.ts in the native kernel', () => {
 
   describe('the memos', () => {
     it("a unit edited and synced on one resolver: the second answer is the edited unit's (a memo kept past the sync would answer the first)", async () => {
-      await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, async () => {
+      await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, async () => {
         // Ready is declared in another unit, so the calling unit's references stay the same and ask for it each time.
         const declaring = (routine: boolean) => ['unit V;', '', 'interface', '', routine ? 'procedure Ready;' : 'var Ready: Boolean;', '',
           'implementation', '', ...(routine ? ['procedure Ready;', 'begin', 'end;', ''] : []), 'end.', ''].join('\n');
@@ -1570,7 +1570,7 @@ run('pascal-scope.ts in the native kernel', () => {
           'procedure Go;', 'begin', '  Ready;', '  if Ready then Go;', 'end;', '', 'end.', ''].join('\n');
         const root = writeProject({ 'V.pas': declaring(true), 'U.pas': calling });
         roots.push(root);
-        const cg = await CodeGraph.init(root, { index: true });
+        const cg = await GraphCall.init(root, { index: true });
         graphs.push(cg);
         const goEdges = () => edgeList(cg).filter((e) => e.startsWith('calls Go@U.pas -> Ready'));
         const linked = goEdges();
@@ -1635,10 +1635,10 @@ run('pascal-scope.ts in the native kernel', () => {
     it('the node read back within the same call: the same answer, the hand-overs in the reference\'s order (check mode)', () => {
       const { ctx, calls } = ownContext(nodes, { 'H.pas': file }, false);
       // The route's switch as this test needs it, and what was there before put back after.
-      const before = process.env.CODEGRAPH_KERNEL_RESOLVE;
+      const before = process.env.GRAPHCALL_KERNEL_RESOLVE;
       const put = (v: string | undefined) => {
-        if (v === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = v;
+        if (v === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = v;
       };
       put('check');
       try {
@@ -1736,14 +1736,14 @@ run('pascal-scope.ts in the native kernel', () => {
     }
     /** `f` with the route's switch set to `mode` (undefined: unset), the variable put back after. */
     function withMode<T>(mode: string | undefined, f: () => T): T {
-      const before = process.env.CODEGRAPH_KERNEL_RESOLVE;
-      if (mode === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-      else process.env.CODEGRAPH_KERNEL_RESOLVE = mode;
+      const before = process.env.GRAPHCALL_KERNEL_RESOLVE;
+      if (mode === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+      else process.env.GRAPHCALL_KERNEL_RESOLVE = mode;
       try {
         return f();
       } finally {
-        if (before === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = before;
+        if (before === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = before;
       }
     }
     /** The texts the kernel answered for the hand-overs `f` makes: the route's own call, recorded on the module it calls. */
@@ -1994,13 +1994,13 @@ run('pascal-scope.ts in the native kernel', () => {
     function sequence(nodes: Node[], files: Files, steps: Step[], mode: 'reference' | 'on' | 'check'): string[] {
       const ctx = freshContext(nodes, files);
       if (mode === 'reference') return steps.map((st) => answer(st, ctx, true));
-      const before = process.env.CODEGRAPH_KERNEL_RESOLVE;
-      process.env.CODEGRAPH_KERNEL_RESOLVE = mode;
+      const before = process.env.GRAPHCALL_KERNEL_RESOLVE;
+      process.env.GRAPHCALL_KERNEL_RESOLVE = mode;
       try {
         return steps.map((st) => answer(st, ctx, false));
       } finally {
-        if (before === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = before;
+        if (before === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = before;
       }
     }
     /** The sequence answered alike by the reference alone, the route on and check mode (which throws on a difference). */
@@ -2134,13 +2134,13 @@ run('pascal-scope.ts in the native kernel', () => {
     function sequenceIn(makeCtx: () => ResolutionContext, steps: Step[], mode: 'reference' | 'on' | 'check'): string[] {
       const ctx = makeCtx();
       if (mode === 'reference') return steps.map((st) => answer(st, ctx, true));
-      const before = process.env.CODEGRAPH_KERNEL_RESOLVE;
-      process.env.CODEGRAPH_KERNEL_RESOLVE = mode;
+      const before = process.env.GRAPHCALL_KERNEL_RESOLVE;
+      process.env.GRAPHCALL_KERNEL_RESOLVE = mode;
       try {
         return steps.map((st) => answer(st, ctx, false));
       } finally {
-        if (before === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = before;
+        if (before === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = before;
       }
     }
     function holdsIn(makeCtx: () => ResolutionContext, steps: Step[]): string[] {
@@ -2618,8 +2618,8 @@ run('pascal-scope.ts in the native kernel', () => {
         } as unknown as ResolutionContext;
         bindKernelContext(ctx, createKernelSession(ctx));
         const all = (): number => { let hit = 0; for (const r of refs) if (fns.matchPascalNestedCall!({ ...r }, ctx)) hit++; return hit; };
-        const before = process.env.CODEGRAPH_KERNEL_RESOLVE;
-        process.env.CODEGRAPH_KERNEL_RESOLVE = 'on';
+        const before = process.env.GRAPHCALL_KERNEL_RESOLVE;
+        process.env.GRAPHCALL_KERNEL_RESOLVE = 'on';
         try {
           expect(all()).toBe(n);
           fns.matchPascalParenlessRef!({ fromNodeId: 'p0', referenceName: '{read=Ä}.Inner0', referenceKind: 'references', line: 10, column: 2, filePath: 'U.pas', language: 'pascal' } as UnresolvedRef, ctx);
@@ -2632,8 +2632,8 @@ run('pascal-scope.ts in the native kernel', () => {
           expect(Object.values(reasons).reduce((a, c) => a + c, 0)).toBe(n);
           return Math.max(ms, 2);
         } finally {
-          if (before === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-          else process.env.CODEGRAPH_KERNEL_RESOLVE = before;
+          if (before === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+          else process.env.GRAPHCALL_KERNEL_RESOLVE = before;
         }
       };
       const sizes = [500, 2000, 8000];

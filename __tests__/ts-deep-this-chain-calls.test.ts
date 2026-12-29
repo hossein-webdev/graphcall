@@ -13,19 +13,19 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 let tempDir: string;
-let cg: CodeGraph | null = null;
+let cg: GraphCall | null = null;
 
 async function index(files: Record<string, string>): Promise<void> {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-deep-this-'));
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-deep-this-'));
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(tempDir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, content);
   }
-  cg = await CodeGraph.init(tempDir, { index: true });
+  cg = await GraphCall.init(tempDir, { index: true });
 }
 
 /** What the method with this qualified name calls, as `kind qualifiedName (file:line)`. */

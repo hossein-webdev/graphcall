@@ -23,7 +23,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import {
   clearNameMatcherMemos,
   objectLiteralMemberBinding,
@@ -431,7 +431,7 @@ export function pinned() {
 
 describe('a bundle of object literals indexes in the time its size asks for', () => {
   let dir: string | null = null;
-  let cg: CodeGraph | null = null;
+  let cg: GraphCall | null = null;
   afterEach(() => {
     cg?.close();
     cg = null;
@@ -452,11 +452,11 @@ describe('a bundle of object literals indexes in the time its size asks for', ()
   }
 
   async function index(text: string): Promise<number> {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-large-object-literals-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-large-object-literals-'));
     fs.mkdirSync(path.join(dir, 'web'));
     fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"big"}\n');
     fs.writeFileSync(path.join(dir, 'web', 'main.dart.js'), text);
-    cg = await CodeGraph.init(dir);
+    cg = await GraphCall.init(dir);
     const started = Date.now();
     await cg.indexAll();
     return Date.now() - started;

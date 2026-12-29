@@ -2,12 +2,12 @@
  * Kiro CLI / IDE target. Writes:
  *
  *   - MCP server entry to `~/.kiro/settings/mcp.json` (global) or
- *     `./.kiro/settings/mcp.json` (local). Standard `mcpServers.codegraph`
+ *     `./.kiro/settings/mcp.json` (local). Standard `mcpServers.graphcall`
  *     shape, same as Claude / Cursor / Gemini.
- *   - Instructions to `~/.kiro/steering/codegraph.md` (global) or
- *     `./.kiro/steering/codegraph.md` (local). Kiro's "steering" system
+ *   - Instructions to `~/.kiro/steering/graphcall.md` (global) or
+ *     `./.kiro/steering/graphcall.md` (local). Kiro's "steering" system
  *     loads every `*.md` file in the steering dir as agent context, so
- *     a dedicated `codegraph.md` is the natural surface — we own the
+ *     a dedicated `graphcall.md` is the natural surface — we own the
  *     whole file outright (no marker-based merging needed) and delete
  *     it on uninstall.
  *
@@ -36,7 +36,7 @@ import {
 import {
   getMcpServerConfig,
 } from './shared';
-import { hasCodegraphServer, removeStrictCodegraphServer, upsertStrictCodegraphServer } from './json-config';
+import { hasGraphcallServer, removeStrictGraphcallServer, upsertStrictGraphcallServer } from './json-config';
 
 function configDir(loc: Location): string {
   return loc === 'global'
@@ -47,7 +47,7 @@ function mcpJsonPath(loc: Location): string {
   return path.join(configDir(loc), 'settings', 'mcp.json');
 }
 function steeringPath(loc: Location): string {
-  return path.join(configDir(loc), 'steering', 'codegraph.md');
+  return path.join(configDir(loc), 'steering', 'graphcall.md');
 }
 
 class KiroTarget implements AgentTarget {
@@ -61,7 +61,7 @@ class KiroTarget implements AgentTarget {
 
   detect(loc: Location): DetectionResult {
     const file = mcpJsonPath(loc);
-    const alreadyConfigured = hasCodegraphServer(file, true);
+    const alreadyConfigured = hasGraphcallServer(file, true);
     const installed = loc === 'global'
       ? fs.existsSync(configDir('global')) || fs.existsSync(file)
       : fs.existsSync(file) || fs.existsSync(configDir('local'));
@@ -72,9 +72,9 @@ class KiroTarget implements AgentTarget {
     const files: WriteResult['files'] = [];
     files.push(writeMcpEntry(loc));
 
-    // The steering doc is no longer written — the codegraph usage
+    // The steering doc is no longer written — the graphcall usage
     // guidance ships in the MCP server's `initialize` response (issue
-    // #529). Delete a `codegraph.md` a previous install created so an
+    // #529). Delete a `graphcall.md` a previous install created so an
     // upgrade self-heals.
     const steeringCleanup = removeSteeringEntry(loc);
     if (steeringCleanup.action === 'removed') files.push(steeringCleanup);
@@ -97,7 +97,7 @@ class KiroTarget implements AgentTarget {
     const files: WriteResult['files'] = [];
 
     const file = mcpJsonPath(loc);
-    files.push(removeStrictCodegraphServer(file));
+    files.push(removeStrictGraphcallServer(file));
 
     files.push(removeSteeringEntry(loc));
 
@@ -106,7 +106,7 @@ class KiroTarget implements AgentTarget {
 
   printConfig(loc: Location): string {
     const target = mcpJsonPath(loc);
-    const snippet = JSON.stringify({ mcpServers: { codegraph: getMcpServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: getMcpServerConfig() } }, null, 2);
     return `# Add to ${target}\n\n${snippet}\n`;
   }
 
@@ -117,12 +117,12 @@ class KiroTarget implements AgentTarget {
 
 function writeMcpEntry(loc: Location): WriteResult['files'][number] {
   const file = mcpJsonPath(loc);
-  return upsertStrictCodegraphServer(file, getMcpServerConfig());
+  return upsertStrictGraphcallServer(file, getMcpServerConfig());
 }
 
 /**
  * Delete the steering file we own. If a user has hand-edited the file
- * out of recognition we still remove it — codegraph.md is a name we
+ * out of recognition we still remove it — graphcall.md is a name we
  * claim, and a partial install leaving the file behind is worse than
  * a clean delete. Used by both install (self-heal on upgrade — see
  * issue #529) and uninstall.

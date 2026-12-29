@@ -30,12 +30,12 @@ import type { ExtractionResult, Language } from '../src/types';
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
-const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.CODEGRAPH_KERNEL_EXPECT === '1';
+const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.GRAPHCALL_KERNEL_EXPECT === '1';
 
 /** A module file: augmentations, a global block, and the namespaces that are neither. */
 const MODULE_SOURCE = `import type { ChartType } from 'chart.js';
@@ -101,7 +101,7 @@ declare module 'open-lib' {
 }
 `;
 
-const ENV_KEYS = ['CODEGRAPH_KERNEL', 'CODEGRAPH_KERNEL_LANGS'] as const;
+const ENV_KEYS = ['GRAPHCALL_KERNEL', 'GRAPHCALL_KERNEL_LANGS'] as const;
 
 /** Kinds a statement declares — the nodes that carry an export flag of their own. */
 const DECLARATION_KINDS = new Set(['interface', 'class', 'enum', 'type_alias', 'function', 'variable', 'constant', 'component']);
@@ -138,11 +138,11 @@ describe('TypeScript ambient module bodies export what they declare', () => {
 
   function extract(backend: 'kernel' | 'wasm', file: string, source: string, language: Language): ExtractionResult {
     if (backend === 'wasm') {
-      process.env.CODEGRAPH_KERNEL = '0';
+      process.env.GRAPHCALL_KERNEL = '0';
       return extractFromSource(file, source, language);
     }
-    delete process.env.CODEGRAPH_KERNEL;
-    process.env.CODEGRAPH_KERNEL_LANGS = 'all';
+    delete process.env.GRAPHCALL_KERNEL;
+    process.env.GRAPHCALL_KERNEL_LANGS = 'all';
     const result = tryKernelExtract(file, source, language);
     expect(result, `kernel extraction of ${file}`).not.toBeNull();
     return result!;

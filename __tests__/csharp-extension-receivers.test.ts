@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 const FILES: Record<string, string> = {
   'App.csproj':
@@ -68,26 +68,26 @@ public class Consumer
 
 describe.each(['default', 'wasm'])('C# extension methods match the receiver by the `this` type (%s)', (backend) => {
   let root = '';
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
   let kernel: string | undefined;
 
   beforeAll(async () => {
-    kernel = process.env.CODEGRAPH_KERNEL;
-    if (backend === 'wasm') process.env.CODEGRAPH_KERNEL = '0';
-    else delete process.env.CODEGRAPH_KERNEL;
+    kernel = process.env.GRAPHCALL_KERNEL;
+    if (backend === 'wasm') process.env.GRAPHCALL_KERNEL = '0';
+    else delete process.env.GRAPHCALL_KERNEL;
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-cs-ext-'));
     for (const [rel, content] of Object.entries(FILES)) {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), content);
     }
-    cg = await CodeGraph.init(root, { index: true });
+    cg = await GraphCall.init(root, { index: true });
   }, 60_000);
 
   afterAll(() => {
     cg?.close();
     if (root) fs.rmSync(root, { recursive: true, force: true });
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
   });
 
   /** `<line> <owner>::<method>` for every call the Consumer method `name` makes. */
@@ -162,7 +162,7 @@ public static class Program
 
 describe('C# extension methods copied into several projects (#2906)', () => {
   let root = '';
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
 
   beforeAll(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-cs-ext-copies-'));
@@ -170,7 +170,7 @@ describe('C# extension methods copied into several projects (#2906)', () => {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), content);
     }
-    cg = await CodeGraph.init(root, { index: true });
+    cg = await GraphCall.init(root, { index: true });
   }, 60_000);
 
   afterAll(() => {

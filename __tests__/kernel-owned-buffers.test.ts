@@ -26,10 +26,10 @@ import type { KernelModule } from '../src/extraction/kernel/loader';
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
 const kernelBuilt = fs.existsSync(KERNEL_PATH);
 

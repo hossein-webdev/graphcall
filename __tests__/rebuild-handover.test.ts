@@ -1,7 +1,7 @@
 /**
  * A server that holds a project on its own — a direct-mode session
- * (`CODEGRAPH_NO_DAEMON=1`) or a launcher serving in-process because the
- * daemon was unreachable — steps aside for `codegraph index` and comes back.
+ * (`GRAPHCALL_NO_DAEMON=1`) or a launcher serving in-process because the
+ * daemon was unreachable — steps aside for `graphcall index` and comes back.
  *
  * The rebuild never stops such a server: it is the MCP host's own process, and
  * stopping it would end the user's session. The server sees the rebuild's lock,
@@ -16,8 +16,8 @@ import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
-import { NOT_STARTED, ToolHandler, __setLoadCodeGraphForTests, type ToolResult } from '../src/mcp/tools';
+import GraphCall from '../src/index';
+import { NOT_STARTED, ToolHandler, __setLoadGraphCallForTests, type ToolResult } from '../src/mcp/tools';
 import {
   acquireWriterLockForRebuild,
   getWriterPidPath,
@@ -45,7 +45,7 @@ function liveProcess(script = 'setInterval(() => {}, 1000);'): ChildProcess & { 
   return Object.assign(child, { said: () => said });
 }
 
-/** A rebuild in another process: it takes `rebuild.pid`, as `codegraph index` does first. */
+/** A rebuild in another process: it takes `rebuild.pid`, as `graphcall index` does first. */
 function rebuildHolding(root: string): ReturnType<typeof liveProcess> {
   const lock = path.join(DIST, 'mcp', 'writer-lock.js');
   return liveProcess([
@@ -81,7 +81,7 @@ async function project(symbol: string): Promise<string> {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-handover-')));
   roots.push(root);
   fs.writeFileSync(path.join(root, 'app.ts'), `export function ${symbol}() { return 1; }\n`);
-  const cg = await CodeGraph.init(root, { index: false });
+  const cg = await GraphCall.init(root, { index: false });
   await cg.indexAll();
   cg.close();
   return root;
@@ -169,19 +169,19 @@ describe('the rebuild waits for a server to step aside', () => {
     releaseWriterLock(root);
   });
 
-  it('waits a minute unless CODEGRAPH_REBUILD_WAIT_MS says otherwise', () => {
-    const saved = process.env.CODEGRAPH_REBUILD_WAIT_MS;
+  it('waits a minute unless GRAPHCALL_REBUILD_WAIT_MS says otherwise', () => {
+    const saved = process.env.GRAPHCALL_REBUILD_WAIT_MS;
     try {
-      delete process.env.CODEGRAPH_REBUILD_WAIT_MS;
+      delete process.env.GRAPHCALL_REBUILD_WAIT_MS;
       expect(rebuildHandoverWaitMs()).toBe(REBUILD_HANDOVER_WAIT_MS);
       expect(REBUILD_HANDOVER_WAIT_MS).toBe(60_000);
-      process.env.CODEGRAPH_REBUILD_WAIT_MS = '1500';
+      process.env.GRAPHCALL_REBUILD_WAIT_MS = '1500';
       expect(rebuildHandoverWaitMs()).toBe(1500);
-      process.env.CODEGRAPH_REBUILD_WAIT_MS = 'soon';
+      process.env.GRAPHCALL_REBUILD_WAIT_MS = 'soon';
       expect(rebuildHandoverWaitMs()).toBe(REBUILD_HANDOVER_WAIT_MS);
     } finally {
-      if (saved === undefined) delete process.env.CODEGRAPH_REBUILD_WAIT_MS;
-      else process.env.CODEGRAPH_REBUILD_WAIT_MS = saved;
+      if (saved === undefined) delete process.env.GRAPHCALL_REBUILD_WAIT_MS;
+      else process.env.GRAPHCALL_REBUILD_WAIT_MS = saved;
     }
   });
 
@@ -205,11 +205,11 @@ describe('the rebuild waits for a server to step aside', () => {
 
 describe('calls while the server has stepped aside', () => {
   let handler: ToolHandler | null = null;
-  let graphs: CodeGraph[] = [];
+  let graphs: GraphCall[] = [];
 
-  beforeEach(() => { __setLoadCodeGraphForTests(CodeGraph); });
+  beforeEach(() => { __setLoadGraphCallForTests(GraphCall); });
   afterEach(async () => {
-    __setLoadCodeGraphForTests(null);
+    __setLoadGraphCallForTests(null);
     await handler?.closeAll();
     handler = null;
     for (const graph of graphs.splice(0)) graph.close();
@@ -218,25 +218,25 @@ describe('calls while the server has stepped aside', () => {
   it('answer with guidance for the project being rebuilt, and serve every other project', async () => {
     const rebuilt = await project('rebuiltOne');
     const other = await project('otherOne');
-    const cg = CodeGraph.openSync(rebuilt);
+    const cg = GraphCall.openSync(rebuilt);
     graphs.push(cg);
     handler = new ToolHandler(cg);
     handler.setRebuildFence(rebuilt);
 
     for (const args of [{ query: 'rebuiltOne' }, { query: 'rebuiltOne', projectPath: rebuilt }, { query: 'rebuiltOne', projectPath: path.join(rebuilt, 'app.ts') }]) {
-      const result = await handler.execute('codegraph_search', args);
+      const result = await handler.execute('graphcall_search', args);
       expect(result.isError).not.toBe(true);
       expect(text(result)).toContain('index is being built right now');
       expect(text(result)).toContain('Ask again a little later');
     }
-    const elsewhere = await handler.execute('codegraph_search', { query: 'otherOne', projectPath: other });
+    const elsewhere = await handler.execute('graphcall_search', { query: 'otherOne', projectPath: other });
     expect(elsewhere.isError).not.toBe(true);
     expect(text(elsewhere)).toContain('otherOne');
     // The prompt hook has its own explore to fall back on: nothing to inject.
-    expect(await handler.execute('codegraph_explore', { query: 'rebuiltOne' }, undefined, undefined, { startNow: true })).toBe(NOT_STARTED);
+    expect(await handler.execute('graphcall_explore', { query: 'rebuiltOne' }, undefined, undefined, { startNow: true })).toBe(NOT_STARTED);
 
     handler.setRebuildFence(null);
-    const back = await handler.execute('codegraph_search', { query: 'rebuiltOne' });
+    const back = await handler.execute('graphcall_search', { query: 'rebuiltOne' });
     expect(text(back)).toContain('rebuiltOne');
     expect(text(back)).not.toContain('index is being built right now');
   });
@@ -259,21 +259,21 @@ describe('an engine that holds the project on its own', () => {
     const rebuild = rebuildHolding(root);
     await until(() => rebuild.said().includes('holding'));
     // Noticed on the next call even before the monitor looks.
-    const during = await engine.getToolHandler().execute('codegraph_search', { query: 'heldSymbol' });
+    const during = await engine.getToolHandler().execute('graphcall_search', { query: 'heldSymbol' });
     expect(during.isError).not.toBe(true);
     expect(text(during)).toContain('index is being built right now');
     expect(engine.isSteppedAside()).toBe(true);
     // Nothing is held for the rebuild to wait on.
     await until(() => readWriterLock(root) === null);
-    expect(engine.hasDefaultCodeGraph()).toBe(false);
+    expect(engine.hasDefaultGraphCall()).toBe(false);
 
     rebuild.kill('SIGKILL');
     await until(() => !engine!.isSteppedAside(), 20000);
     expect(readWriterLock(root)).toMatchObject({ pid: process.pid, mode: 'fallback' });
-    const after = await engine.getToolHandler().execute('codegraph_search', { query: 'heldSymbol' });
+    const after = await engine.getToolHandler().execute('graphcall_search', { query: 'heldSymbol' });
     expect(after.isError).not.toBe(true);
     expect(text(after)).toContain('heldSymbol');
-    expect(engine.getToolHandler().hasDefaultCodeGraph()).toBe(true);
+    expect(engine.getToolHandler().hasDefaultGraphCall()).toBe(true);
   });
 
   it('tries again when opening the project after the rebuild throws, instead of ending the server', async () => {
@@ -282,7 +282,7 @@ describe('an engine that holds the project on its own', () => {
     await until(() => rebuild.said().includes('holding'));
     engine = new MCPEngine({ rebuildHandover: { root } });
     await engine.ensureInitialized(root);
-    expect(engine.hasDefaultCodeGraph()).toBe(false);
+    expect(engine.hasDefaultGraphCall()).toBe(false);
 
     // The search for the project throws, as when its folder goes between two looks at it.
     const directory = require(path.join(DIST, 'directory.js')) as typeof import('../src/directory');
@@ -299,7 +299,7 @@ describe('an engine that holds the project on its own', () => {
     process.on('uncaughtException', (err) => { uncaught.push(err); });
     try {
       rebuild.kill('SIGKILL');
-      await until(() => engine!.hasDefaultCodeGraph() || uncaught.length > 0);
+      await until(() => engine!.hasDefaultGraphCall() || uncaught.length > 0);
     } finally {
       directory.resolveServerRoot = search;
       process.removeAllListeners('uncaughtException');
@@ -310,7 +310,7 @@ describe('an engine that holds the project on its own', () => {
     expect(scannedBelow).toEqual([true, false, false]);
     // Cleared, so a later rebuild's failure is said again.
     expect((engine as unknown as { loggedReopenFailure: string | null }).loggedReopenFailure).toBeNull();
-    expect(text(await engine.getToolHandler().execute('codegraph_search', { query: 'laterSymbol' }))).toContain('laterSymbol');
+    expect(text(await engine.getToolHandler().execute('graphcall_search', { query: 'laterSymbol' }))).toContain('laterSymbol');
   });
 
   it('remembers the path its session started from through two rebuilds back to back', async () => {
@@ -319,7 +319,7 @@ describe('an engine that holds the project on its own', () => {
     fs.mkdirSync(from);
     engine = new MCPEngine({ rebuildHandover: { root } });
     await engine.ensureInitialized(from);
-    expect(engine.hasDefaultCodeGraph()).toBe(true);
+    expect(engine.hasDefaultGraphCall()).toBe(true);
 
     // The second rebuild starts as the engine reopens after the first.
     const inside = engine as unknown as { doInitialize(from: string): Promise<void>; searchedFrom: string };
@@ -343,10 +343,10 @@ describe('an engine that holds the project on its own', () => {
     await until(() => met);
     await new Promise((r) => setTimeout(r, 50));
     // What a session without a path of its own searches from on its next call.
-    expect(engine.hasDefaultCodeGraph()).toBe(false);
+    expect(engine.hasDefaultGraphCall()).toBe(false);
     expect(engine.getProjectPath()).toBe(from);
     second!.kill('SIGKILL');
-    await until(() => engine!.hasDefaultCodeGraph() && !engine!.isSteppedAside());
+    await until(() => engine!.hasDefaultGraphCall() && !engine!.isSteppedAside());
     expect(inside.searchedFrom).toBe(from);
   });
 
@@ -377,11 +377,11 @@ describe('an engine that holds the project on its own', () => {
     await until(() => rebuild.said().includes('holding'));
     await new Promise((r) => setTimeout(r, 500));
     expect(engine.isSteppedAside()).toBe(false);
-    expect(engine.hasDefaultCodeGraph()).toBe(true);
+    expect(engine.hasDefaultGraphCall()).toBe(true);
   });
 });
 
-describe('a first `codegraph init` under an engine that found no index', () => {
+describe('a first `graphcall init` under an engine that found no index', () => {
   let engine: InstanceType<typeof MCPEngine> | null = null;
   afterEach(async () => {
     await engine?.stop();
@@ -392,19 +392,19 @@ describe('a first `codegraph init` under an engine that found no index', () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-handover-init-')));
     roots.push(root);
     fs.writeFileSync(path.join(root, 'app.ts'), 'export function firstSymbol() { return secondSymbol(); }\nexport function secondSymbol() { return 1; }\n');
-    // As a direct-mode server starts where there is no `.codegraph/` yet.
+    // As a direct-mode server starts where there is no `.graphcall/` yet.
     engine = new MCPEngine({ rebuildHandover: { root: null } });
     await engine.ensureInitialized(root);
-    expect(engine.hasDefaultCodeGraph()).toBe(false);
+    expect(engine.hasDefaultGraphCall()).toBe(false);
 
     // Outside the project: `hold.go` in it would be indexed as a Go file.
     const holdDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-handover-hold-')));
     roots.push(holdDir);
     const hold = path.join(holdDir, 'hold');
     const init = spawn(process.execPath, ['--liftoff-only', '--require', path.join(__dirname, 'fixtures', 'hold-index.cjs'),
-      path.join(DIST, 'bin', 'codegraph.js'), 'init', '--yes'], {
+      path.join(DIST, 'bin', 'graphcall.js'), 'init', '--yes'], {
       cwd: root, stdio: ['ignore', 'pipe', 'inherit'],
-      env: { ...process.env, CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_PARALLEL_RESOLVE_MIN: '0', CG_TEST_HOLD: hold },
+      env: { ...process.env, GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_PARALLEL_RESOLVE_MIN: '0', CG_TEST_HOLD: hold },
     });
     children.push(init);
     let said = '';
@@ -412,7 +412,7 @@ describe('a first `codegraph init` under an engine that found no index', () => {
     const ask = async (): Promise<string> => {
       // What a session does before each call that finds no project open.
       engine!.retryInitializeSync(root);
-      const result = await engine!.getToolHandler().execute('codegraph_search', { query: 'firstSymbol' });
+      const result = await engine!.getToolHandler().execute('graphcall_search', { query: 'firstSymbol' });
       expect(result.isError).not.toBe(true);
       return text(result);
     };
@@ -425,8 +425,8 @@ describe('a first `codegraph init` under an engine that found no index', () => {
     expect(init.exitCode, said).toBe(0);
     expect(during).toContain('index is being built right now');
     expect(await ask()).toContain('app.ts');
-    expect(engine.hasDefaultCodeGraph()).toBe(true);
-    const cg = CodeGraph.openSync(root);
+    expect(engine.hasDefaultGraphCall()).toBe(true);
+    const cg = GraphCall.openSync(root);
     try { expect(cg.getIndexState()).toBe('complete'); } finally { cg.close(); }
     await until(() => readWriterLock(root)?.pid === process.pid);
   });
@@ -446,7 +446,7 @@ describe('a project held by projectPath', () => {
     engine = new MCPEngine({ watch: true });
     await engine.ensureInitialized(own);
     const handler = engine.getToolHandler();
-    const first = await handler.execute('codegraph_search', { query: 'secondSymbol', projectPath: second });
+    const first = await handler.execute('graphcall_search', { query: 'secondSymbol', projectPath: second });
     expect(text(first)).toContain('secondSymbol');
     // Its lease holds that project's writer lock, in fallback mode: what the rebuild waits on.
     await until(() => readWriterLock(second)?.ready);
@@ -460,15 +460,15 @@ describe('a project held by projectPath', () => {
     // Same handler: nothing the session knows is reset, and its own project is served.
     expect(engine.getToolHandler()).toBe(handler);
     expect(engine.isSteppedAside()).toBe(false);
-    const ownDuring = await handler.execute('codegraph_search', { query: 'ownSymbol' });
+    const ownDuring = await handler.execute('graphcall_search', { query: 'ownSymbol' });
     expect(text(ownDuring)).toContain('ownSymbol');
-    const during = await handler.execute('codegraph_search', { query: 'secondSymbol', projectPath: second });
+    const during = await handler.execute('graphcall_search', { query: 'secondSymbol', projectPath: second });
     expect(during.isError).not.toBe(true);
     expect(text(during)).toContain('index is being built right now');
 
     rebuild.kill('SIGKILL');
     await until(() => rebuild.exitCode !== null || rebuild.signalCode !== null);
-    const after = await handler.execute('codegraph_search', { query: 'secondSymbol', projectPath: second });
+    const after = await handler.execute('graphcall_search', { query: 'secondSymbol', projectPath: second });
     expect(after.isError).not.toBe(true);
     expect(text(after)).toContain('secondSymbol');
     expect(handler.heldProjectRoots()).toEqual([second]);
@@ -481,11 +481,11 @@ describe('a project held by projectPath', () => {
     engine = new MCPEngine({ watch: true });
     await engine.ensureInitialized(own);
     const handler = engine.getToolHandler();
-    await handler.execute('codegraph_search', { query: 'secondSymbol', projectPath: second });
+    await handler.execute('graphcall_search', { query: 'secondSymbol', projectPath: second });
     // Taken here, in a process of its own, right before the call.
     const rebuild = rebuildHolding(second);
     await until(() => rebuild.said().includes('holding'));
-    const during = await handler.execute('codegraph_search', { query: 'secondSymbol', projectPath: second });
+    const during = await handler.execute('graphcall_search', { query: 'secondSymbol', projectPath: second });
     expect(during.isError).not.toBe(true);
     expect(text(during)).toContain('index is being built right now');
     await until(() => readWriterLock(second) === null, 20000);

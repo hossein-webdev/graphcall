@@ -11,21 +11,21 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 const GO_MOD = 'module example.com/app\n\ngo 1.22\n';
 const RUN = 'func run(a, b int) int { return a + b }';
 
 let tempDir: string;
-let cg: CodeGraph | null = null;
+let cg: GraphCall | null = null;
 
 async function edges(files: Record<string, string>, fromName: string): Promise<string[]> {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-2580-'));
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-2580-'));
   for (const [rel, source] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(tempDir, rel)), { recursive: true });
     fs.writeFileSync(path.join(tempDir, rel), source);
   }
-  cg = await CodeGraph.init(tempDir, { index: true });
+  cg = await GraphCall.init(tempDir, { index: true });
   cg.resolveReferences();
   const from = cg.getNodesByKind('function').find((n) => n.name === fromName)!;
   expect(from).toBeDefined();

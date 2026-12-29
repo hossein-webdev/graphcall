@@ -19,7 +19,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { DatabaseConnection, getDatabasePath } from '../src/db';
 
 type Files = Record<string, string>;
@@ -59,7 +59,7 @@ const LINKS = [
 ];
 
 let roots: string[] = [];
-let graphs: CodeGraph[] = [];
+let graphs: GraphCall[] = [];
 
 afterEach(() => {
   for (const graph of graphs) graph.close();
@@ -81,14 +81,14 @@ function write(root: string, files: Files): void {
   }
 }
 
-async function index(root: string): Promise<CodeGraph> {
-  const graph = await CodeGraph.init(root, { index: true });
+async function index(root: string): Promise<GraphCall> {
+  const graph = await GraphCall.init(root, { index: true });
   graphs.push(graph);
   return graph;
 }
 
 /** Every edge, by its ends' natural keys, with where it is written and how it resolved. */
-function edgesOf(graph: CodeGraph): string[] {
+function edgesOf(graph: GraphCall): string[] {
   const keys = new Map(
     graph.getFiles()
       .flatMap((file) => graph.getNodesInFile(file.path))
@@ -100,7 +100,7 @@ function edgesOf(graph: CodeGraph): string[] {
 }
 
 /** The calls on a lowercase local's member (`cache.get`): `<refName>: <edge> <source file> -> <target kind> <file>::<qualified name>`. */
-function localMemberLinksOf(graph: CodeGraph): string[] {
+function localMemberLinksOf(graph: GraphCall): string[] {
   const ids = graph.getFiles().flatMap((file) => graph.getNodesInFile(file.path)).map((n) => n.id);
   const links: string[] = [];
   for (const edge of graph.getOutgoingEdgesFrom(ids, ['calls'])) {
@@ -202,7 +202,7 @@ describe('a failed member call on a typed local', () => {
         "  return ['k'].map(this.peek);\n" +
         '}\n',
     });
-    (await CodeGraph.init(root, { index: true })).close();
+    (await GraphCall.init(root, { index: true })).close();
 
     const db = DatabaseConnection.open(getDatabasePath(root));
     try {

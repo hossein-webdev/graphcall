@@ -23,21 +23,21 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === '--dist') dist = resolve(args[++i]);
   else projects.push(resolve(args[i]));
 }
-process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
-process.env.CODEGRAPH_NO_PARALLEL_RESOLVE = '1';
-process.env.CODEGRAPH_NO_DAEMON = '1';
-process.env.CODEGRAPH_TELEMETRY = '0';
+process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
+process.env.GRAPHCALL_NO_PARALLEL_RESOLVE = '1';
+process.env.GRAPHCALL_NO_DAEMON = '1';
+process.env.GRAPHCALL_TELEMETRY = '0';
 process.env.DO_NOT_TRACK = '1';
 import { installGateReplay } from './resolve-pascal-gate-lib.mjs';
-const { total, examples, defers, req, CodeGraph } = installGateReplay(dist);
+const { total, examples, defers, req, GraphCall } = installGateReplay(dist);
 for (const project of projects) {
   const work = mkdtempSync(join(tmpdir(), 'cg-pascal-gate-'));
   const copy = join(work, basename(project));
   const before = { ...total };
   try {
-    cpSync(project, copy, { recursive: true, filter: (src) => !['.codegraph', 'node_modules', '.git'].includes(basename(src)) });
+    cpSync(project, copy, { recursive: true, filter: (src) => !['.graphcall', 'node_modules', '.git'].includes(basename(src)) });
     const t0 = Date.now();
-    const graph = await CodeGraph.init(copy, { index: true });
+    const graph = await GraphCall.init(copy, { index: true });
     graph.close();
     const d = Object.fromEntries(Object.entries(total).map(([k, v]) => [k, v - before[k]]));
     console.log(`${project} (${((Date.now() - t0) / 1000).toFixed(1)} s): ${JSON.stringify(d)}`);

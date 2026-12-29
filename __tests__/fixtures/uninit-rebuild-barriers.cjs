@@ -6,7 +6,7 @@ if (isMainThread) {
   const {
     UNINIT_REBUILD_MODE: mode, UNINIT_REBUILD_SIGNALS: signals, UNINIT_REBUILD_DIR: dir,
   } = process.env;
-  const dbPath = path.join(dir, 'codegraph.db');
+  const dbPath = path.join(dir, 'graphcall.db');
   const slot = path.join(dir, 'rebuild.pid');
   const sleep = new Int32Array(new SharedArrayBuffer(4));
 
@@ -25,7 +25,7 @@ if (isMainThread) {
   }
 
   if (mode === 'temp-collision') {
-    const staged = [`${slot}.${process.pid}.tmp`, path.join(dir, `codegraph.lock.${process.pid}.${threadId}.tmp`)];
+    const staged = [`${slot}.${process.pid}.tmp`, path.join(dir, `graphcall.lock.${process.pid}.${threadId}.tmp`)];
     for (const file of staged) fs.linkSync(path.join(signals, 'outside-index'), file);
     let removingData = false;
     const remove = fs.rmSync;
@@ -102,7 +102,7 @@ if (isMainThread) {
   if (mode === 'cleanup' || mode === 'busy') {
     function beforeRemove(file) {
       if (mode === 'cleanup' && (file === dir || path.basename(file) === 'cleanup-sentinel')) pause('cleanup');
-      if (mode === 'busy' && (file === dir || path.basename(file) === 'codegraph.db')) {
+      if (mode === 'busy' && (file === dir || path.basename(file) === 'graphcall.db')) {
         throw Object.assign(new Error('Database file is busy'), { code: 'EPERM' });
       }
     }

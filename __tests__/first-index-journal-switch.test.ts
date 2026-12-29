@@ -3,7 +3,7 @@
  *
  * The first index of a fresh project leaves WAL for an in-memory journal, for
  * speed. SQLite refuses that, at once and without the busy wait, while any other
- * connection has the file open: a server or `codegraph status` checking whether
+ * connection has the file open: a server or `graphcall status` checking whether
  * the project is indexed is enough. The main connection stayed in WAL then, but
  * the store worker was still told to make the same switch. It was refused because
  * of the main connection itself, and the build failed with "store worker:
@@ -51,8 +51,8 @@ const script = `
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const [dist, dir, other] = process.argv.slice(1);
-const { default: CodeGraph } = require(path.join(dist, 'index.js'));
-const cg = CodeGraph.initSync(dir);
+const { default: GraphCall } = require(path.join(dist, 'index.js'));
+const cg = GraphCall.initSync(dir);
 const db = cg.db.getDb();
 const file = cg.db.getPath();
 const report = { failed: null, refused: false, other: null, modes: [] };
@@ -119,7 +119,7 @@ function writeProject(name: string): string {
 
 /** What a build left on disk: the graph's size, its state, and the file's journal mode. */
 function left(dir: string) {
-  const db = new DatabaseSync(path.join(dir, '.codegraph', 'codegraph.db'), { readOnly: true });
+  const db = new DatabaseSync(path.join(dir, '.graphcall', 'graphcall.db'), { readOnly: true });
   const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
   try {
     return {
@@ -140,7 +140,7 @@ function firstIndex(name: string, other: Other) {
   const child = spawnSync(process.execPath, [...WASM_RUNTIME_FLAGS, '-e', script, DIST, dir, other], {
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, CODEGRAPH_TELEMETRY: '0' },
+    env: { ...process.env, GRAPHCALL_TELEMETRY: '0' },
   });
   expect(child.stdout, `no report: ${child.stderr}`).toMatch(/^\{/);
   return { report: JSON.parse(child.stdout) as Report, left: left(dir) };
@@ -171,14 +171,14 @@ describe('a first index another connection looks at as it starts', () => {
     expect.soft(left).toEqual(undisturbed.left);
   }, 150_000);
 
-  it('`codegraph init` finishes while another process has the database open', async () => {
+  it('`graphcall init` finishes while another process has the database open', async () => {
     const undisturbed = firstIndex('alone', 'nothing');
     const dir = writeProject('cli');
     const hold = path.join(root, 'hold');
     const init = spawn(process.execPath,
-      [...WASM_RUNTIME_FLAGS, '--require', HOLD_INDEX, path.join(DIST, 'bin/codegraph.js'), 'init', '--yes'],
+      [...WASM_RUNTIME_FLAGS, '--require', HOLD_INDEX, path.join(DIST, 'bin/graphcall.js'), 'init', '--yes'],
       { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, CODEGRAPH_TELEMETRY: '0', CG_TEST_HOLD: hold, CG_TEST_HOLD_AT: 'start' } });
+        env: { ...process.env, GRAPHCALL_TELEMETRY: '0', CG_TEST_HOLD: hold, CG_TEST_HOLD_AT: 'start' } });
     let output = '';
     init.stdout.on('data', (b) => { output += b; });
     init.stderr.on('data', (b) => { output += b; });
@@ -189,7 +189,7 @@ describe('a first index another connection looks at as it starts', () => {
         if (Date.now() > end || init.exitCode !== null) throw new Error(`init never began to index: ${output}`);
         await new Promise((r) => setTimeout(r, 25));
       }
-      look = new DatabaseSync(path.join(dir, '.codegraph', 'codegraph.db'), { readOnly: true });
+      look = new DatabaseSync(path.join(dir, '.graphcall', 'graphcall.db'), { readOnly: true });
       look.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'nodes'").get();
       fs.writeFileSync(`${hold}.go`, '');
       const exitCode = await exited;

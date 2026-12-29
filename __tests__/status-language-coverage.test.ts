@@ -13,12 +13,12 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { MAX_SOURCE_FILE_SIZE_BYTES } from '../src/file-limits';
 import { ToolHandler } from '../src/mcp/tools';
 import { endFreshnessMeasurements } from '../src/mcp/index-freshness';
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 // These index a project and spawn the real CLI, up to several times a test.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -30,7 +30,7 @@ describe('status language coverage', () => {
   let dir: string;
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-language-coverage-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-language-coverage-'));
   });
 
   afterEach(() => {
@@ -45,9 +45,9 @@ describe('status language coverage', () => {
     }
   }
 
-  async function indexed(files: Record<string, string>): Promise<CodeGraph> {
+  async function indexed(files: Record<string, string>): Promise<GraphCall> {
     write(files);
-    const cg = await CodeGraph.init(dir);
+    const cg = await GraphCall.init(dir);
     await cg.indexAll();
     return cg;
   }
@@ -59,7 +59,7 @@ describe('status language coverage', () => {
   function status(...args: string[]): { code: number | null; stdout: string; stderr: string } {
     const run = spawnSync(process.execPath, [BIN, 'status', dir, ...args], {
       encoding: 'utf-8',
-      env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', NO_COLOR: '1' },
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', NO_COLOR: '1' },
     });
     return { code: run.status, stdout: run.stdout, stderr: run.stderr };
   }
@@ -138,12 +138,12 @@ describe('status language coverage', () => {
       };
       const handler = new ToolHandler(cg);
 
-      const explored = await handler.execute('codegraph_explore', { query: 'alpha' });
+      const explored = await handler.execute('graphcall_explore', { query: 'alpha' });
       expect(explored.isError).toBeFalsy();
       cg.getStats();
       expect(calls).toBe(0);
 
-      await handler.execute('codegraph_status', {});
+      await handler.execute('graphcall_status', {});
       expect(calls).toBe(1);
       await endFreshnessMeasurements();
       cg.close();
@@ -223,7 +223,7 @@ describe('status language coverage', () => {
     function setIndexState(state: string): void {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { DatabaseSync } = require('node:sqlite');
-      const db = new DatabaseSync(path.join(dir, '.codegraph', 'codegraph.db'));
+      const db = new DatabaseSync(path.join(dir, '.graphcall', 'graphcall.db'));
       db.prepare(
         "INSERT INTO project_metadata (key, value, updated_at) VALUES ('index_state', ?, 0) " +
           'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -275,8 +275,8 @@ describe('status language coverage', () => {
     it('fails while a rebuild runs: its numbers are a snapshot', async () => {
       await indexedAndClosed(healthy);
       const lock = JSON.stringify({ pid: process.pid, mode: 'rebuild', startedAt: Date.now(), ready: false });
-      fs.writeFileSync(path.join(dir, '.codegraph', 'rebuild.pid'), lock);
-      fs.writeFileSync(path.join(dir, '.codegraph', 'writer.pid'), lock);
+      fs.writeFileSync(path.join(dir, '.graphcall', 'rebuild.pid'), lock);
+      fs.writeFileSync(path.join(dir, '.graphcall', 'writer.pid'), lock);
 
       expect(status().code).toBe(0);
       expect(status('--strict').code).toBe(1);
@@ -312,13 +312,13 @@ describe('status language coverage', () => {
     });
   });
 
-  describe('codegraph_status', () => {
+  describe('graphcall_status', () => {
     afterEach(async () => {
       await endFreshnessMeasurements();
     });
 
-    async function statusText(cg: CodeGraph): Promise<string> {
-      const result = await new ToolHandler(cg).execute('codegraph_status', {});
+    async function statusText(cg: GraphCall): Promise<string> {
+      const result = await new ToolHandler(cg).execute('graphcall_status', {});
       expect(result.isError).toBeFalsy();
       return result.content[0]!.text as string;
     }

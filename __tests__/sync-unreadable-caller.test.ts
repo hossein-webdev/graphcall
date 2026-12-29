@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CodeGraph, type IndexOptions } from '../src';
+import { GraphCall, type IndexOptions } from '../src';
 import { MAX_SOURCE_FILE_SIZE_BYTES } from '../src/file-limits';
 
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
@@ -13,7 +13,7 @@ const callerSource = "import { createOrder } from '../zz';\nexport function invo
 
 describe('sync across an unreadable caller', () => {
   let root: string;
-  let graph: CodeGraph;
+  let graph: GraphCall;
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-unreadable-caller-')));
@@ -33,13 +33,13 @@ describe('sync across an unreadable caller', () => {
   }
 
   async function index(): Promise<void> {
-    graph = CodeGraph.initSync(root);
+    graph = GraphCall.initSync(root);
     expect((await graph.indexAll()).success).toBe(true);
   }
 
   function reopen(): void {
     graph.close();
-    graph = CodeGraph.openSync(root);
+    graph = GraphCall.openSync(root);
   }
 
   function callTargets(): Array<string | undefined> {
@@ -227,7 +227,7 @@ describe('sync across an unreadable caller', () => {
   });
 
   it('opens each readable caller once when same-name resolution exceeds the content cache', async () => {
-    vi.stubEnv('CODEGRAPH_RESOLVER_CACHE_SIZE', '64');
+    vi.stubEnv('GRAPHCALL_RESOLVER_CACHE_SIZE', '64');
     const callers = [caller, ...Array.from({ length: 79 }, (_, i) => `hidden/probe-${i}.ts`)];
     for (const file of callers) write(file, callerSource);
     write('zz.ts', 'export function createOrder() { return 2; }');

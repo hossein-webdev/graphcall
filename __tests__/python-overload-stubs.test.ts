@@ -11,15 +11,15 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 let tempDir: string | undefined;
-let cg: CodeGraph | null = null;
+let cg: GraphCall | null = null;
 
-async function index(files: Record<string, string>): Promise<CodeGraph> {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-2963-'));
+async function index(files: Record<string, string>): Promise<GraphCall> {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-2963-'));
   write(files);
-  cg = await CodeGraph.init(tempDir, { index: true });
+  cg = await GraphCall.init(tempDir, { index: true });
   return cg;
 }
 

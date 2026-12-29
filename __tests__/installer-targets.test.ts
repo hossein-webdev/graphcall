@@ -31,9 +31,9 @@ import {
 } from '../src/installer/targets/codex';
 import { atomicWriteFileSync, ConfigNotEditableError, configDirFromEnv, replaceOrAppendMarkedSection, removeMarkedSection } from '../src/installer/targets/shared';
 import {
-  CODEGRAPH_INSTRUCTIONS_BLOCK,
-  CODEGRAPH_SECTION_END,
-  CODEGRAPH_SECTION_START,
+  GRAPHCALL_INSTRUCTIONS_BLOCK,
+  GRAPHCALL_SECTION_END,
+  GRAPHCALL_SECTION_START,
   OPENCODE_INSTRUCTIONS_BLOCK,
 } from '../src/installer/instructions-template';
 
@@ -52,7 +52,7 @@ function mkTmpDir(label: string): string {
 }
 
 describe('standalone installer Windows shell guidance (#1294)', () => {
-  const command = 'irm https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.ps1 | iex';
+  const command = 'irm https://raw.githubusercontent.com/hossein-webdev/graphcall/main/install.ps1 | iex';
   const source = fs.readFileSync(path.join(__dirname, '..', 'install.sh'), 'utf8');
 
   // Stub uname and downloads, but execute the complete shipped installer.
@@ -131,21 +131,21 @@ function setHome(dir: string): { restore: () => void } {
   };
 }
 
-// A marker-delimited CodeGraph block exactly as a previous installer
+// A marker-delimited GraphCall block exactly as a previous installer
 // wrote it. Issue #529: the installer no longer writes an instructions
 // file, but install (self-heal on upgrade) and uninstall both still
 // strip a block a prior install left, so we plant this to exercise it.
 const LEGACY_BLOCK = [
-  '<!-- CODEGRAPH_START -->',
-  '## CodeGraph',
+  '<!-- GRAPHCALL_START -->',
+  '## GraphCall',
   '',
-  'Prefer `codegraph_search` / `codegraph_callers` over grep.',
-  '<!-- CODEGRAPH_END -->',
+  'Prefer `graphcall_search` / `graphcall_callers` over grep.',
+  '<!-- GRAPHCALL_END -->',
 ].join('\n');
 
 /** The block target `id` writes: OpenCode's names the tool the way OpenCode lists it (#1267). */
 function blockFor(id: string): string {
-  return id === 'opencode' ? OPENCODE_INSTRUCTIONS_BLOCK : CODEGRAPH_INSTRUCTIONS_BLOCK;
+  return id === 'opencode' ? OPENCODE_INSTRUCTIONS_BLOCK : GRAPHCALL_INSTRUCTIONS_BLOCK;
 }
 
 describe('Installer targets — contract', () => {
@@ -233,16 +233,16 @@ describe('Installer targets — contract', () => {
             const after = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
             if (target.id === 'opencode') {
               expect(after.mcp.other).toBeDefined();
-              expect(after.mcp.servers.codegraph).toBeDefined();
-              expect(after.mcp.servers.codegraph.codemode).toBe(false);
-              expect(after.mcp.servers.codegraph.disabled).toBe(false);
-              expect(after.mcp.codegraph).toBeUndefined();
+              expect(after.mcp.servers.graphcall).toBeDefined();
+              expect(after.mcp.servers.graphcall.codemode).toBe(false);
+              expect(after.mcp.servers.graphcall.disabled).toBe(false);
+              expect(after.mcp.graphcall).toBeUndefined();
             } else if (target.id === 'copilot-vscode' || target.id === 'copilot-jetbrains') {
               expect(after.servers.other).toBeDefined();
-              expect(after.servers.codegraph).toBeDefined();
+              expect(after.servers.graphcall).toBeDefined();
             } else {
               expect(after.mcpServers.other).toBeDefined();
-              expect(after.mcpServers.codegraph).toBeDefined();
+              expect(after.mcpServers.graphcall).toBeDefined();
             }
           });
 
@@ -288,7 +288,7 @@ describe('Installer targets — partial-state idempotency', () => {
     fs.rmSync(tmpCwd, { recursive: true, force: true });
   });
 
-  it('codex: install writes config.toml AND the AGENTS.md codegraph block (#704)', () => {
+  it('codex: install writes config.toml AND the AGENTS.md graphcall block (#704)', () => {
     const codex = getTarget('codex')!;
     const first = codex.install('global', { autoAllow: false });
     const agentsMd = path.join(tmpHome, '.codex', 'AGENTS.md');
@@ -297,14 +297,14 @@ describe('Installer targets — partial-state idempotency', () => {
     // harnesses read AGENTS.md but never the MCP initialize instructions).
     expect(fs.existsSync(agentsMd)).toBe(true);
     const body = fs.readFileSync(agentsMd, 'utf-8');
-    expect(body).toContain('## CodeGraph');
-    expect(body).toContain('codegraph explore');
+    expect(body).toContain('## GraphCall');
+    expect(body).toContain('graphcall explore');
     // Re-install is fully unchanged (byte-equal block → idempotent).
     const second = codex.install('global', { autoAllow: false });
     for (const f of second.files) expect(f.action).toBe('unchanged');
   });
 
-  it('codex: install replaces a legacy AGENTS.md codegraph block with the current one, keeping user content', () => {
+  it('codex: install replaces a legacy AGENTS.md graphcall block with the current one, keeping user content', () => {
     const codex = getTarget('codex')!;
     const dir = path.join(tmpHome, '.codex');
     fs.mkdirSync(dir, { recursive: true });
@@ -317,8 +317,8 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(body).toContain('# My codex notes');
     expect(body).toContain('Be terse.');
     // Self-heal: the stale pre-#529 body is gone, the current block is in.
-    expect(body).not.toContain('Prefer `codegraph_search`');
-    expect(body).toContain('codegraph explore');
+    expect(body).not.toContain('Prefer `graphcall_search`');
+    expect(body).toContain('graphcall explore');
     const mdEntry = result.files.find((f) => f.path.endsWith('AGENTS.md'));
     expect(mdEntry?.action).toBe('updated');
   });
@@ -334,8 +334,8 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(paths.some((p) => p.endsWith('/AGENTS.md') && !p.includes('/.codex/'))).toBe(true);
 
     const toml = fs.readFileSync(path.join(process.cwd(), '.codex', 'config.toml'), 'utf-8');
-    expect(toml).toContain('[mcp_servers.codegraph]');
-    expect(fs.readFileSync(path.join(process.cwd(), 'AGENTS.md'), 'utf-8')).toContain('codegraph explore');
+    expect(toml).toContain('[mcp_servers.graphcall]');
+    expect(fs.readFileSync(path.join(process.cwd(), 'AGENTS.md'), 'utf-8')).toContain('graphcall explore');
 
     // The project layer is only applied in a trusted project, so say so
     // instead of reporting a silent success.
@@ -356,7 +356,7 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(codex.detect('local').alreadyConfigured).toBe(false);
     expect(codex.detect('global').alreadyConfigured).toBe(true);
     expect(fs.readFileSync(path.join(tmpHome, '.codex', 'config.toml'), 'utf-8'))
-      .toContain('[mcp_servers.codegraph]');
+      .toContain('[mcp_servers.graphcall]');
   });
 
   it('opencode: prefers .jsonc when both .json and .jsonc exist', () => {
@@ -372,7 +372,7 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(written.action).not.toBe('not-found');
     // The .json file is left alone.
     const jsonText = fs.readFileSync(path.join(dir, 'opencode.json'), 'utf-8');
-    expect(jsonText).not.toContain('codegraph');
+    expect(jsonText).not.toContain('graphcall');
   });
 
   it('opencode: uses .json when only .json exists (no .jsonc)', () => {
@@ -417,7 +417,7 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(afterInstall).toContain('// top-level note about my opencode setup');
     expect(afterInstall).toContain('/* multi-line block comment');
     expect(afterInstall).toContain('// pinned');
-    expect(afterInstall).toContain('"codegraph"');
+    expect(afterInstall).toContain('"graphcall"');
     expect(afterInstall).toContain('"providers"');
 
     // Idempotent re-run reports unchanged, file is byte-identical.
@@ -426,16 +426,16 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(fs.readFileSync(file, 'utf-8')).toBe(afterInstall);
   });
 
-  it('opencode: install writes the AGENTS.md codegraph block (#704)', () => {
+  it('opencode: install writes the AGENTS.md graphcall block (#704)', () => {
     const opencode = getTarget('opencode')!;
     const result = opencode.install('global', { autoAllow: true });
     const agentsMd = path.join(tmpHome, '.config', 'opencode', 'AGENTS.md');
     expect(fs.existsSync(agentsMd)).toBe(true);
-    expect(fs.readFileSync(agentsMd, 'utf-8')).toContain('codegraph explore');
+    expect(fs.readFileSync(agentsMd, 'utf-8')).toContain('graphcall explore');
     expect(result.files.find((f) => f.path.endsWith('AGENTS.md'))?.action).toBe('created');
   });
 
-  it('opencode: install replaces a legacy AGENTS.md codegraph block, preserving user content', () => {
+  it('opencode: install replaces a legacy AGENTS.md graphcall block, preserving user content', () => {
     const opencode = getTarget('opencode')!;
     const dir = path.join(tmpHome, '.config', 'opencode');
     fs.mkdirSync(dir, { recursive: true });
@@ -447,12 +447,12 @@ describe('Installer targets — partial-state idempotency', () => {
     const body = fs.readFileSync(agentsMd, 'utf-8');
     expect(body).toContain('# My personal opencode instructions');
     expect(body).toContain('Always respond in pirate.');
-    expect(body).not.toContain('Prefer `codegraph_search`');
-    expect(body).toContain('codegraph explore');
+    expect(body).not.toContain('Prefer `graphcall_search`');
+    expect(body).toContain('graphcall explore');
     expect(result.files.find((f) => f.path.endsWith('AGENTS.md'))?.action).toBe('updated');
   });
 
-  it('opencode: uninstall strips a leftover codegraph block from AGENTS.md, keeping user content', () => {
+  it('opencode: uninstall strips a leftover graphcall block from AGENTS.md, keeping user content', () => {
     const opencode = getTarget('opencode')!;
     const dir = path.join(tmpHome, '.config', 'opencode');
     fs.mkdirSync(dir, { recursive: true });
@@ -464,7 +464,7 @@ describe('Installer targets — partial-state idempotency', () => {
     const body = fs.readFileSync(agentsMd, 'utf-8');
     expect(body).toContain('# My personal opencode instructions');
     expect(body).toContain('Always respond in pirate.');
-    expect(body).not.toContain('CODEGRAPH_START');
+    expect(body).not.toContain('GRAPHCALL_START');
   });
 
   it('opencode: local install writes ./opencode.jsonc and the ./AGENTS.md block (#704)', () => {
@@ -477,7 +477,7 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(fs.existsSync(path.join(process.cwd(), 'AGENTS.md'))).toBe(true);
   });
 
-  it('gemini: install writes settings.json (mcpServers.codegraph) and the GEMINI.md block (#704)', () => {
+  it('gemini: install writes settings.json (mcpServers.graphcall) and the GEMINI.md block (#704)', () => {
     const gemini = getTarget('gemini')!;
     const result = gemini.install('global', { autoAllow: true });
     const settings = path.join(tmpHome, '.gemini', 'settings.json');
@@ -485,10 +485,10 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(result.files.some((f) => f.path === settings)).toBe(true);
     expect(result.files.some((f) => f.path === geminiMd)).toBe(true);
     expect(fs.existsSync(geminiMd)).toBe(true);
-    expect(fs.readFileSync(geminiMd, 'utf-8')).toContain('codegraph explore');
+    expect(fs.readFileSync(geminiMd, 'utf-8')).toContain('graphcall explore');
 
     const cfg = JSON.parse(fs.readFileSync(settings, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toEqual({ type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] });
+    expect(cfg.mcpServers.graphcall).toEqual({ type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] });
   });
 
   it('gemini: install preserves pre-existing settings (security.auth survives)', () => {
@@ -503,10 +503,10 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(settings, 'utf-8'));
     expect(after.security?.auth?.selectedType).toBe('oauth-personal');
-    expect(after.mcpServers?.codegraph).toBeDefined();
+    expect(after.mcpServers?.graphcall).toBeDefined();
   });
 
-  it('gemini: uninstall strips codegraph but leaves pre-existing settings (security.auth) intact', () => {
+  it('gemini: uninstall strips graphcall but leaves pre-existing settings (security.auth) intact', () => {
     const gemini = getTarget('gemini')!;
     const settings = path.join(tmpHome, '.gemini', 'settings.json');
     fs.mkdirSync(path.dirname(settings), { recursive: true });
@@ -531,7 +531,7 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(fs.existsSync(path.join(process.cwd(), 'GEMINI.md'))).toBe(true);
   });
 
-  it('gemini: uninstall strips a leftover GEMINI.md codegraph block, keeping user content', () => {
+  it('gemini: uninstall strips a leftover GEMINI.md graphcall block, keeping user content', () => {
     const gemini = getTarget('gemini')!;
     const geminiMd = path.join(tmpHome, '.gemini', 'GEMINI.md');
     fs.mkdirSync(path.dirname(geminiMd), { recursive: true });
@@ -542,25 +542,25 @@ describe('Installer targets — partial-state idempotency', () => {
     const body = fs.readFileSync(geminiMd, 'utf-8');
     expect(body).toContain('# My personal Gemini context');
     expect(body).toContain('Always respond concisely.');
-    expect(body).not.toContain('CODEGRAPH_START');
+    expect(body).not.toContain('GRAPHCALL_START');
   });
 
-  it('kiro: install writes settings/mcp.json (mcpServers.codegraph) and no steering doc (#529)', () => {
+  it('kiro: install writes settings/mcp.json (mcpServers.graphcall) and no steering doc (#529)', () => {
     const kiro = getTarget('kiro')!;
     const result = kiro.install('global', { autoAllow: true });
     const mcp = path.join(tmpHome, '.kiro', 'settings', 'mcp.json');
-    const steering = path.join(tmpHome, '.kiro', 'steering', 'codegraph.md');
+    const steering = path.join(tmpHome, '.kiro', 'steering', 'graphcall.md');
     expect(result.files.some((f) => f.path === mcp)).toBe(true);
     expect(result.files.some((f) => f.path === steering)).toBe(false);
     expect(fs.existsSync(steering)).toBe(false);
 
     const cfg = JSON.parse(fs.readFileSync(mcp, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toEqual({ type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] });
+    expect(cfg.mcpServers.graphcall).toEqual({ type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] });
   });
 
-  it('kiro: install deletes a leftover steering codegraph.md (self-heal) (#529)', () => {
+  it('kiro: install deletes a leftover steering graphcall.md (self-heal) (#529)', () => {
     const kiro = getTarget('kiro')!;
-    const steering = path.join(tmpHome, '.kiro', 'steering', 'codegraph.md');
+    const steering = path.join(tmpHome, '.kiro', 'steering', 'graphcall.md');
     fs.mkdirSync(path.dirname(steering), { recursive: true });
     fs.writeFileSync(steering, `${LEGACY_BLOCK}\n`);
 
@@ -581,10 +581,10 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(mcp, 'utf-8'));
     expect(after.mcpServers.other).toBeDefined();
-    expect(after.mcpServers.codegraph).toBeDefined();
+    expect(after.mcpServers.graphcall).toBeDefined();
   });
 
-  it('kiro: uninstall strips codegraph but leaves sibling MCP servers intact', () => {
+  it('kiro: uninstall strips graphcall but leaves sibling MCP servers intact', () => {
     const kiro = getTarget('kiro')!;
     const mcp = path.join(tmpHome, '.kiro', 'settings', 'mcp.json');
     fs.mkdirSync(path.dirname(mcp), { recursive: true });
@@ -597,12 +597,12 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(mcp, 'utf-8'));
     expect(after.mcpServers.other).toBeDefined();
-    expect(after.mcpServers.codegraph).toBeUndefined();
+    expect(after.mcpServers.graphcall).toBeUndefined();
   });
 
-  it('kiro: uninstall removes a leftover steering codegraph.md file outright', () => {
+  it('kiro: uninstall removes a leftover steering graphcall.md file outright', () => {
     const kiro = getTarget('kiro')!;
-    const steering = path.join(tmpHome, '.kiro', 'steering', 'codegraph.md');
+    const steering = path.join(tmpHome, '.kiro', 'steering', 'graphcall.md');
     fs.mkdirSync(path.dirname(steering), { recursive: true });
     fs.writeFileSync(steering, `${LEGACY_BLOCK}\n`);
 
@@ -613,7 +613,7 @@ describe('Installer targets — partial-state idempotency', () => {
   it('kiro: uninstall removes our steering doc but leaves a sibling (product.md) untouched', () => {
     const kiro = getTarget('kiro')!;
     const sibling = path.join(tmpHome, '.kiro', 'steering', 'product.md');
-    const ours = path.join(tmpHome, '.kiro', 'steering', 'codegraph.md');
+    const ours = path.join(tmpHome, '.kiro', 'steering', 'graphcall.md');
     fs.mkdirSync(path.dirname(sibling), { recursive: true });
     fs.writeFileSync(sibling, '# Product\n\nMy team practices.\n');
     fs.writeFileSync(ours, `${LEGACY_BLOCK}\n`);
@@ -630,7 +630,7 @@ describe('Installer targets — partial-state idempotency', () => {
     const result = kiro.install('local', { autoAllow: true });
     const paths = result.files.map((f) => f.path.replace(/\\/g, '/'));
     expect(paths.some((p) => p.endsWith('/.kiro/settings/mcp.json'))).toBe(true);
-    expect(paths.some((p) => p.endsWith('/.kiro/steering/codegraph.md'))).toBe(false);
+    expect(paths.some((p) => p.endsWith('/.kiro/steering/graphcall.md'))).toBe(false);
   });
 
   it('antigravity: install writes to LEGACY ~/.gemini/antigravity/mcp_config.json when no migration marker', () => {
@@ -640,7 +640,7 @@ describe('Installer targets — partial-state idempotency', () => {
     const legacyFile = path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json');
     expect(fs.existsSync(legacyFile)).toBe(true);
     const cfg = JSON.parse(fs.readFileSync(legacyFile, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toBeDefined();
+    expect(cfg.mcpServers.graphcall).toBeDefined();
     // Crucially: does NOT touch the Gemini CLI's settings.json.
     expect(fs.existsSync(path.join(tmpHome, '.gemini', 'settings.json'))).toBe(false);
   });
@@ -658,7 +658,7 @@ describe('Installer targets — partial-state idempotency', () => {
     const unifiedFile = path.join(unifiedDir, 'mcp_config.json');
     expect(fs.existsSync(unifiedFile)).toBe(true);
     const cfg = JSON.parse(fs.readFileSync(unifiedFile, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toBeDefined();
+    expect(cfg.mcpServers.graphcall).toBeDefined();
     // Legacy path is NOT touched when the marker tells us migration happened.
     expect(fs.existsSync(path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json'))).toBe(false);
   });
@@ -675,7 +675,7 @@ describe('Installer targets — partial-state idempotency', () => {
     antigravity.install('global', { autoAllow: true });
 
     const cfg = JSON.parse(fs.readFileSync(unifiedFile, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toBeDefined();
+    expect(cfg.mcpServers.graphcall).toBeDefined();
   });
 
   it('antigravity: entry has NO `type` field (Antigravity rejects entries with it)', () => {
@@ -689,21 +689,21 @@ describe('Installer targets — partial-state idempotency', () => {
     const cfg = JSON.parse(fs.readFileSync(
       path.join(tmpHome, '.gemini', 'config', 'mcp_config.json'), 'utf-8'
     ));
-    expect(cfg.mcpServers.codegraph.type).toBeUndefined();
-    expect(cfg.mcpServers.codegraph.command).toBeDefined();
-    expect(cfg.mcpServers.codegraph.args).toEqual(['serve', '--mcp']);
+    expect(cfg.mcpServers.graphcall.type).toBeUndefined();
+    expect(cfg.mcpServers.graphcall.command).toBeDefined();
+    expect(cfg.mcpServers.graphcall.args).toEqual(['serve', '--mcp']);
   });
 
-  it('antigravity: install migrates a legacy codegraph entry to the unified path when marker appears', () => {
+  it('antigravity: install migrates a legacy graphcall entry to the unified path when marker appears', () => {
     const antigravity = getTarget('antigravity')!;
     // Simulate: user installed on the legacy path, then Antigravity
     // migrated their config (dropped the `.migrated` marker + created
-    // the unified file). Re-running codegraph install should land
-    // codegraph in the new file AND strip the stale legacy entry.
+    // the unified file). Re-running graphcall install should land
+    // graphcall in the new file AND strip the stale legacy entry.
     const legacyFile = path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json');
     fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
     fs.writeFileSync(legacyFile, JSON.stringify({
-      mcpServers: { codegraph: { command: 'codegraph', args: ['serve', '--mcp'] } },
+      mcpServers: { graphcall: { command: 'graphcall', args: ['serve', '--mcp'] } },
     }, null, 2) + '\n');
     fs.mkdirSync(path.join(tmpHome, '.gemini', 'config'), { recursive: true });
     fs.writeFileSync(path.join(tmpHome, '.gemini', 'config', '.migrated'), '');
@@ -713,8 +713,8 @@ describe('Installer targets — partial-state idempotency', () => {
     const unified = JSON.parse(fs.readFileSync(
       path.join(tmpHome, '.gemini', 'config', 'mcp_config.json'), 'utf-8'
     ));
-    expect(unified.mcpServers.codegraph).toBeDefined();
-    // Legacy file's codegraph entry got stripped.
+    expect(unified.mcpServers.graphcall).toBeDefined();
+    // Legacy file's graphcall entry got stripped.
     const legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf-8'));
     expect(legacy.mcpServers).toBeUndefined();
   });
@@ -731,7 +731,7 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(mcpFile, 'utf-8'));
     expect(after.mcpServers.other).toBeDefined();
-    expect(after.mcpServers.codegraph).toBeDefined();
+    expect(after.mcpServers.graphcall).toBeDefined();
   });
 
   it('antigravity: install preserves Antigravity-managed fields on sibling servers (e.g. disabled flag)', () => {
@@ -753,10 +753,10 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(unified, 'utf-8'));
     expect(after.mcpServers['code-review-graph'].disabled).toBe(true);
-    expect(after.mcpServers.codegraph).toBeDefined();
+    expect(after.mcpServers.graphcall).toBeDefined();
   });
 
-  it('antigravity: uninstall removes only codegraph, sibling MCP server survives', () => {
+  it('antigravity: uninstall removes only graphcall, sibling MCP server survives', () => {
     const antigravity = getTarget('antigravity')!;
     const mcpFile = path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json');
     fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
@@ -769,12 +769,12 @@ describe('Installer targets — partial-state idempotency', () => {
 
     const after = JSON.parse(fs.readFileSync(mcpFile, 'utf-8'));
     expect(after.mcpServers.other).toBeDefined();
-    expect(after.mcpServers.codegraph).toBeUndefined();
+    expect(after.mcpServers.graphcall).toBeUndefined();
   });
 
   it('antigravity: uninstall sweeps BOTH legacy and unified paths (handles migration half-state)', () => {
     const antigravity = getTarget('antigravity')!;
-    // User had codegraph in BOTH files (e.g. legacy install + post-migration
+    // User had graphcall in BOTH files (e.g. legacy install + post-migration
     // re-install before our migration cleanup landed). Uninstall must clean
     // both so a "fresh slate" really is fresh.
     const legacy = path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json');
@@ -782,10 +782,10 @@ describe('Installer targets — partial-state idempotency', () => {
     fs.mkdirSync(path.dirname(legacy), { recursive: true });
     fs.mkdirSync(path.dirname(unified), { recursive: true });
     fs.writeFileSync(legacy, JSON.stringify({
-      mcpServers: { codegraph: { command: 'codegraph', args: ['serve', '--mcp'] } },
+      mcpServers: { graphcall: { command: 'graphcall', args: ['serve', '--mcp'] } },
     }, null, 2) + '\n');
     fs.writeFileSync(unified, JSON.stringify({
-      mcpServers: { codegraph: { command: 'codegraph', args: ['serve', '--mcp'] } },
+      mcpServers: { graphcall: { command: 'graphcall', args: ['serve', '--mcp'] } },
     }, null, 2) + '\n');
     fs.writeFileSync(path.join(path.dirname(unified), '.migrated'), '');
 
@@ -822,16 +822,16 @@ describe('Installer targets — partial-state idempotency', () => {
     // Antigravity lands on the LEGACY path here since no .migrated marker
     // was planted — same end-to-end check either way.
     const ideCfg = JSON.parse(fs.readFileSync(path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json'), 'utf-8'));
-    expect(cliCfg.mcpServers.codegraph).toBeDefined();
-    expect(ideCfg.mcpServers.codegraph).toBeDefined();
+    expect(cliCfg.mcpServers.graphcall).toBeDefined();
+    expect(ideCfg.mcpServers.graphcall).toBeDefined();
 
     // Uninstall one — the other's MCP entry must survive.
     antigravity.uninstall('global');
     const cliAfter = JSON.parse(fs.readFileSync(path.join(tmpHome, '.gemini', 'settings.json'), 'utf-8'));
-    expect(cliAfter.mcpServers.codegraph).toBeDefined();
+    expect(cliAfter.mcpServers.graphcall).toBeDefined();
   });
 
-  it('hermes: install adds the codegraph MCP server and leaves platform_toolsets alone, preserving existing yaml (#2485)', () => {
+  it('hermes: install adds the graphcall MCP server and leaves platform_toolsets alone, preserving existing yaml (#2485)', () => {
     const hermes = getTarget('hermes')!;
     const config = path.join(tmpHome, '.hermes', 'config.yaml');
     fs.mkdirSync(path.dirname(config), { recursive: true });
@@ -849,16 +849,16 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(result.files[0].action).toBe('updated');
     const body = fs.readFileSync(config, 'utf-8');
     expect(body).toContain('model:\n  default: qwen-3.7');
-    expect(body).toContain('mcp_servers:\n  other:\n    command: other\n  codegraph:\n    command: codegraph');
+    expect(body).toContain('mcp_servers:\n  other:\n    command: other\n  graphcall:\n    command: graphcall');
     // No toolset entry: a list naming no MCP server loads every enabled one.
     expect(body.endsWith(toolsets)).toBe(true);
-    expect(body).not.toContain('mcp-codegraph');
+    expect(body).not.toContain('mcp-graphcall');
 
     const second = hermes.install('global', { autoAllow: true });
     expect(second.files[0].action).toBe('unchanged');
   });
 
-  it('hermes: uninstall removes only codegraph MCP server and toolset entry', () => {
+  it('hermes: uninstall removes only graphcall MCP server and toolset entry', () => {
     const hermes = getTarget('hermes')!;
     const config = path.join(tmpHome, '.hermes', 'config.yaml');
     fs.mkdirSync(path.dirname(config), { recursive: true });
@@ -868,8 +868,8 @@ describe('Installer targets — partial-state idempotency', () => {
 
     hermes.uninstall('global');
     const body = fs.readFileSync(config, 'utf-8');
-    expect(body).not.toContain('codegraph:');
-    expect(body).not.toContain('mcp-codegraph');
+    expect(body).not.toContain('graphcall:');
+    expect(body).not.toContain('mcp-graphcall');
     expect(body).toContain('custom:\n  keep: true');
   });
 
@@ -878,7 +878,7 @@ describe('Installer targets — partial-state idempotency', () => {
   // indent 2). The pre-fix line-based patcher mistook that first list item for
   // the next sibling key and truncated the cli block. Install no longer adds to
   // that list (#2485), but it still has to read it to take out the
-  // `- mcp-codegraph` line an earlier install appended there.
+  // `- mcp-graphcall` line an earlier install appended there.
   it('hermes: install reads the PyYAML-default list-at-same-indent style (issue #456)', () => {
     const hermes = getTarget('hermes')!;
     const config = path.join(tmpHome, '.hermes', 'config.yaml');
@@ -900,13 +900,13 @@ describe('Installer targets — partial-state idempotency', () => {
       '',
     ];
     // As an earlier install left it: our entry appended at the items' indent.
-    fs.writeFileSync(config, [...lines.slice(0, 9), '  - mcp-codegraph', ...lines.slice(9)].join('\n'));
+    fs.writeFileSync(config, [...lines.slice(0, 9), '  - mcp-graphcall', ...lines.slice(9)].join('\n'));
 
     hermes.install('global', { autoAllow: true });
     const body = fs.readFileSync(config, 'utf-8');
 
     // The old entry is gone and every other line is where it was.
-    expect(body).not.toContain('mcp-codegraph');
+    expect(body).not.toContain('mcp-graphcall');
     expect(body.startsWith(lines.join('\n'))).toBe(true);
     // No list items leaked to the platform_toolsets level (indent 0).
     expect(body).not.toMatch(/^- browser/m);
@@ -934,18 +934,18 @@ describe('Installer targets — partial-state idempotency', () => {
 
     hermes.install('global', { autoAllow: true });
     const installed = fs.readFileSync(config, 'utf-8');
-    expect(installed).not.toContain('mcp-codegraph');
+    expect(installed).not.toContain('mcp-graphcall');
     expect(installed.startsWith(original)).toBe(true);
-    expect(installed).toContain('codegraph:');
+    expect(installed).toContain('graphcall:');
 
     hermes.uninstall('global');
     const body = fs.readFileSync(config, 'utf-8');
-    expect(body).not.toContain('mcp-codegraph');
-    expect(body).not.toContain('command: codegraph');
+    expect(body).not.toContain('mcp-graphcall');
+    expect(body).not.toContain('command: graphcall');
     expect(body.startsWith(original)).toBe(true);
   });
 
-  it('opencode: uninstall removes only mcp.servers.codegraph, preserves comments and siblings', () => {
+  it('opencode: uninstall removes only mcp.servers.graphcall, preserves comments and siblings', () => {
     const opencode = getTarget('opencode')!;
     const dir = path.join(tmpHome, '.config', 'opencode');
     fs.mkdirSync(dir, { recursive: true });
@@ -963,19 +963,19 @@ describe('Installer targets — partial-state idempotency', () => {
 
     opencode.install('global', { autoAllow: true });
     const afterInstall = parseJsonc(fs.readFileSync(file, 'utf-8'));
-    expect(afterInstall.mcp.servers.codegraph).toBeDefined();
-    expect(afterInstall.mcp.servers.codegraph.codemode).toBe(false);
+    expect(afterInstall.mcp.servers.graphcall).toBeDefined();
+    expect(afterInstall.mcp.servers.graphcall.codemode).toBe(false);
     expect(afterInstall.mcp.other).toBeDefined();
 
     opencode.uninstall('global');
     const afterUninstall = fs.readFileSync(file, 'utf-8');
-    expect(afterUninstall).not.toContain('codegraph');
+    expect(afterUninstall).not.toContain('graphcall');
     expect(afterUninstall).not.toContain('"servers"');
     expect(afterUninstall).toContain('// important comment');
     expect(afterUninstall).toContain('"other"');
   });
 
-  it('codex: user-added key inside [mcp_servers.codegraph] survives idempotent re-install', () => {
+  it('codex: user-added key inside [mcp_servers.graphcall] survives idempotent re-install', () => {
     const codex = getTarget('codex')!;
     codex.install('global', { autoAllow: false });
     const tomlPath = path.join(tmpHome, '.codex', 'config.toml');
@@ -989,7 +989,7 @@ describe('Installer targets — partial-state idempotency', () => {
     // Re-install: our serializer doesn't know `enabled = true`, so
     // the block no longer matches the canonical form — we'll
     // overwrite it. This is the documented contract: we own the
-    // codegraph block exclusively.
+    // graphcall block exclusively.
     const second = codex.install('global', { autoAllow: false });
     const tomlEntry = second.files.find((f) => f.path.endsWith('config.toml'))!;
     expect(tomlEntry.action).toBe('updated');
@@ -1012,8 +1012,8 @@ describe('Installer targets — partial-state idempotency', () => {
       '',
     ].join('\n');
     fs.writeFileSync(tomlPath, [
-      '[mcp_servers.codegraph]',
-      'command = "old-codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "old-graphcall"',
       'args = ["old"]',
       'description = """',
       'header-shaped text inside a multiline string:',
@@ -1027,7 +1027,7 @@ describe('Installer targets — partial-state idempotency', () => {
     const first = codex.install('global', { autoAllow: false });
     expect(first.files.find((f) => f.path === tomlPath)?.action).toBe('updated');
     const afterInstall = fs.readFileSync(tomlPath, 'utf-8');
-    expect(afterInstall).toContain('command = "codegraph"');
+    expect(afterInstall).toContain('command = "graphcall"');
     expect(afterInstall).not.toContain('[[not-a-table]]');
     expect(afterInstall.endsWith(historyTables)).toBe(true);
 
@@ -1047,37 +1047,37 @@ describe('Installer targets — partial-state idempotency', () => {
     expect(fs.existsSync(path.join(tmpCwd, '.mcp.json'))).toBe(true);
     expect(fs.existsSync(path.join(tmpCwd, '.claude.json'))).toBe(false);
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.mcp.json'), 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toBeDefined();
+    expect(cfg.mcpServers.graphcall).toBeDefined();
     // Exempt from Claude Code's tool-search deferral (#1696).
-    expect(cfg.mcpServers.codegraph.alwaysLoad).toBe(true);
+    expect(cfg.mcpServers.graphcall.alwaysLoad).toBe(true);
   });
 
   it('claude: re-running install on an entry that predates alwaysLoad adds the key (#1696)', () => {
     const claude = getTarget('claude')!;
     fs.writeFileSync(
       path.join(tmpCwd, '.mcp.json'),
-      JSON.stringify({ mcpServers: { codegraph: { type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] } } }, null, 2),
+      JSON.stringify({ mcpServers: { graphcall: { type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] } } }, null, 2),
     );
     const result = claude.install('local', { autoAllow: false });
     const mcp = result.files.find((f) => f.path.replace(/\\/g, '/').endsWith('/.mcp.json'));
     expect(mcp?.action).toBe('updated');
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.mcp.json'), 'utf-8'));
-    expect(cfg.mcpServers.codegraph.alwaysLoad).toBe(true);
-    expect(cfg.mcpServers.codegraph.args).toEqual(['serve', '--mcp']);
+    expect(cfg.mcpServers.graphcall.alwaysLoad).toBe(true);
+    expect(cfg.mcpServers.graphcall.args).toEqual(['serve', '--mcp']);
   });
 
-  it('claude: install creates the CLAUDE.md codegraph block (#704)', () => {
+  it('claude: install creates the CLAUDE.md graphcall block (#704)', () => {
     const claude = getTarget('claude')!;
     const result = claude.install('local', { autoAllow: false });
     const claudeMd = path.join(tmpCwd, '.claude', 'CLAUDE.md');
     expect(fs.existsSync(claudeMd)).toBe(true);
     const body = fs.readFileSync(claudeMd, 'utf-8');
-    expect(body).toContain('## CodeGraph');
-    expect(body).toContain('codegraph explore');
+    expect(body).toContain('## GraphCall');
+    expect(body).toContain('graphcall explore');
     expect(result.files.find((f) => f.path.endsWith('CLAUDE.md'))?.action).toBe('created');
   });
 
-  it('claude: install replaces a legacy CLAUDE.md codegraph block, keeping user content', () => {
+  it('claude: install replaces a legacy CLAUDE.md graphcall block, keeping user content', () => {
     const claude = getTarget('claude')!;
     const claudeMd = path.join(tmpCwd, '.claude', 'CLAUDE.md');
     fs.mkdirSync(path.dirname(claudeMd), { recursive: true });
@@ -1088,8 +1088,8 @@ describe('Installer targets — partial-state idempotency', () => {
     const body = fs.readFileSync(claudeMd, 'utf-8');
     expect(body).toContain('# My project rules');
     expect(body).toContain('Use tabs.');
-    expect(body).not.toContain('Prefer `codegraph_search`');
-    expect(body).toContain('codegraph explore');
+    expect(body).not.toContain('Prefer `graphcall_search`');
+    expect(body).toContain('graphcall explore');
     expect(result.files.find((f) => f.path.endsWith('CLAUDE.md'))?.action).toBe('updated');
   });
 
@@ -1097,24 +1097,24 @@ describe('Installer targets — partial-state idempotency', () => {
     const claude = getTarget('claude')!;
     claude.install('global', { autoAllow: false });
     const cfg = JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toBeDefined();
-    expect(cfg.mcpServers.codegraph.alwaysLoad).toBe(true);
+    expect(cfg.mcpServers.graphcall).toBeDefined();
+    expect(cfg.mcpServers.graphcall.alwaysLoad).toBe(true);
   });
 
-  it('claude: local install migrates a legacy ./.claude.json codegraph entry into ./.mcp.json', () => {
+  it('claude: local install migrates a legacy ./.claude.json graphcall entry into ./.mcp.json', () => {
     const claude = getTarget('claude')!;
     const legacy = path.join(tmpCwd, '.claude.json');
     fs.writeFileSync(
       legacy,
-      JSON.stringify({ mcpServers: { codegraph: { type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] } } }, null, 2),
+      JSON.stringify({ mcpServers: { graphcall: { type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] } } }, null, 2),
     );
 
     claude.install('local', { autoAllow: false });
 
-    // codegraph now lives in .mcp.json; the legacy file (which held only
-    // codegraph) is gone.
+    // graphcall now lives in .mcp.json; the legacy file (which held only
+    // graphcall) is gone.
     const mcp = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.mcp.json'), 'utf-8'));
-    expect(mcp.mcpServers.codegraph).toBeDefined();
+    expect(mcp.mcpServers.graphcall).toBeDefined();
     expect(fs.existsSync(legacy)).toBe(false);
   });
 
@@ -1125,7 +1125,7 @@ describe('Installer targets — partial-state idempotency', () => {
       legacy,
       JSON.stringify({
         mcpServers: {
-          codegraph: { type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] },
+          graphcall: { type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] },
           other: { command: 'x' },
         },
         somethingElse: true,
@@ -1134,25 +1134,25 @@ describe('Installer targets — partial-state idempotency', () => {
 
     claude.install('local', { autoAllow: false });
 
-    // Only codegraph is stripped from the legacy file; siblings survive.
+    // Only graphcall is stripped from the legacy file; siblings survive.
     const after = JSON.parse(fs.readFileSync(legacy, 'utf-8'));
-    expect(after.mcpServers.codegraph).toBeUndefined();
+    expect(after.mcpServers.graphcall).toBeUndefined();
     expect(after.mcpServers.other).toBeDefined();
     expect(after.somethingElse).toBe(true);
     const mcp = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.mcp.json'), 'utf-8'));
-    expect(mcp.mcpServers.codegraph).toBeDefined();
+    expect(mcp.mcpServers.graphcall).toBeDefined();
   });
 
-  it('claude: uninstall strips codegraph from ./.mcp.json and a legacy ./.claude.json', () => {
+  it('claude: uninstall strips graphcall from ./.mcp.json and a legacy ./.claude.json', () => {
     const claude = getTarget('claude')!;
     // A user left with both the working .mcp.json and a stale .claude.json.
     fs.writeFileSync(
       path.join(tmpCwd, '.mcp.json'),
-      JSON.stringify({ mcpServers: { codegraph: { command: 'codegraph' } } }, null, 2),
+      JSON.stringify({ mcpServers: { graphcall: { command: 'graphcall' } } }, null, 2),
     );
     fs.writeFileSync(
       path.join(tmpCwd, '.claude.json'),
-      JSON.stringify({ mcpServers: { codegraph: { command: 'codegraph' }, other: { command: 'x' } } }, null, 2),
+      JSON.stringify({ mcpServers: { graphcall: { command: 'graphcall' }, other: { command: 'x' } } }, null, 2),
     );
 
     claude.uninstall('local');
@@ -1160,12 +1160,12 @@ describe('Installer targets — partial-state idempotency', () => {
     const mcp = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.mcp.json'), 'utf-8'));
     expect(mcp.mcpServers).toBeUndefined();
     const legacy = JSON.parse(fs.readFileSync(path.join(tmpCwd, '.claude.json'), 'utf-8'));
-    expect(legacy.mcpServers.codegraph).toBeUndefined();
+    expect(legacy.mcpServers.graphcall).toBeUndefined();
     expect(legacy.mcpServers.other).toBeDefined();
   });
 
   // ---- Legacy auto-sync hook cleanup ----
-  // Pre-0.8 installs wrote `codegraph mark-dirty` / `sync-if-dirty`
+  // Pre-0.8 installs wrote `graphcall mark-dirty` / `sync-if-dirty`
   // hooks to settings.json. Both subcommands were removed from the CLI,
   // so the Stop hook fails every turn ("unknown command
   // 'sync-if-dirty'"). The installer must strip them on upgrade and
@@ -1185,17 +1185,17 @@ describe('Installer targets — partial-state idempotency', () => {
     return {
       hooks: {
         PostToolUse: [
-          { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'codegraph mark-dirty', async: true }] },
+          { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'graphcall mark-dirty', async: true }] },
         ],
         Stop: [
-          { hooks: [{ type: 'command', command: 'codegraph sync-if-dirty' }] },
+          { hooks: [{ type: 'command', command: 'graphcall sync-if-dirty' }] },
           { hooks: [{ type: 'command', command: '"/Users/me/gk" ai hook run --host claude-code' }] },
         ],
       },
     };
   }
 
-  it('claude: install strips stale codegraph auto-sync hooks but keeps the user\'s GitKraken hook', () => {
+  it('claude: install strips stale graphcall auto-sync hooks but keeps the user\'s GitKraken hook', () => {
     const claude = getTarget('claude')!;
     const file = seedSettings('global', legacyHookSettings());
 
@@ -1207,11 +1207,11 @@ describe('Installer targets — partial-state idempotency', () => {
     const stopCommands = (after.hooks?.Stop ?? []).flatMap((g: any) =>
       (g.hooks ?? []).map((h: any) => h.command),
     );
-    expect(stopCommands).not.toContain('codegraph sync-if-dirty');
+    expect(stopCommands).not.toContain('graphcall sync-if-dirty');
     // The unrelated GitKraken hook survives untouched.
     expect(stopCommands.some((c: string) => c.includes('gk') && c.includes('ai hook run'))).toBe(true);
     // Permissions still written as normal alongside the cleanup.
-    expect(after.permissions?.allow).toContain('mcp__codegraph__*');
+    expect(after.permissions?.allow).toContain('mcp__graphcall__*');
   });
 
   it('claude: cleanupLegacyHooks preserves a sibling hook sharing our matcher group', () => {
@@ -1220,7 +1220,7 @@ describe('Installer targets — partial-state idempotency', () => {
         Stop: [
           {
             hooks: [
-              { type: 'command', command: 'codegraph sync-if-dirty' },
+              { type: 'command', command: 'graphcall sync-if-dirty' },
               { type: 'command', command: 'gk ai hook run --host claude-code' },
             ],
           },
@@ -1236,7 +1236,7 @@ describe('Installer targets — partial-state idempotency', () => {
     ]);
   });
 
-  it('claude: cleanupLegacyHooks is a byte-for-byte no-op without codegraph hooks', () => {
+  it('claude: cleanupLegacyHooks is a byte-for-byte no-op without graphcall hooks', () => {
     const original =
       JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'gk ai hook run' }] }] } }, null, 2) + '\n';
     const file = seedSettings('global', JSON.parse(original));
@@ -1263,10 +1263,10 @@ describe('Installer targets — partial-state idempotency', () => {
     const file = seedSettings('local', {
       hooks: {
         PostToolUse: [
-          { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'npx @colbymchenry/codegraph mark-dirty', async: true }] },
+          { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'npx graphcall mark-dirty', async: true }] },
         ],
         Stop: [
-          { hooks: [{ type: 'command', command: 'npx @colbymchenry/codegraph sync-if-dirty' }] },
+          { hooks: [{ type: 'command', command: 'npx graphcall sync-if-dirty' }] },
         ],
       },
     });
@@ -1280,19 +1280,19 @@ describe('Installer targets — partial-state idempotency', () => {
 
   // ---- Front-load prompt hook (UserPromptSubmit) — #841 follow-up ----
   // Opt-in (default-yes in the installer) UserPromptSubmit hook that runs
-  // `codegraph prompt-hook`. Must write/remove surgically, be idempotent, and
+  // `graphcall prompt-hook`. Must write/remove surgically, be idempotent, and
   // round-trip an opt-out — without disturbing the user's own hooks.
-  // Platform-aware since #1466: Windows writes `codegraph.cmd prompt-hook`
+  // Platform-aware since #1466: Windows writes `graphcall.cmd prompt-hook`
   // (Git Bash applies no PATHEXT, so the bare form is exit 127 there), and
   // install self-heals the other platform's spelling in place.
-  const HOOK_CMD = process.platform === 'win32' ? 'codegraph.cmd prompt-hook' : 'codegraph prompt-hook';
-  const OTHER_PLATFORM_HOOK_CMD = process.platform === 'win32' ? 'codegraph prompt-hook' : 'codegraph.cmd prompt-hook';
+  const HOOK_CMD = process.platform === 'win32' ? 'graphcall.cmd prompt-hook' : 'graphcall prompt-hook';
+  const OTHER_PLATFORM_HOOK_CMD = process.platform === 'win32' ? 'graphcall prompt-hook' : 'graphcall.cmd prompt-hook';
   const promptCommands = (s: any): string[] =>
     (s.hooks?.UserPromptSubmit ?? []).flatMap((g: any) => (g.hooks ?? []).map((h: any) => h.command));
 
   describe('Claude settings backups', () => {
     const claude = getTarget('claude')!;
-    const permission = 'mcp__codegraph__*';
+    const permission = 'mcp__graphcall__*';
     const ownHook = [{ hooks: [{ type: 'command', command: 'my-own-hook' }] }];
     const promptHook = [{ hooks: [{ type: 'command', command: HOOK_CMD }] }];
 
@@ -1364,7 +1364,7 @@ describe('Installer targets — partial-state idempotency', () => {
         permissions: { allow: ['Bash'] },
         hooks: {
           UserPromptSubmit: {},
-          Stop: [{ hooks: [{ type: 'command', command: 'codegraph sync-if-dirty' }] }, ...ownHook],
+          Stop: [{ hooks: [{ type: 'command', command: 'graphcall sync-if-dirty' }] }, ...ownHook],
         },
       });
       const original = fs.readFileSync(file, 'utf-8');
@@ -1380,7 +1380,7 @@ describe('Installer targets — partial-state idempotency', () => {
     });
 
     it('preserves a user edit made immediately after the settings write', () => {
-      const legacyHook = { hooks: [{ type: 'command', command: 'codegraph sync-if-dirty' }] };
+      const legacyHook = { hooks: [{ type: 'command', command: 'graphcall sync-if-dirty' }] };
       const file = seedSettings('global', {
         permissions: { allow: ['Read'] },
         hooks: { UserPromptSubmit: ownHook, Stop: [legacyHook, ...ownHook] },
@@ -1543,7 +1543,7 @@ describe('Installer targets — partial-state idempotency', () => {
     claude.install('global', { autoAllow: true, promptHook: true });
     const s = JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude', 'settings.json'), 'utf-8'));
     expect(promptCommands(s)).toContain(HOOK_CMD);
-    expect(s.permissions?.allow).toContain('mcp__codegraph__*');
+    expect(s.permissions?.allow).toContain('mcp__graphcall__*');
   });
 
   it('claude: install without promptHook does NOT add the hook', () => {
@@ -1595,7 +1595,7 @@ describe('Installer targets — partial-state idempotency', () => {
   });
 
   it('claude: writePromptHookEntry leaves an npx-form hook untouched (no duplicate, no rewrite)', () => {
-    const npxCmd = 'npx @colbymchenry/codegraph prompt-hook';
+    const npxCmd = 'npx graphcall prompt-hook';
     const file = seedSettings('global', {
       hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: npxCmd }] }] },
     });
@@ -1633,14 +1633,14 @@ describe('Installer targets — partial-state idempotency', () => {
     const file = seedSettings('global', {
       hooks: {
         UserPromptSubmit: [{ hooks: [{ type: 'command', command: HOOK_CMD }] }],
-        Stop: [{ hooks: [{ type: 'command', command: 'codegraph sync-if-dirty' }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'graphcall sync-if-dirty' }] }],
       },
     });
     expect(removePromptHookEntry('global').action).toBe('removed');
     const s = JSON.parse(fs.readFileSync(file, 'utf-8'));
     expect(promptCommands(s)).not.toContain(HOOK_CMD);
     const stopCmds = (s.hooks?.Stop ?? []).flatMap((g: any) => (g.hooks ?? []).map((h: any) => h.command));
-    expect(stopCmds).toContain('codegraph sync-if-dirty');
+    expect(stopCmds).toContain('graphcall sync-if-dirty');
   });
 });
 
@@ -1688,27 +1688,27 @@ describe('Installer targets — registry', () => {
 });
 
 describe('Installer targets — TOML serializer (Codex backbone)', () => {
-  it('builds a [mcp_servers.codegraph] block with command + args', () => {
-    const block = buildTomlTable('mcp_servers.codegraph', {
-      command: 'codegraph',
+  it('builds a [mcp_servers.graphcall] block with command + args', () => {
+    const block = buildTomlTable('mcp_servers.graphcall', {
+      command: 'graphcall',
       args: ['serve', '--mcp'],
     });
-    expect(block).toContain('[mcp_servers.codegraph]');
-    expect(block).toContain('command = "codegraph"');
+    expect(block).toContain('[mcp_servers.graphcall]');
+    expect(block).toContain('command = "graphcall"');
     expect(block).toContain('args = ["serve", "--mcp"]');
   });
 
   it('upsert inserts into empty content', () => {
-    const block = buildTomlTable('mcp_servers.codegraph', { command: 'codegraph', args: ['serve'] });
-    const { content, action } = upsertTomlTable('', 'mcp_servers.codegraph', block);
+    const block = buildTomlTable('mcp_servers.graphcall', { command: 'graphcall', args: ['serve'] });
+    const { content, action } = upsertTomlTable('', 'mcp_servers.graphcall', block);
     expect(action).toBe('inserted');
-    expect(content.startsWith('[mcp_servers.codegraph]')).toBe(true);
+    expect(content.startsWith('[mcp_servers.graphcall]')).toBe(true);
   });
 
   it('upsert is idempotent — second call returns unchanged', () => {
-    const block = buildTomlTable('mcp_servers.codegraph', { command: 'codegraph', args: ['serve'] });
-    const first = upsertTomlTable('', 'mcp_servers.codegraph', block);
-    const second = upsertTomlTable(first.content, 'mcp_servers.codegraph', block);
+    const block = buildTomlTable('mcp_servers.graphcall', { command: 'graphcall', args: ['serve'] });
+    const first = upsertTomlTable('', 'mcp_servers.graphcall', block);
+    const second = upsertTomlTable(first.content, 'mcp_servers.graphcall', block);
     expect(second.action).toBe('unchanged');
     expect(second.content).toBe(first.content);
   });
@@ -1718,26 +1718,26 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       '[other_table]',
       'foo = "bar"',
       '',
-      '[mcp_servers.codegraph]',
-      'command = "old-codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "old-graphcall"',
       'args = ["old"]',
       '',
       '[zzz]',
       'baz = "qux"',
       '',
     ].join('\n');
-    const newBlock = buildTomlTable('mcp_servers.codegraph', {
-      command: 'codegraph',
+    const newBlock = buildTomlTable('mcp_servers.graphcall', {
+      command: 'graphcall',
       args: ['serve', '--mcp'],
     });
-    const { content, action } = upsertTomlTable(existing, 'mcp_servers.codegraph', newBlock);
+    const { content, action } = upsertTomlTable(existing, 'mcp_servers.graphcall', newBlock);
     expect(action).toBe('replaced');
     expect(content).toContain('[other_table]');
     expect(content).toContain('foo = "bar"');
     expect(content).toContain('[zzz]');
     expect(content).toContain('baz = "qux"');
-    expect(content).toContain('command = "codegraph"');
-    expect(content).not.toContain('old-codegraph');
+    expect(content).toContain('command = "graphcall"');
+    expect(content).not.toContain('old-graphcall');
   });
 
   it('removeTomlTable strips the block and preserves siblings', () => {
@@ -1745,20 +1745,20 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       '[other_table]',
       'foo = "bar"',
       '',
-      '[mcp_servers.codegraph]',
-      'command = "codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "graphcall"',
       'args = ["serve"]',
     ].join('\n');
-    const { content, action } = removeTomlTable(existing, 'mcp_servers.codegraph');
+    const { content, action } = removeTomlTable(existing, 'mcp_servers.graphcall');
     expect(action).toBe('removed');
     expect(content).toContain('[other_table]');
     expect(content).toContain('foo = "bar"');
-    expect(content).not.toContain('mcp_servers.codegraph');
+    expect(content).not.toContain('mcp_servers.graphcall');
   });
 
   it('removeTomlTable on missing table returns not-found, no content change', () => {
     const existing = '[other]\nfoo = "bar"\n';
-    const { content, action } = removeTomlTable(existing, 'mcp_servers.codegraph');
+    const { content, action } = removeTomlTable(existing, 'mcp_servers.graphcall');
     expect(action).toBe('not-found');
     expect(content).toBe(existing);
   });
@@ -1772,10 +1772,10 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       'name = "b"',
       '',
     ].join('\n');
-    const block = buildTomlTable('mcp_servers.codegraph', { command: 'codegraph', args: ['serve'] });
-    const { content } = upsertTomlTable(existing, 'mcp_servers.codegraph', block);
+    const block = buildTomlTable('mcp_servers.graphcall', { command: 'graphcall', args: ['serve'] });
+    const { content } = upsertTomlTable(existing, 'mcp_servers.graphcall', block);
     expect(content.match(/\[\[foo\]\]/g)?.length).toBe(2);
-    expect(content).toContain('[mcp_servers.codegraph]');
+    expect(content).toContain('[mcp_servers.graphcall]');
   });
 
   it('upsert replaces the managed table without consuming trailing array-of-tables siblings', () => {
@@ -1790,18 +1790,18 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       '',
     ].join('\n');
     const existing = [
-      '[mcp_servers.codegraph]',
-      'command = "old-codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "old-graphcall"',
       'args = ["old"]',
       '',
       historyTables,
     ].join('\n');
-    const block = buildTomlTable('mcp_servers.codegraph', {
-      command: 'codegraph',
+    const block = buildTomlTable('mcp_servers.graphcall', {
+      command: 'graphcall',
       args: ['serve', '--mcp'],
     });
 
-    const { content, action } = upsertTomlTable(existing, 'mcp_servers.codegraph', block);
+    const { content, action } = upsertTomlTable(existing, 'mcp_servers.graphcall', block);
 
     expect(action).toBe('replaced');
     expect(content).toBe(`${block}\n\n${historyTables}`);
@@ -1819,14 +1819,14 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       '',
     ].join('\n');
     const existing = [
-      '[mcp_servers.codegraph]',
-      'command = "codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "graphcall"',
       'args = ["serve", "--mcp"]',
       '',
       historyTables,
     ].join('\n');
 
-    const { content, action } = removeTomlTable(existing, 'mcp_servers.codegraph');
+    const { content, action } = removeTomlTable(existing, 'mcp_servers.graphcall');
 
     expect(action).toBe('removed');
     expect(content).toBe(historyTables);
@@ -1838,19 +1838,19 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
   ])('preserves a trailing %s header with inner whitespace', (_kind, siblingHeader) => {
     const siblingTable = `${siblingHeader}\nvalue = "keep"\n`;
     const existing = [
-      '[mcp_servers.codegraph]',
-      'command = "old-codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "old-graphcall"',
       'args = ["old"]',
       '',
       siblingTable,
     ].join('\n');
-    const block = buildTomlTable('mcp_servers.codegraph', {
-      command: 'codegraph',
+    const block = buildTomlTable('mcp_servers.graphcall', {
+      command: 'graphcall',
       args: ['serve', '--mcp'],
     });
 
-    const upserted = upsertTomlTable(existing, 'mcp_servers.codegraph', block);
-    const removed = removeTomlTable(existing, 'mcp_servers.codegraph');
+    const upserted = upsertTomlTable(existing, 'mcp_servers.graphcall', block);
+    const removed = removeTomlTable(existing, 'mcp_servers.graphcall');
 
     expect(upserted.content).toBe(`${block}\n\n${siblingTable}`);
     expect(removed.content).toBe(siblingTable);
@@ -1862,8 +1862,8 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
   ])('ignores header-shaped text inside a multiline %s string', (_kind, delimiter) => {
     const historyTable = '[[history]]\nid = 1\n';
     const existing = [
-      '[mcp_servers.codegraph]',
-      'command = "old-codegraph"',
+      '[mcp_servers.graphcall]',
+      'command = "old-graphcall"',
       'args = [',
       `  ${delimiter}first line`,
       '[[not-a-table]]',
@@ -1873,13 +1873,13 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
       '',
       historyTable,
     ].join('\n');
-    const block = buildTomlTable('mcp_servers.codegraph', {
-      command: 'codegraph',
+    const block = buildTomlTable('mcp_servers.graphcall', {
+      command: 'graphcall',
       args: ['serve', '--mcp'],
     });
 
-    const upserted = upsertTomlTable(existing, 'mcp_servers.codegraph', block);
-    const removed = removeTomlTable(existing, 'mcp_servers.codegraph');
+    const upserted = upsertTomlTable(existing, 'mcp_servers.graphcall', block);
+    const removed = removeTomlTable(existing, 'mcp_servers.graphcall');
 
     expect(upserted.content).toBe(`${block}\n\n${historyTable}`);
     expect(removed.content).toBe(historyTable);
@@ -1889,29 +1889,29 @@ describe('Installer targets — TOML serializer (Codex backbone)', () => {
 // ---------------------------------------------------------------------------
 // The Codex table is found however it is written (#2562)
 //
-// The header search matched only a column-0 `[mcp_servers.codegraph]`, so an
+// The header search matched only a column-0 `[mcp_servers.graphcall]`, so an
 // indented one (valid TOML, and what formatters that indent sub-tables
 // write) was taken for absent and a second table was appended: a table
 // defined twice is invalid TOML, and Codex then loaded none of its config.
 // ---------------------------------------------------------------------------
 describe('Installer — the Codex table is found however it is written (#2562)', () => {
-  const HEADER = 'mcp_servers.codegraph';
-  const BLOCK = buildTomlTable(HEADER, { command: 'codegraph', args: ['serve', '--mcp'] });
-  const OLD_BODY = 'command = "codegraph"\nargs = ["serve"]';
+  const HEADER = 'mcp_servers.graphcall';
+  const BLOCK = buildTomlTable(HEADER, { command: 'graphcall', args: ['serve', '--mcp'] });
+  const OLD_BODY = 'command = "graphcall"\nargs = ["serve"]';
   const BS = String.fromCharCode(92);
   const crlf = (s: string) => s.replace(/\n/g, '\r\n');
   const top = 'model = "o3"';
   const other = '[mcp_servers.other]\ncommand = "other-server"';
 
   it.each([
-    ['indented with spaces (the report)', '  [mcp_servers.codegraph]', '    command = "codegraph"\n    args = ["serve"]'],
-    ['indented with a tab', '\t[mcp_servers.codegraph]', OLD_BODY],
-    ['spaces inside the brackets', '[ mcp_servers.codegraph ]', OLD_BODY],
-    ['spaces around the dot', '[mcp_servers . codegraph]', OLD_BODY],
-    ['a quoted key', '[mcp_servers."codegraph"]', OLD_BODY],
-    ['a literal-quoted key', "['mcp_servers'.codegraph]", OLD_BODY],
+    ['indented with spaces (the report)', '  [mcp_servers.graphcall]', '    command = "graphcall"\n    args = ["serve"]'],
+    ['indented with a tab', '\t[mcp_servers.graphcall]', OLD_BODY],
+    ['spaces inside the brackets', '[ mcp_servers.graphcall ]', OLD_BODY],
+    ['spaces around the dot', '[mcp_servers . graphcall]', OLD_BODY],
+    ['a quoted key', '[mcp_servers."graphcall"]', OLD_BODY],
+    ['a literal-quoted key', "['mcp_servers'.graphcall]", OLD_BODY],
     ['an escape in a quoted key', `[mcp_servers."code${BS}u0067raph"]`, OLD_BODY],
-    ['a comment after it', '[mcp_servers.codegraph] # added by hand', OLD_BODY],
+    ['a comment after it', '[mcp_servers.graphcall] # added by hand', OLD_BODY],
   ])('a header written with %s is replaced in place, once, and removed', (_form, header, body) => {
     const input = `${top}\n\n[mcp_servers]\n\n${header}\n${body}\n\n${other}\n`;
 
@@ -1927,7 +1927,7 @@ describe('Installer — the Codex table is found however it is written (#2562)',
   });
 
   it('a CRLF file stays CRLF, and an up-to-date CRLF table is unchanged', () => {
-    const input = crlf(`${top}\n\n[mcp_servers.codegraph]\n${OLD_BODY}\n\n${other}\n`);
+    const input = crlf(`${top}\n\n[mcp_servers.graphcall]\n${OLD_BODY}\n\n${other}\n`);
     const up = upsertTomlTable(input, HEADER, BLOCK);
     expect(up.content).toBe(crlf(`${top}\n\n${BLOCK}\n\n${other}\n`));
     expect(upsertTomlTable(up.content, HEADER, BLOCK).action).toBe('unchanged');
@@ -1937,7 +1937,7 @@ describe('Installer — the Codex table is found however it is written (#2562)',
   });
 
   it('a second table, as the old bug appended, is removed: the file parses again', () => {
-    const input = `${top}\n\n  [mcp_servers.codegraph]\n    command = "codegraph"\n    args = ["serve"]\n\n${other}\n\n${BLOCK}\n`;
+    const input = `${top}\n\n  [mcp_servers.graphcall]\n    command = "graphcall"\n    args = ["serve"]\n\n${other}\n\n${BLOCK}\n`;
     const up = upsertTomlTable(input, HEADER, BLOCK);
     expect(up.action).toBe('replaced');
     expect(up.content).toBe(`${top}\n\n${BLOCK}\n\n${other}\n`);
@@ -1948,18 +1948,18 @@ describe('Installer — the Codex table is found however it is written (#2562)',
     const lookalikes = [
       top,
       '',
-      '[mcp_servers.codegraph2]',
+      '[mcp_servers.graphcall2]',
       'command = "x"',
       '',
       '[mcp_servers.other]',
       'note = """',
-      '[mcp_servers.codegraph]',
+      '[mcp_servers.graphcall]',
       '"""',
       "literal = '''",
-      '[mcp_servers.codegraph]',
+      '[mcp_servers.graphcall]',
       "'''",
       'args = [',
-      '  "[mcp_servers.codegraph]",',
+      '  "[mcp_servers.graphcall]",',
       ']',
       '',
     ].join('\n');
@@ -1970,9 +1970,9 @@ describe('Installer — the Codex table is found however it is written (#2562)',
     expect(tomlDefinesTable(lookalikes, HEADER)).toBe(false);
   });
 
-  it('a sub-table such as [mcp_servers.codegraph.env] is kept by install and removed with the table', () => {
-    const env = '[mcp_servers.codegraph.env]\nCODEGRAPH_MCP_TOOLS = "all"';
-    const input = `${top}\n\n[mcp_servers.codegraph]\n${OLD_BODY}\n\n${env}\n\n${other}\n`;
+  it('a sub-table such as [mcp_servers.graphcall.env] is kept by install and removed with the table', () => {
+    const env = '[mcp_servers.graphcall.env]\nGRAPHCALL_MCP_TOOLS = "all"';
+    const input = `${top}\n\n[mcp_servers.graphcall]\n${OLD_BODY}\n\n${env}\n\n${other}\n`;
     expect(upsertTomlTable(input, HEADER, BLOCK).content).toBe(`${top}\n\n${BLOCK}\n\n${env}\n\n${other}\n`);
     expect(removeTomlTable(input, HEADER).content).toBe(`${top}\n\n${other}\n`);
     // Only the sub-table left (a server with no command): install adds the table.
@@ -1981,16 +1981,16 @@ describe('Installer — the Codex table is found however it is written (#2562)',
   });
 
   it('a comment heading the next table stays with it', () => {
-    const input = `${top}\n\n[mcp_servers.codegraph]\n${OLD_BODY}\n\n# the other server, set up by hand\n${other}\n`;
+    const input = `${top}\n\n[mcp_servers.graphcall]\n${OLD_BODY}\n\n# the other server, set up by hand\n${other}\n`;
     expect(upsertTomlTable(input, HEADER, BLOCK).content).toBe(`${top}\n\n${BLOCK}\n\n# the other server, set up by hand\n${other}\n`);
     expect(removeTomlTable(input, HEADER).content).toBe(`${top}\n\n# the other server, set up by hand\n${other}\n`);
   });
 
   it.each([
-    ['dotted keys at the top level', `mcp_servers.codegraph.command = "codegraph"\nmcp_servers.codegraph.args = ["serve", "--mcp"]\n${top}\n\n${other}\n`, 1, 'dotted keys', `${top}\n\n${other}\n`],
-    ['dotted keys under [mcp_servers]', `${top}\n\n[mcp_servers]\ncodegraph.command = "codegraph"\ncodegraph.args = [\n  "serve",\n  "--mcp",\n]\nother.command = "x"\n`, 4, 'dotted keys', `${top}\n\n[mcp_servers]\nother.command = "x"\n`],
-    ['an inline table under [mcp_servers]', `${top}\n\n[mcp_servers]\ncodegraph = { command = "codegraph", args = ["serve", "--mcp"] }\n`, 4, 'an inline table', `${top}\n\n[mcp_servers]\n`],
-    ['[[mcp_servers.codegraph]]', `${top}\n\n[[mcp_servers.codegraph]]\ncommand = "codegraph"\n`, 3, 'an array of tables', `${top}\n`],
+    ['dotted keys at the top level', `mcp_servers.graphcall.command = "graphcall"\nmcp_servers.graphcall.args = ["serve", "--mcp"]\n${top}\n\n${other}\n`, 1, 'dotted keys', `${top}\n\n${other}\n`],
+    ['dotted keys under [mcp_servers]', `${top}\n\n[mcp_servers]\ngraphcall.command = "graphcall"\ngraphcall.args = [\n  "serve",\n  "--mcp",\n]\nother.command = "x"\n`, 4, 'dotted keys', `${top}\n\n[mcp_servers]\nother.command = "x"\n`],
+    ['an inline table under [mcp_servers]', `${top}\n\n[mcp_servers]\ngraphcall = { command = "graphcall", args = ["serve", "--mcp"] }\n`, 4, 'an inline table', `${top}\n\n[mcp_servers]\n`],
+    ['[[mcp_servers.graphcall]]', `${top}\n\n[[mcp_servers.graphcall]]\ncommand = "graphcall"\n`, 3, 'an array of tables', `${top}\n`],
   ])('written with %s: install leaves it as is (no second table), uninstall removes it', (_form, input, line, form, removed) => {
     expect(upsertTomlTable(input, HEADER, BLOCK)).toEqual({
       content: input,
@@ -2006,7 +2006,7 @@ describe('Installer — the Codex table is found however it is written (#2562)',
   it.each([
     ['mcp_servers as an inline table', `${top}\nmcp_servers = { other = { command = "x" } }\n`, 'an inline table'],
     ['mcp_servers as an array of tables', `${top}\n\n[[mcp_servers]]\nname = "other"\n`, 'an array of tables'],
-  ])('%s: a [mcp_servers.codegraph] table can\'t be added, so nothing is', (_form, input, form) => {
+  ])('%s: a [mcp_servers.graphcall] table can\'t be added, so nothing is', (_form, input, form) => {
     expect(upsertTomlTable(input, HEADER, BLOCK)).toEqual({
       content: input,
       action: 'conflict',
@@ -2016,8 +2016,8 @@ describe('Installer — the Codex table is found however it is written (#2562)',
     expect(tomlDefinesTable(input, HEADER)).toBe(false);
   });
 
-  it('codegraph inside an inline mcp_servers table is reported, never edited', () => {
-    const input = `${top}\nmcp_servers = { codegraph = { command = "codegraph", args = ["serve", "--mcp"] } }\n`;
+  it('graphcall inside an inline mcp_servers table is reported, never edited', () => {
+    const input = `${top}\nmcp_servers = { graphcall = { command = "graphcall", args = ["serve", "--mcp"] } }\n`;
     expect(upsertTomlTable(input, HEADER, BLOCK).action).toBe('conflict');
     expect(removeTomlTable(input, HEADER)).toEqual({
       content: input,
@@ -2054,11 +2054,11 @@ describe('Installer — Codex install, re-install, refresh and uninstall find th
     fs.mkdirSync(path.dirname(configToml()), { recursive: true });
     fs.writeFileSync(configToml(), text);
   }
-  const block = buildTomlTable('mcp_servers.codegraph', { command: 'codegraph', args: ['serve', '--mcp'] });
+  const block = buildTomlTable('mcp_servers.graphcall', { command: 'graphcall', args: ['serve', '--mcp'] });
 
   it('the reported indented table: detected, replaced once, unchanged after, refreshed in place, removed by uninstall', () => {
     const siblings = 'model = "o3"\n\n[mcp_servers]\n\n  [mcp_servers.other]\n    command = "other-server"\n';
-    writeConfig(`${siblings}\n  [mcp_servers.codegraph]\n    command = "codegraph"\n    args = ["serve", "--mcp"]\n`);
+    writeConfig(`${siblings}\n  [mcp_servers.graphcall]\n    command = "graphcall"\n    args = ["serve", "--mcp"]\n`);
     const codex = getTarget('codex')!;
     expect(codex.detect('global').alreadyConfigured).toBe(true);
 
@@ -2074,7 +2074,7 @@ describe('Installer — Codex install, re-install, refresh and uninstall find th
   });
 
   it('a CRLF config keeps CRLF through install and uninstall', () => {
-    writeConfig('model = "o3"\r\n\r\n[mcp_servers.codegraph]\r\ncommand = "codegraph"\r\nargs = ["serve"]\r\n');
+    writeConfig('model = "o3"\r\n\r\n[mcp_servers.graphcall]\r\ncommand = "graphcall"\r\nargs = ["serve"]\r\n');
     const codex = getTarget('codex')!;
     codex.install('global', { autoAllow: false });
     expect(fs.readFileSync(configToml(), 'utf-8')).toBe(`model = "o3"\r\n\r\n${block.replace(/\n/g, '\r\n')}\r\n`);
@@ -2083,16 +2083,16 @@ describe('Installer — Codex install, re-install, refresh and uninstall find th
   });
 
   it('an entry written with dotted keys is left as written, with a note; uninstall removes it', () => {
-    const input = 'model = "o3"\n\n[mcp_servers]\ncodegraph.command = "codegraph"\ncodegraph.args = ["serve", "--mcp"]\n';
+    const input = 'model = "o3"\n\n[mcp_servers]\ngraphcall.command = "graphcall"\ngraphcall.args = ["serve", "--mcp"]\n';
     writeConfig(input);
     const codex = getTarget('codex')!;
     expect(codex.detect('global').alreadyConfigured).toBe(true);
 
     const result = codex.install('global', { autoAllow: false });
     expect(result.files.find((f) => f.path === configToml())!.action).toBe('unchanged');
-    expect(result.notes?.join('\n')).toMatch(/Left the mcp_servers\.codegraph entry in .*config\.toml as you wrote it \(dotted keys, line 4\)/);
+    expect(result.notes?.join('\n')).toMatch(/Left the mcp_servers\.graphcall entry in .*config\.toml as you wrote it \(dotted keys, line 4\)/);
     expect(fs.readFileSync(configToml(), 'utf-8')).toBe(input);
-    expect(fs.readFileSync(path.join(tmpHome, '.codex', 'AGENTS.md'), 'utf-8')).toContain('codegraph explore');
+    expect(fs.readFileSync(path.join(tmpHome, '.codex', 'AGENTS.md'), 'utf-8')).toContain('graphcall explore');
     expect(refreshTargets(ALL_TARGETS, 'global').find((r) => r.id === 'codex')!.status).toBe('unchanged');
 
     codex.uninstall('global');
@@ -2103,16 +2103,16 @@ describe('Installer — Codex install, re-install, refresh and uninstall find th
     const input = 'model = "o3"\nmcp_servers = { other = { command = "x" } }\n';
     writeConfig(input);
     expect(() => getTarget('codex')!.install('global', { autoAllow: false })).toThrow(
-      /config\.toml sets mcp_servers as an inline table \(line 2\), so a \[mcp_servers\.codegraph\] table can't be added without breaking the file\. Nothing was changed/,
+      /config\.toml sets mcp_servers as an inline table \(line 2\), so a \[mcp_servers\.graphcall\] table can't be added without breaking the file\. Nothing was changed/,
     );
     expect(fs.readFileSync(configToml(), 'utf-8')).toBe(input);
   });
 
-  it('codegraph inside an inline mcp_servers table: uninstall says it can\'t remove it, and leaves the file alone', () => {
-    const input = 'model = "o3"\nmcp_servers = { codegraph = { command = "codegraph", args = ["serve", "--mcp"] } }\n';
+  it('graphcall inside an inline mcp_servers table: uninstall says it can\'t remove it, and leaves the file alone', () => {
+    const input = 'model = "o3"\nmcp_servers = { graphcall = { command = "graphcall", args = ["serve", "--mcp"] } }\n';
     writeConfig(input);
     const [report] = uninstallTargets([getTarget('codex')!], 'global');
-    expect(report!.notes.join('\n')).toMatch(/sets mcp_servers\.codegraph inside mcp_servers \(an inline table, line 2\), which CodeGraph can't edit safely/);
+    expect(report!.notes.join('\n')).toMatch(/sets mcp_servers\.graphcall inside mcp_servers \(an inline table, line 2\), which GraphCall can't edit safely/);
     expect(fs.readFileSync(configToml(), 'utf-8')).toBe(input);
   });
 });
@@ -2120,13 +2120,13 @@ describe('Installer — Codex install, re-install, refresh and uninstall find th
 // ---------------------------------------------------------------------------
 // Hermes: no toolset entry, and the user's MCP entry is theirs (#2485)
 //
-// Install and refresh appended `mcp-codegraph` to `platform_toolsets.cli`.
+// Install and refresh appended `mcp-graphcall` to `platform_toolsets.cli`.
 // Hermes up to 0.22.2 rejects that name at startup ("Unknown toolsets"), and
-// 0.22.4 reads it as naming codegraph, which turns the list into an MCP
+// 0.22.4 reads it as naming graphcall, which turns the list into an MCP
 // allowlist and hides every other server from CLI sessions
 // (hermes_cli/tools_config.py `_merge_mcp_servers`). No entry is needed: a
 // list that names no MCP server loads every enabled one. The refresh also
-// replaced the whole `mcp_servers.codegraph` block with CodeGraph's template,
+// replaced the whole `mcp_servers.graphcall` block with GraphCall's template,
 // undoing an absolute command path, timeouts, `enabled: false` and env.
 // ---------------------------------------------------------------------------
 describe('Installer — Hermes never writes platform_toolsets and keeps the user\'s MCP entry (#2485)', () => {
@@ -2157,9 +2157,9 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     fs.writeFileSync(config(), text);
   }
   const read = () => fs.readFileSync(config(), 'utf-8');
-  const codegraphKeys = (text: string) => text.split(/\r?\n/).filter((l) => /^\s*["']?codegraph["']?\s*:/.test(l)).length;
+  const graphcallKeys = (text: string) => text.split(/\r?\n/).filter((l) => /^\s*["']?graphcall["']?\s*:/.test(l)).length;
   const OTHERS = 'mcp_servers:\n  agentmail:\n    command: npx\n    args:\n    - -y\n    - agentmail-mcp\n';
-  const ENTRY = '  codegraph:\n    command: codegraph\n    args:\n      - serve\n      - --mcp\n    timeout: 120\n    connect_timeout: 60\n    enabled: true\n';
+  const ENTRY = '  graphcall:\n    command: graphcall\n    args:\n      - serve\n      - --mcp\n    timeout: 120\n    connect_timeout: 60\n    enabled: true\n';
 
   it('a fresh install writes the server and no platform_toolsets', () => {
     hermes.install('global', { autoAllow: false });
@@ -2168,9 +2168,9 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     expect(hermes.printConfig('global')).not.toContain('platform_toolsets');
   });
 
-  it('the mcp-codegraph line an earlier install added is taken out, so every server loads again; a second refresh is unchanged', () => {
+  it('the mcp-graphcall line an earlier install added is taken out, so every server loads again; a second refresh is unchanged', () => {
     const before = `model: big\n${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - browser\n`;
-    writeConfig(`model: big\n${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - browser\n  - mcp-codegraph\n`);
+    writeConfig(`model: big\n${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - browser\n  - mcp-graphcall\n`);
     const report = refreshTargets(ALL_TARGETS, 'global').find((r) => r.id === 'hermes')!;
     expect(report.status).toBe('refreshed');
     expect(read()).toBe(before);
@@ -2184,23 +2184,23 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     expect(read()).toBe(text);
   });
 
-  it('in an allowlist of MCP servers, mcp-codegraph becomes codegraph, the name every Hermes version reads', () => {
-    writeConfig(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n    - hermes-cli\n    - agentmail\n    - mcp-codegraph # added by codegraph\n`);
+  it('in an allowlist of MCP servers, mcp-graphcall becomes graphcall, the name every Hermes version reads', () => {
+    writeConfig(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n    - hermes-cli\n    - agentmail\n    - mcp-graphcall # added by graphcall\n`);
     hermes.install('global', { autoAllow: false });
-    expect(read()).toBe(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n    - hermes-cli\n    - agentmail\n    - codegraph\n`);
+    expect(read()).toBe(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n    - hermes-cli\n    - agentmail\n    - graphcall\n`);
   });
 
-  it('an allowlist that leaves CodeGraph out is left alone, with a note', () => {
+  it('an allowlist that leaves GraphCall out is left alone, with a note', () => {
     const text = `${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - agentmail\n`;
     writeConfig(text);
     const result = hermes.install('global', { autoAllow: false });
     expect(result.files[0]!.action).toBe('unchanged');
-    expect(result.notes?.join('\n')).toMatch(/platform_toolsets\.cli in .*config\.yaml names MCP servers, so CLI sessions load only those\. Add `codegraph`/);
+    expect(result.notes?.join('\n')).toMatch(/platform_toolsets\.cli in .*config\.yaml names MCP servers, so CLI sessions load only those\. Add `graphcall`/);
     expect(read()).toBe(text);
   });
 
   it('a customized entry is kept byte-for-byte by install and refresh', () => {
-    const text = `model: big\n${OTHERS}  codegraph:\n    command: /home/u/.local/bin/codegraph\n    args: [serve, --mcp]\n    timeout: 300\n    connect_timeout: 90\n    enabled: false\n    env:\n      CODEGRAPH_MCP_TOOLS: all\n`;
+    const text = `model: big\n${OTHERS}  graphcall:\n    command: /home/u/.local/bin/graphcall\n    args: [serve, --mcp]\n    timeout: 300\n    connect_timeout: 90\n    enabled: false\n    env:\n      GRAPHCALL_MCP_TOOLS: all\n`;
     writeConfig(text);
     expect(hermes.detect('global').alreadyConfigured).toBe(true);
     expect(hermes.install('global', { autoAllow: false }).files[0]!.action).toBe('unchanged');
@@ -2209,9 +2209,9 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
   });
 
   it('an entry missing command or args gets only those, at its own indent', () => {
-    writeConfig('mcp_servers:\n  codegraph:\n    enabled: true\n    timeout: 300\n');
+    writeConfig('mcp_servers:\n  graphcall:\n    enabled: true\n    timeout: 300\n');
     hermes.install('global', { autoAllow: false });
-    expect(read()).toBe('mcp_servers:\n  codegraph:\n    enabled: true\n    timeout: 300\n    command: codegraph\n    args: [serve, --mcp]\n');
+    expect(read()).toBe('mcp_servers:\n  graphcall:\n    enabled: true\n    timeout: 300\n    command: graphcall\n    args: [serve, --mcp]\n');
   });
 
   it('a 4-space-indented mcp_servers gets the new entry at 4 spaces', () => {
@@ -2219,20 +2219,20 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     hermes.install('global', { autoAllow: false });
     expect(read()).toBe([
       'mcp_servers:', '    agentmail:', '        command: npx',
-      '    codegraph:', '        command: codegraph', '        args:', '            - serve', '            - --mcp',
+      '    graphcall:', '        command: graphcall', '        args:', '            - serve', '            - --mcp',
       '        timeout: 120', '        connect_timeout: 60', '        enabled: true', '',
     ].join('\n'));
   });
 
-  it('an entry written on one line or with a quoted key is found, so no second codegraph key is added', () => {
-    for (const entry of ['  codegraph: {command: /opt/bin/codegraph, args: [serve, --mcp]}\n', '  "codegraph":\n    command: /opt/bin/codegraph\n    args: [serve, --mcp]\n']) {
+  it('an entry written on one line or with a quoted key is found, so no second graphcall key is added', () => {
+    for (const entry of ['  graphcall: {command: /opt/bin/graphcall, args: [serve, --mcp]}\n', '  "graphcall":\n    command: /opt/bin/graphcall\n    args: [serve, --mcp]\n']) {
       const text = `mcp_servers:\n${entry}`;
       writeConfig(text);
       expect(hermes.detect('global').alreadyConfigured).toBe(true);
       hermes.install('global', { autoAllow: false });
       expect(read()).toBe(text);
       hermes.uninstall('global');
-      expect(codegraphKeys(read())).toBe(0);
+      expect(graphcallKeys(read())).toBe(0);
     }
   });
 
@@ -2240,7 +2240,7 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     const text = 'model: big\nmcp_servers: {agentmail: {command: npx, args: [-y, agentmail-mcp]}}\n';
     writeConfig(text);
     expect(() => hermes.install('global', { autoAllow: false })).toThrow(
-      /config\.yaml writes mcp_servers as a one-line mapping \(line 2\), so CodeGraph can't add its server without rewriting it\. Nothing was changed/,
+      /config\.yaml writes mcp_servers as a one-line mapping \(line 2\), so GraphCall can't add its server without rewriting it\. Nothing was changed/,
     );
     expect(read()).toBe(text);
 
@@ -2249,32 +2249,32 @@ describe('Installer — Hermes never writes platform_toolsets and keeps the user
     expect(read()).toBe(`model: big\nmcp_servers:\n${ENTRY}`);
   });
 
-  it('codegraph inside a one-line mcp_servers mapping is left as written; uninstall says it can\'t remove it', () => {
-    const text = 'mcp_servers: {codegraph: {command: codegraph, args: [serve, --mcp]}}\n';
+  it('graphcall inside a one-line mcp_servers mapping is left as written; uninstall says it can\'t remove it', () => {
+    const text = 'mcp_servers: {graphcall: {command: graphcall, args: [serve, --mcp]}}\n';
     writeConfig(text);
     expect(hermes.detect('global').alreadyConfigured).toBe(true);
     const result = hermes.install('global', { autoAllow: false });
-    expect(result.notes?.join('\n')).toMatch(/Left the mcp_servers\.codegraph entry in .*config\.yaml \(line 1\) as you wrote it/);
+    expect(result.notes?.join('\n')).toMatch(/Left the mcp_servers\.graphcall entry in .*config\.yaml \(line 1\) as you wrote it/);
     const removed = hermes.uninstall('global');
-    expect(removed.notes?.join('\n')).toMatch(/inside a one-line mcp_servers mapping \(line 1\), which CodeGraph can't edit safely/);
+    expect(removed.notes?.join('\n')).toMatch(/inside a one-line mcp_servers mapping \(line 1\), which GraphCall can't edit safely/);
     expect(read()).toBe(text);
   });
 
   it('a CRLF config stays CRLF', () => {
-    writeConfig(`model: big\r\nplatform_toolsets:\r\n  cli:\r\n  - hermes-cli\r\n  - mcp-codegraph\r\n`);
+    writeConfig(`model: big\r\nplatform_toolsets:\r\n  cli:\r\n  - hermes-cli\r\n  - mcp-graphcall\r\n`);
     hermes.install('global', { autoAllow: false });
     expect(read()).toBe(`model: big\r\nplatform_toolsets:\r\n  cli:\r\n  - hermes-cli\r\n\r\nmcp_servers:\r\n${ENTRY.replace(/\n/g, '\r\n')}`);
   });
 
-  it('uninstall removes the server and any codegraph toolset name, and keeps the rest', () => {
-    writeConfig(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - agentmail\n  - codegraph\n  telegram:\n  - hermes-telegram\n`);
+  it('uninstall removes the server and any graphcall toolset name, and keeps the rest', () => {
+    writeConfig(`${OTHERS}${ENTRY}platform_toolsets:\n  cli:\n  - hermes-cli\n  - agentmail\n  - graphcall\n  telegram:\n  - hermes-telegram\n`);
     hermes.uninstall('global');
     expect(read()).toBe(`${OTHERS}platform_toolsets:\n  cli:\n  - hermes-cli\n  - agentmail\n  telegram:\n  - hermes-telegram\n`);
     expect(hermes.detect('global').alreadyConfigured).toBe(false);
   });
 });
 
-describe('Installer — uninstallTargets sweep (codegraph uninstall)', () => {
+describe('Installer — uninstallTargets sweep (graphcall uninstall)', () => {
   let tmpHome: string;
   let tmpCwd: string;
   let origCwd: string;
@@ -2376,7 +2376,7 @@ describe('Installer — uninstallTargets sweep (codegraph uninstall)', () => {
   });
 });
 
-describe('Installer — refreshTargets sweep (codegraph install --refresh)', () => {
+describe('Installer — refreshTargets sweep (graphcall install --refresh)', () => {
   let tmpHome: string;
   let tmpCwd: string;
   let origCwd: string;
@@ -2403,13 +2403,13 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const before = '{\n  "duplicate" : 1.50,\n  "duplicate": 2,\n';
     const after = '\n  "other" : [ 3, 4 ]\n}\n';
     fs.writeFileSync(file, before +
-      '  "mcpServers": {\n    "codegraph": {"command":"my-codegraph","env":{"KEEP":"yes"}}\n  },' + after);
+      '  "mcpServers": {\n    "graphcall": {"command":"my-graphcall","env":{"KEEP":"yes"}}\n  },' + after);
 
     const installed = claude.install('global', { autoAllow: false });
     expect(installed.files).toContainEqual({ path: file, action: 'updated' });
     const text = fs.readFileSync(file, 'utf-8');
-    expect(JSON.parse(text).mcpServers.codegraph).toEqual({
-      command: 'my-codegraph', env: { KEEP: 'yes' }, args: ['serve', '--mcp'],
+    expect(JSON.parse(text).mcpServers.graphcall).toEqual({
+      command: 'my-graphcall', env: { KEEP: 'yes' }, args: ['serve', '--mcp'],
       type: 'stdio', alwaysLoad: true,
     });
     expect(text.startsWith(before)).toBe(true);
@@ -2427,9 +2427,9 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
       : '{\n  "servers": {\n';
     const tail = '    // about the other server\n    "other" : { "command":"another-server" }\n' +
       (id === 'opencode' ? '  } },\n' : '  },\n') + '  "display" : 1.50\n}\n';
-    const command = id === 'opencode' ? '["my-codegraph","serve","--mcp"]' : '"my-codegraph"';
+    const command = id === 'opencode' ? '["my-graphcall","serve","--mcp"]' : '"my-graphcall"';
     const switches = id === 'opencode' ? '      "disabled" : true,\n      "codemode" : true,\n' : '';
-    const server = `    "codegraph": {\n      "command":${command}, // custom launch\n${switches}      "env" : { "KEEP":"yes" }\n    },\n`;
+    const server = `    "graphcall": {\n      "command":${command}, // custom launch\n${switches}      "env" : { "KEEP":"yes" }\n    },\n`;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, head + server + tail);
 
@@ -2466,12 +2466,12 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const target = getTarget(id)!;
     const wrap = (body: string) => id === 'opencode' ? `{"mcp":{${body}}}\n` : `{${body}}\n`;
     const seed = (body: string) => plantServerConfig(id, wrap(body));
-    const repeatedField = `"${list}":{"codegraph":{"${field}":1,"${field}":2}}`;
+    const repeatedField = `"${list}":{"graphcall":{"${field}":1,"${field}":2}}`;
     const fieldFile = seed(repeatedField);
-    expect(() => target.install('global', { autoAllow: false })).toThrow(`${list}.codegraph.${field}`);
+    expect(() => target.install('global', { autoAllow: false })).toThrow(`${list}.graphcall.${field}`);
     expect(fs.readFileSync(fieldFile, 'utf-8')).toBe(wrap(repeatedField));
 
-    for (const body of [`"${list}":{},"${list}":{"codegraph":{}}`, `"${list}":{"codegraph":{},"codegr\\u0061ph":{}}`]) {
+    for (const body of [`"${list}":{},"${list}":{"graphcall":{}}`, `"${list}":{"graphcall":{},"codegr\\u0061ph":{}}`]) {
       const file = seed(body);
       expect(() => target.install('global', { autoAllow: false })).toThrow('more than once');
       expect(refreshTargets([target], 'global')[0]).toMatchObject({ status: 'failed', changedPaths: [], error: expect.stringContaining(file) });
@@ -2487,14 +2487,14 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     ['copilot-vscode', 'servers', ['serve', '--mcp', '--path', '${workspaceFolder}'], ['serve', '--mcp']],
   ] as const)('%s updates its older default launch arguments while retaining custom commands', (id, list, args, updated) => {
     const target = getTarget(id)!;
-    for (const command of ['codegraph', 'custom-wrapper']) {
+    for (const command of ['graphcall', 'custom-wrapper']) {
       const entry = { type: 'stdio', command, args, env: { KEEP: 'yes' } };
-      const bytes = JSON.stringify({ [list]: { codegraph: entry } });
+      const bytes = JSON.stringify({ [list]: { graphcall: entry } });
       const file = plantServerConfig(id, bytes);
       target.install('global', { autoAllow: false });
       const text = fs.readFileSync(file, 'utf-8');
-      if (command === 'codegraph') {
-        expect(JSON.parse(text)[list].codegraph).toEqual({ ...entry, args: updated });
+      if (command === 'graphcall') {
+        expect(JSON.parse(text)[list].graphcall).toEqual({ ...entry, args: updated });
       } else {
         expect(text).toBe(bytes);
       }
@@ -2503,7 +2503,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
 
   it('preserves a remote VS Code server without adding local launch fields', () => {
     const vscode = getTarget('copilot-vscode')!;
-    const bytes = '{ "servers" : { "codegraph": { "type":"http", "url":"https://example.test/mcp" } } }\n';
+    const bytes = '{ "servers" : { "graphcall": { "type":"http", "url":"https://example.test/mcp" } } }\n';
     const file = plantServerConfig('copilot-vscode', bytes);
     expect(vscode.install('global', { autoAllow: false }).files[0]?.action).toBe('unchanged');
     expect(fs.readFileSync(file, 'utf-8')).toBe(bytes);
@@ -2515,7 +2515,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     ['qwen', 'mcpServers', 'httpUrl'], ['antigravity', 'mcpServers', 'serverUrl'],
   ])('%s keeps its implicit remote transport in %s.%s', (id, list, endpoint) => {
     const target = getTarget(id)!;
-    const text = JSON.stringify({ [list]: { codegraph: { [endpoint]: 'https://example.test/mcp', headers: { X: 'keep' } } } });
+    const text = JSON.stringify({ [list]: { graphcall: { [endpoint]: 'https://example.test/mcp', headers: { X: 'keep' } } } });
     const file = plantServerConfig(id, text);
     expect(target.install('global', { autoAllow: false }).files[0]?.action).toBe('unchanged');
     expect(refreshTargets([target], 'global')[0]?.status).toBe('unchanged');
@@ -2527,10 +2527,10 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     ['copilot-vscode', 'servers', ['serve', '--mcp', '--path', '${workspaceFolder}'], ['serve', '--mcp']],
   ] as const)('%s updates old default args in one refresh when command is missing', (id, list, args, updated) => {
     const target = getTarget(id)!;
-    const file = plantServerConfig(id, JSON.stringify({ [list]: { codegraph: { args } } }));
+    const file = plantServerConfig(id, JSON.stringify({ [list]: { graphcall: { args } } }));
     expect(refreshTargets([target], 'global')[0]?.status).toBe('refreshed');
     const text = fs.readFileSync(file, 'utf-8');
-    expect(JSON.parse(text)[list].codegraph).toMatchObject({ command: 'codegraph', args: updated });
+    expect(JSON.parse(text)[list].graphcall).toMatchObject({ command: 'graphcall', args: updated });
     expect(refreshTargets([target], 'global')[0]?.status).toBe('unchanged');
     expect(fs.readFileSync(file, 'utf-8')).toBe(text);
   });
@@ -2539,7 +2539,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     ['cursor', 'mcpServers'], ['copilot-vscode', 'servers'], ['qwen', 'mcpServers'],
   ])('%s reports an ambiguous server list when refresh sees an empty last definition', (id, list) => {
     const target = getTarget(id)!;
-    const text = `{"${list}":{"codegraph":{"command":"custom"}},"${list}":{}}`;
+    const text = `{"${list}":{"graphcall":{"command":"custom"}},"${list}":{}}`;
     const file = plantServerConfig(id, text);
     expect(refreshTargets([target], 'global')[0]).toMatchObject({ status: 'failed', changedPaths: [], error: expect.stringContaining('more than once') });
     expect(fs.readFileSync(file, 'utf-8')).toBe(text);
@@ -2559,13 +2559,13 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     fs.mkdirSync(path.dirname(legacy), { recursive: true });
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '{}');
-    fs.writeFileSync(legacy, '{"mcpServers":{"codegraph":{"command":"pinned","env":{"CUSTOM":"yes"}}}}');
+    fs.writeFileSync(legacy, '{"mcpServers":{"graphcall":{"command":"pinned","env":{"CUSTOM":"yes"}}}}');
     target.install(location, { autoAllow: false });
-    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.codegraph)
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.graphcall)
       .toMatchObject({ command: 'pinned', env: { CUSTOM: 'yes' } });
 
-    const original = '{"mcpServers":{"codegraph":{"env":{"KEEP":"yes"}}}}';
-    const duplicate = '{"mcpServers":{"codegraph":{"command":"one"},"codegraph":{"command":"two"}}}';
+    const original = '{"mcpServers":{"graphcall":{"env":{"KEEP":"yes"}}}}';
+    const duplicate = '{"mcpServers":{"graphcall":{"command":"one"},"graphcall":{"command":"two"}}}';
     fs.writeFileSync(file, original);
     fs.writeFileSync(legacy, duplicate);
     expect(() => target.install(location, { autoAllow: false })).toThrow('more than once');
@@ -2578,8 +2578,8 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
   });
 
   it.each([
-    ['incompatible transports', '{"mcp":{"codegraph":{"type":"local","enabled":true,"command":["pinned"]},"servers":{"codegraph":{"type":"remote","url":"https://example.test"}}}}'],
-    ['more than once', String.raw`{"mcp":{"codegraph":{"type":"local","enabled":false,"environment":{"KEEP":"one","K\u0045EP":"two"}}}}`],
+    ['incompatible transports', '{"mcp":{"graphcall":{"type":"local","enabled":true,"command":["pinned"]},"servers":{"graphcall":{"type":"remote","url":"https://example.test"}}}}'],
+    ['more than once', String.raw`{"mcp":{"graphcall":{"type":"local","enabled":false,"environment":{"KEEP":"one","K\u0045EP":"two"}}}}`],
   ])('OpenCode leaves an ambiguous legacy config intact when it defines %s', (error, text) => {
     const target = getTarget('opencode')!;
     const file = plantServerConfig('opencode', text);
@@ -2590,17 +2590,17 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
   it('migrates custom OpenCode settings and refuses conflicting settings', () => {
     const opencode = getTarget('opencode')!;
     const legacy = { type: 'local', enabled: false, command: ['custom-wrapper'], environment: { KEEP: 'yes' } };
-    const bytes = JSON.stringify({ mcp: { codegraph: legacy, servers: { codegraph: { timeout: 9000 } } } });
+    const bytes = JSON.stringify({ mcp: { graphcall: legacy, servers: { graphcall: { timeout: 9000 } } } });
     const file = plantServerConfig('opencode', bytes);
     opencode.install('global', { autoAllow: false });
     const config = parsesAs(fs.readFileSync(file, 'utf-8'));
-    expect(config.mcp.codegraph).toBeUndefined();
-    expect(config.mcp.servers.codegraph).toEqual({
+    expect(config.mcp.graphcall).toBeUndefined();
+    expect(config.mcp.servers.graphcall).toEqual({
       type: 'local', command: ['custom-wrapper'], environment: { KEEP: 'yes' },
       disabled: true, codemode: false, timeout: 9000,
     });
 
-    const conflicting = JSON.stringify({ mcp: { codegraph: legacy, servers: { codegraph: { command: ['other-wrapper'] } } } });
+    const conflicting = JSON.stringify({ mcp: { graphcall: legacy, servers: { graphcall: { command: ['other-wrapper'] } } } });
     fs.writeFileSync(file, conflicting);
     expect(() => opencode.install('global', { autoAllow: false })).toThrow('conflicting "command"');
     expect(fs.readFileSync(file, 'utf-8')).toBe(conflicting);
@@ -2620,7 +2620,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
       fs.mkdirSync(path.dirname(current), { recursive: true });
       fs.mkdirSync(path.dirname(legacy), { recursive: true });
       const other = { command: 'keep' };
-      fs.writeFileSync(current, JSON.stringify({ mcpServers: { codegraph: { command: 'pinned' }, other } }));
+      fs.writeFileSync(current, JSON.stringify({ mcpServers: { graphcall: { command: 'pinned' }, other } }));
       fs.linkSync(current, legacy);
 
       target.uninstall(location);
@@ -2637,7 +2637,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const alternate = path.join(tmpCwd, '.MCP.JSON');
     const legacy = path.join(tmpCwd, '.claude.json');
     const settings = { command: 'pinned', env: { KEEP: 'yes' } };
-    const content = JSON.stringify({ mcpServers: { codegraph: settings } });
+    const content = JSON.stringify({ mcpServers: { graphcall: settings } });
     fs.writeFileSync(current, content);
     const shared = fs.existsSync(alternate);
     if (!shared) fs.writeFileSync(alternate, content);
@@ -2645,9 +2645,9 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
 
     target.install('local', { autoAllow: false });
 
-    expect(JSON.parse(fs.readFileSync(current, 'utf-8')).mcpServers?.codegraph).toMatchObject(settings);
+    expect(JSON.parse(fs.readFileSync(current, 'utf-8')).mcpServers?.graphcall).toMatchObject(settings);
     expect(fs.lstatSync(legacy).isSymbolicLink()).toBe(true);
-    if (!shared) expect(JSON.parse(fs.readFileSync(alternate, 'utf-8')).mcpServers?.codegraph).toBeUndefined();
+    if (!shared) expect(JSON.parse(fs.readFileSync(alternate, 'utf-8')).mcpServers?.graphcall).toBeUndefined();
     expect(refreshTargets([target], 'local')[0]?.status).toBe('unchanged');
   });
 
@@ -2666,13 +2666,13 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const current = target.describePaths(location)[0]!;
     fs.mkdirSync(path.dirname(current), { recursive: true });
     fs.mkdirSync(path.dirname(legacy), { recursive: true });
-    if (existing) fs.writeFileSync(current, '{"mcpServers":{"codegraph":{"command":"pinned"}}}');
+    if (existing) fs.writeFileSync(current, '{"mcpServers":{"graphcall":{"command":"pinned"}}}');
     fs.symlinkSync(current, legacy, 'file');
     target.install(location, { autoAllow: false });
     expect(target.detect(location).alreadyConfigured).toBe(true);
     expect(fs.lstatSync(legacy).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(legacy, 'utf-8')).toBe(fs.readFileSync(current, 'utf-8'));
-    if (existing) expect(JSON.parse(fs.readFileSync(current, 'utf-8')).mcpServers.codegraph.command).toBe('pinned');
+    if (existing) expect(JSON.parse(fs.readFileSync(current, 'utf-8')).mcpServers.graphcall.command).toBe('pinned');
     expect(refreshTargets([target], location)[0]?.status).toBe('unchanged');
   });
 
@@ -2680,20 +2680,20 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const target = getTarget('opencode')!;
     const legacy = { url: 'https://example.test/mcp', headers: { X: 'keep' }, enabled: false };
     const file = plantServerConfig('opencode', JSON.stringify({ mcp: {
-      codegraph: legacy, ...(emptyNative ? { servers: { codegraph: {} } } : {}),
+      graphcall: legacy, ...(emptyNative ? { servers: { graphcall: {} } } : {}),
     } }));
     expect(refreshTargets([target], 'global')[0]?.status).toBe('refreshed');
     const text = fs.readFileSync(file, 'utf-8');
     const { mcp } = JSON.parse(text);
-    expect(mcp.codegraph).toBeUndefined();
-    expect(mcp.servers.codegraph).toMatchObject({ type: 'remote', url: legacy.url, headers: legacy.headers, disabled: true });
-    expect(mcp.servers.codegraph).not.toHaveProperty('command');
+    expect(mcp.graphcall).toBeUndefined();
+    expect(mcp.servers.graphcall).toMatchObject({ type: 'remote', url: legacy.url, headers: legacy.headers, disabled: true });
+    expect(mcp.servers.graphcall).not.toHaveProperty('command');
     expect(refreshTargets([target], 'global')[0]?.status).toBe('unchanged');
   });
 
   it('OpenCode refuses a duplicate native setting even when the last value agrees with legacy', () => {
     const target = getTarget('opencode')!;
-    const text = String.raw`{"mcp":{"codegraph":{"type":"remote","url":"https://b.test","enabled":true},"servers":{"codegraph":{"type":"remote","disabled":false,"url":"https://a.test","u\u0072l":"https://b.test"}}}}`;
+    const text = String.raw`{"mcp":{"graphcall":{"type":"remote","url":"https://b.test","enabled":true},"servers":{"graphcall":{"type":"remote","disabled":false,"url":"https://a.test","u\u0072l":"https://b.test"}}}}`;
     const file = plantServerConfig('opencode', text);
     expect(refreshTargets([target], 'global')[0]).toMatchObject({ status: 'failed', changedPaths: [], error: expect.stringContaining('more than once') });
     expect(fs.readFileSync(file, 'utf-8')).toBe(text);
@@ -2763,8 +2763,8 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     expect(reports[0].changedPaths).toContain(claudeMd);
 
     const md = fs.readFileSync(claudeMd, 'utf-8');
-    expect(md).not.toContain('codegraph_search');
-    expect(md).toContain('codegraph_explore');
+    expect(md).not.toContain('graphcall_search');
+    expect(md).toContain('graphcall_explore');
   });
 
   it('never performs a first install — unconfigured agents stay untouched', () => {
@@ -2810,7 +2810,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     }
   });
 
-  // `codegraph upgrade` runs this sweep, for both locations, in whatever folder
+  // `graphcall upgrade` runs this sweep, for both locations, in whatever folder
   // the terminal is in, and a new terminal starts in the home folder. There an
   // agent's project file is its user-wide one (`./.cursor/mcp.json` is
   // `~/.cursor/mcp.json`, `./.codex/config.toml` is `~/.codex/config.toml`), so
@@ -2849,7 +2849,7 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
       expect(fs.existsSync(path.join(tmpHome, file)), file).toBe(false);
     }
     const cursor = JSON.parse(fs.readFileSync(path.join(tmpHome, '.cursor', 'mcp.json'), 'utf-8'));
-    expect(cursor.mcpServers.codegraph.args).toContain('${workspaceFolder}');
+    expect(cursor.mcpServers.graphcall.args).toContain('${workspaceFolder}');
     // The global half of the same sweep still sees every install.
     for (const r of refreshTargets(ALL_TARGETS, 'global')) {
       expect(['unchanged', 'refreshed', 'unsupported'], r.id).toContain(r.status);
@@ -2865,14 +2865,14 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
     const report = refreshTargets([codex], 'local')[0]!;
     expect(report.status).toBe('refreshed');
     expect(report.changedPaths).toContain(agentsMd);
-    expect(fs.readFileSync(agentsMd, 'utf-8')).toContain('codegraph_explore');
+    expect(fs.readFileSync(agentsMd, 'utf-8')).toContain('graphcall_explore');
   });
 });
 
 // ---------------------------------------------------------------------------
 // The instructions block never touches anything outside its markers (#2506)
 //
-// `codegraph upgrade` runs `install --refresh`, which rewrites the block in
+// `graphcall upgrade` runs `install --refresh`, which rewrites the block in
 // every configured agent's instructions file. The write paired the FIRST
 // start marker with the FIRST end marker anywhere in the file, so one stray
 // start marker above the real block — an older block whose end marker was
@@ -2881,9 +2881,9 @@ describe('Installer — refreshTargets sweep (codegraph install --refresh)', () 
 // first line, the reported global AGENTS.md came back as just the block.
 // ---------------------------------------------------------------------------
 describe('Installer — the instructions block keeps everything outside its markers (#2506)', () => {
-  const START = CODEGRAPH_SECTION_START;
-  const END = CODEGRAPH_SECTION_END;
-  const BLOCK = CODEGRAPH_INSTRUCTIONS_BLOCK;
+  const START = GRAPHCALL_SECTION_START;
+  const END = GRAPHCALL_SECTION_END;
+  const BLOCK = GRAPHCALL_INSTRUCTIONS_BLOCK;
   const BOM = String.fromCharCode(0xfeff);
   const crlf = (s: string) => s.replace(/\n/g, '\r\n');
   // A maintained guidance file like the reporter's, with text below the block too.
@@ -2898,7 +2898,7 @@ describe('Installer — the instructions block keeps everything outside its mark
   ].join('\n');
   const MORE = ['## Runtime notes', '', '- prefer the sandbox'].join('\n');
   // What is left of an older block whose end marker was deleted by hand.
-  const STRAY = `${START}\n## CodeGraph\n\n`;
+  const STRAY = `${START}\n## GraphCall\n\n`;
 
   let dir: string;
   let file: string;
@@ -3034,11 +3034,11 @@ describe('Installer — install --refresh keeps each agent\'s instructions file 
     ['droid', (home) => path.join(home, '.factory', 'AGENTS.md')],
     ['qwen', (home) => path.join(home, '.qwen', 'QWEN.md')],
     ['dsh', (home) => path.join(home, '.dsh', 'AGENTS.md')],
-    ['grok', (home) => path.join(home, '.grok', 'rules', 'codegraph.md')],
+    ['grok', (home) => path.join(home, '.grok', 'rules', 'graphcall.md')],
     ['kimi', (home) => path.join(home, '.kimi-code', 'AGENTS.md')],
     ['pi', (home) => path.join(home, '.pi', 'agent', 'AGENTS.md')],
   ];
-  const USER = `${CODEGRAPH_SECTION_START}\n## CodeGraph\n\n# My notes\n\nAlways run the tests first.\n\n`;
+  const USER = `${GRAPHCALL_SECTION_START}\n## GraphCall\n\n# My notes\n\nAlways run the tests first.\n\n`;
 
   for (const [id, instructionsFile] of INSTRUCTIONS) {
     it(`${id}: the refresh rewrites only the block, and uninstall removes only the block`, () => {
@@ -3063,8 +3063,8 @@ describe('Installer — install --refresh keeps each agent\'s instructions file 
 // OpenCode's block names the tool the way OpenCode lists it (#1267)
 //
 // OpenCode registers a direct MCP tool as `<server key>_<tool name>`, so under
-// the key the installer writes, `codegraph_explore` is
-// `codegraph_codegraph_explore` there, and the block's `codegraph_explore` sent
+// the key the installer writes, `graphcall_explore` is
+// `graphcall_graphcall_explore` there, and the block's `graphcall_explore` sent
 // OpenCode's agents after a tool that doesn't exist. Every other agent keeps
 // its block; a file OpenCode shares with one settles on OpenCode's, which names
 // the tool both ways.
@@ -3075,24 +3075,24 @@ describe('Installer — OpenCode\'s instructions block names the tool as OpenCod
   const globalAgentsMd = () => path.join(dirs.home(), '.config', 'opencode', 'AGENTS.md');
   const projectAgentsMd = () => path.join(dirs.cwd(), 'AGENTS.md');
   const line = (block: string, prefix: string) => block.split('\n').find((l) => l.startsWith(prefix));
-  const BARE_EXPLORE = /(?<![A-Za-z0-9_])codegraph_explore(?![A-Za-z0-9_])/;
+  const BARE_EXPLORE = /(?<![A-Za-z0-9_])graphcall_explore(?![A-Za-z0-9_])/;
   const actionOn = (result: { files: Array<{ path: string; action: string }> }, file: string) =>
     result.files.find((f) => f.path === file)?.action;
 
-  it('names the MCP tool `codegraph_codegraph_explore`, keeps the shell line, and maps the name for other agents', () => {
+  it('names the MCP tool `graphcall_graphcall_explore`, keeps the shell line, and maps the name for other agents', () => {
     const mcpLine = line(OPENCODE_INSTRUCTIONS_BLOCK, '- **MCP tool**');
-    expect(mcpLine).toContain('`codegraph_codegraph_explore` answers most code questions');
+    expect(mcpLine).toContain('`graphcall_graphcall_explore` answers most code questions');
     expect(mcpLine).not.toMatch(BARE_EXPLORE);
-    expect(line(OPENCODE_INSTRUCTIONS_BLOCK, '- **Shell**')).toBe(line(CODEGRAPH_INSTRUCTIONS_BLOCK, '- **Shell**'));
-    expect(line(OPENCODE_INSTRUCTIONS_BLOCK, '- **Shell**')).toContain('`codegraph explore "<symbol names or question>"`');
+    expect(line(OPENCODE_INSTRUCTIONS_BLOCK, '- **Shell**')).toBe(line(GRAPHCALL_INSTRUCTIONS_BLOCK, '- **Shell**'));
+    expect(line(OPENCODE_INSTRUCTIONS_BLOCK, '- **Shell**')).toContain('`graphcall explore "<symbol names or question>"`');
     expect(OPENCODE_INSTRUCTIONS_BLOCK).toContain(
-      'lists this tool as `codegraph_codegraph_explore` where other agents list `codegraph_explore`; ' +
-      'if the server is registered under another key, that key replaces the first `codegraph_`.',
+      'lists this tool as `graphcall_graphcall_explore` where other agents list `graphcall_explore`; ' +
+      'if the server is registered under another key, that key replaces the first `graphcall_`.',
     );
-    expect(OPENCODE_INSTRUCTIONS_BLOCK.startsWith(`${CODEGRAPH_SECTION_START}\n`)).toBe(true);
-    expect(OPENCODE_INSTRUCTIONS_BLOCK.endsWith(`\n${CODEGRAPH_SECTION_END}`)).toBe(true);
+    expect(OPENCODE_INSTRUCTIONS_BLOCK.startsWith(`${GRAPHCALL_SECTION_START}\n`)).toBe(true);
+    expect(OPENCODE_INSTRUCTIONS_BLOCK.endsWith(`\n${GRAPHCALL_SECTION_END}`)).toBe(true);
     // The block every other agent writes is the one it always wrote.
-    expect(CODEGRAPH_INSTRUCTIONS_BLOCK).not.toContain('codegraph_codegraph_');
+    expect(GRAPHCALL_INSTRUCTIONS_BLOCK).not.toContain('graphcall_graphcall_');
   });
 
   for (const [location, agentsMd] of [['global', globalAgentsMd], ['local', projectAgentsMd]] as const) {
@@ -3106,7 +3106,7 @@ describe('Installer — OpenCode\'s instructions block names the tool as OpenCod
     it(`${location}: the block an earlier version wrote is replaced, the user's text kept, and the next install is a no-op`, () => {
       fs.mkdirSync(path.dirname(agentsMd()), { recursive: true });
       const notes = '# My opencode rules\n\nAlways run the tests.\n\n';
-      fs.writeFileSync(agentsMd(), `${notes}${CODEGRAPH_INSTRUCTIONS_BLOCK}\n\n## More\n`);
+      fs.writeFileSync(agentsMd(), `${notes}${GRAPHCALL_INSTRUCTIONS_BLOCK}\n\n## More\n`);
       const opencode = getTarget('opencode')!;
 
       expect(actionOn(opencode.install(location, { autoAllow: true }), agentsMd())).toBe('updated');
@@ -3115,9 +3115,9 @@ describe('Installer — OpenCode\'s instructions block names the tool as OpenCod
     });
   }
 
-  it('the refresh `codegraph upgrade` runs moves an existing install onto the new block, once', () => {
+  it('the refresh `graphcall upgrade` runs moves an existing install onto the new block, once', () => {
     getTarget('opencode')!.install('global', { autoAllow: true });
-    fs.writeFileSync(globalAgentsMd(), `${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    fs.writeFileSync(globalAgentsMd(), `${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
 
     const report = refreshTargets(ALL_TARGETS, 'global').find((r) => r.id === 'opencode')!;
     expect(report.status).toBe('refreshed');
@@ -3151,7 +3151,7 @@ describe('Installer — OpenCode\'s instructions block names the tool as OpenCod
   it('another agent still replaces any other block with its own', () => {
     fs.writeFileSync(projectAgentsMd(), `${LEGACY_BLOCK}\n`);
     expect(actionOn(getTarget('codex')!.install('local', { autoAllow: true }), projectAgentsMd())).toBe('updated');
-    expect(read(projectAgentsMd())).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(read(projectAgentsMd())).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
   });
 });
 
@@ -3162,7 +3162,7 @@ describe('Installer — OpenCode\'s instructions block names the tool as OpenCod
 // team repo (`~/.codex/AGENTS.md -> ~/dotfiles/AGENTS.md`). Every installer
 // write went to `<path>.tmp.<pid>` and was renamed onto the path, and a
 // rename replaces the link itself: install left a detached copy, so the
-// shared file never got CodeGraph's entry and later edits to it never reached
+// shared file never got GraphCall's entry and later edits to it never reached
 // the agent. Uninstall deleted a link whose file it had emptied.
 // ---------------------------------------------------------------------------
 
@@ -3337,7 +3337,7 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     }
   }
 
-  it('the shared files get CodeGraph\'s entries next to the user\'s own, and uninstall takes only those out again', () => {
+  it('the shared files get GraphCall\'s entries next to the user\'s own, and uninstall takes only those out again', () => {
     const files = {
       claudeJson: sharedFile('claude.json', '{\n  "numStartups": 3\n}\n'),
       claudeMd: sharedFile('CLAUDE.md', '# my claude notes\n'),
@@ -3360,16 +3360,16 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     for (const id of ids) getTarget(id)!.install('global', { autoAllow: false });
 
     const read = (f: string) => fs.readFileSync(f, 'utf-8');
-    expect(JSON.parse(read(files.claudeJson))).toMatchObject({ numStartups: 3, mcpServers: { codegraph: {} } });
-    expect(read(files.claudeMd)).toBe(`# my claude notes\n\n${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(JSON.parse(read(files.claudeJson))).toMatchObject({ numStartups: 3, mcpServers: { graphcall: {} } });
+    expect(read(files.claudeMd)).toBe(`# my claude notes\n\n${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
     // Codex and OpenCode share it: it settles on OpenCode's block, which names
     // the tool both ways (#1267).
     expect(read(files.agentsMd)).toBe(`# shared rules\n\nBe terse.\n\n${OPENCODE_INSTRUCTIONS_BLOCK}\n`);
     expect(read(files.codexToml)).toContain('model = "o3"');
-    expect(read(files.codexToml)).toContain('[mcp_servers.codegraph]');
+    expect(read(files.codexToml)).toContain('[mcp_servers.graphcall]');
     expect(read(files.opencode)).toContain('// my theme');
-    expect(parseJsonc(read(files.opencode)).mcp.servers.codegraph).toBeDefined();
-    expect(JSON.parse(read(files.cursor)).mcpServers).toMatchObject({ other: { command: 'x' }, codegraph: {} });
+    expect(parseJsonc(read(files.opencode)).mcp.servers.graphcall).toBeDefined();
+    expect(JSON.parse(read(files.cursor)).mcpServers).toMatchObject({ other: { command: 'x' }, graphcall: {} });
     // Re-running is a no-op through the links too.
     for (const id of ids) {
       for (const f of getTarget(id)!.install('global', { autoAllow: false }).files) expect(f.action, f.path).toBe('unchanged');
@@ -3405,9 +3405,9 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     expect(fs.readlinkSync(path.join(realCodex, 'AGENTS.md'))).toBe(agentsText);
     expect(fs.readlinkSync(path.join(realCodex, 'config.toml'))).toBe(tomlText);
     expect(isLink(path.join(tmpHome, '.codex'))).toBe(true);
-    expect(fs.readFileSync(path.join(tmpHome, 'dotfiles', 'AGENTS.md'), 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(path.join(tmpHome, 'dotfiles', 'AGENTS.md'), 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
     expect(fs.existsSync(path.join(tmpHome, 'AGENTS.md'))).toBe(false);
-    expect(fs.readFileSync(path.join(tmpHome, 'dotfiles', 'codex.toml'), 'utf-8')).toContain('[mcp_servers.codegraph]');
+    expect(fs.readFileSync(path.join(tmpHome, 'dotfiles', 'codex.toml'), 'utf-8')).toContain('[mcp_servers.graphcall]');
   });
 
   it('a link into a folder that does not exist is an error naming the link, and nothing is created', () => {
@@ -3440,7 +3440,7 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     expect(fs.readdirSync(path.dirname(shared))).toEqual([path.basename(shared)]);
   });
 
-  it('uninstall empties a linked file that held only CodeGraph\'s part, instead of deleting the link', () => {
+  it('uninstall empties a linked file that held only GraphCall\'s part, instead of deleting the link', () => {
     const agentsMd = sharedFile('AGENTS.md');
     const codexToml = sharedFile('codex.toml');
     const copilot = sharedFile('copilot.json');
@@ -3455,7 +3455,7 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     link(path.join(tmpHome, '.dsh', 'cordis.patch.yml'), dshPatch);
     const ids = ['codex', 'copilot-cli', 'droid', 'grok', 'dsh'] as const;
     for (const id of ids) getTarget(id)!.install('global', { autoAllow: false });
-    expect(fs.readFileSync(agentsMd, 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(agentsMd, 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
 
     for (const id of ids) getTarget(id)!.uninstall('global');
 
@@ -3488,7 +3488,7 @@ describe.skipIf(!FILE_SYMLINKS)(`Installer — a symbolic link is written throug
     expect(codex.error).toMatch(/AGENTS\.md is a symbolic link to .*gone.*its folder does not exist/);
     const gemini = reports.find((r) => r.id === 'gemini')!;
     expect(gemini.status).toBe('refreshed');
-    expect(fs.readFileSync(geminiMd, 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(geminiMd, 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
     expect(isLink(agentsMd)).toBe(true);
   });
 });
@@ -3523,8 +3523,8 @@ describe('Installer — a config folder that is a link keeps working (#2721)', (
 
     getTarget('codex')!.install('global', { autoAllow: false });
     expect(fs.lstatSync(dirLink).isSymbolicLink()).toBe(true);
-    expect(fs.readFileSync(path.join(real, 'config.toml'), 'utf-8')).toContain('[mcp_servers.codegraph]');
-    expect(fs.readFileSync(path.join(real, 'AGENTS.md'), 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(path.join(real, 'config.toml'), 'utf-8')).toContain('[mcp_servers.graphcall]');
+    expect(fs.readFileSync(path.join(real, 'AGENTS.md'), 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
 
     getTarget('codex')!.uninstall('global');
     expect(fs.lstatSync(dirLink).isSymbolicLink()).toBe(true);
@@ -3539,7 +3539,7 @@ describe('Installer — detection never writes (#1870)', () => {
   let homeRestore: { restore: () => void };
 
   // Antigravity present with an MCP config JSON.parse rejects, and
-  // codegraph never installed into it — the reported setup: an empty
+  // graphcall never installed into it — the reported setup: an empty
   // (0-byte) `~/.gemini/config/mcp_config.json`.
   function plantUnparseableAntigravityConfig(content: string): string {
     const dir = path.join(tmpHome, '.gemini', 'config');
@@ -3607,7 +3607,7 @@ describe('Installer — detection never writes (#1870)', () => {
     }
 
     expect(fs.readFileSync(file + '.backup', 'utf-8')).toBe('{ half a config');
-    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.codegraph).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.graphcall).toBeDefined();
   });
 });
 
@@ -3633,14 +3633,14 @@ describe('Installer — Cursor rules file cleanup on uninstall', () => {
     fs.rmSync(tmpCwd, { recursive: true, force: true });
   });
 
-  const rulesFile = () => path.join(process.cwd(), '.cursor', 'rules', 'codegraph.mdc');
+  const rulesFile = () => path.join(process.cwd(), '.cursor', 'rules', 'graphcall.mdc');
 
   // The frontmatter a previous install wrote ahead of the marked block.
   // `removeRulesEntry` recognizes it to decide whether the leftover .mdc
   // is ours-to-delete or carries user content worth keeping.
   const MDC_FRONTMATTER = [
     '---',
-    'description: CodeGraph MCP usage guide — when to use which tool',
+    'description: GraphCall MCP usage guide — when to use which tool',
     'alwaysApply: true',
     '---',
     '',
@@ -3651,7 +3651,7 @@ describe('Installer — Cursor rules file cleanup on uninstall', () => {
     fs.writeFileSync(rulesFile(), MDC_FRONTMATTER + LEGACY_BLOCK + '\n' + extra);
   }
 
-  it('uninstall deletes a leftover codegraph.mdc entirely (no orphaned frontmatter left behind)', () => {
+  it('uninstall deletes a leftover graphcall.mdc entirely (no orphaned frontmatter left behind)', () => {
     plantLegacyRulesFile();
     expect(fs.existsSync(rulesFile())).toBe(true);
 
@@ -3661,14 +3661,14 @@ describe('Installer — Cursor rules file cleanup on uninstall', () => {
     expect(fs.existsSync(rulesFile())).toBe(false);
   });
 
-  it('install self-heals a leftover codegraph.mdc (#529)', () => {
+  it('install self-heals a leftover graphcall.mdc (#529)', () => {
     plantLegacyRulesFile();
     const result = cursor.install('local', { autoAllow: true });
     expect(fs.existsSync(rulesFile())).toBe(false);
-    expect(result.files.some((f) => f.path.endsWith('codegraph.mdc') && f.action === 'removed')).toBe(true);
+    expect(result.files.some((f) => f.path.endsWith('graphcall.mdc') && f.action === 'removed')).toBe(true);
   });
 
-  it('uninstall preserves user content added outside the codegraph markers (strips only our block)', () => {
+  it('uninstall preserves user content added outside the graphcall markers (strips only our block)', () => {
     plantLegacyRulesFile('## My own rule\nkeep me\n');
 
     cursor.uninstall('local');
@@ -3677,13 +3677,13 @@ describe('Installer — Cursor rules file cleanup on uninstall', () => {
     const after = fs.readFileSync(rulesFile(), 'utf-8');
     expect(after).toContain('keep me');
     // Our tool-usage block is gone.
-    expect(after).not.toContain('codegraph_search');
-    expect(after).not.toContain('CODEGRAPH_START');
+    expect(after).not.toContain('graphcall_search');
+    expect(after).not.toContain('GRAPHCALL_START');
   });
 
   it('a stray start marker above the block never takes the user\'s rules with it (#2506)', () => {
     fs.mkdirSync(path.dirname(rulesFile()), { recursive: true });
-    const userRules = `${CODEGRAPH_SECTION_START}\n## My own rule\nkeep me\n`;
+    const userRules = `${GRAPHCALL_SECTION_START}\n## My own rule\nkeep me\n`;
     fs.writeFileSync(rulesFile(), `${MDC_FRONTMATTER}${userRules}\n${LEGACY_BLOCK}\n`);
 
     cursor.uninstall('local');
@@ -3735,14 +3735,14 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
 
   const configFile = () => path.join(tmpHome, '.config', 'opencode', 'opencode.jsonc');
 
-  it('install writes mcp.servers.codegraph with disabled:false and codemode:false', () => {
+  it('install writes mcp.servers.graphcall with disabled:false and codemode:false', () => {
     const opencode = getTarget('opencode')!;
     opencode.install('global', { autoAllow: true });
     const cfg = JSON.parse(fs.readFileSync(configFile(), 'utf-8'));
-    expect(cfg.mcp.codegraph).toBeUndefined();
-    expect(cfg.mcp.servers.codegraph).toEqual({
+    expect(cfg.mcp.graphcall).toBeUndefined();
+    expect(cfg.mcp.servers.graphcall).toEqual({
       type: 'local',
-      command: ['codegraph', 'serve', '--mcp'],
+      command: ['graphcall', 'serve', '--mcp'],
       disabled: false,
       codemode: false,
     });
@@ -3754,11 +3754,11 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
     expect(out).toContain('"codemode": false');
     expect(out).toContain('"disabled": false');
     expect(out).not.toContain('"enabled"');
-    // No v1 top-level mcp.codegraph key in the snippet.
-    expect(out).not.toMatch(/"mcp"\s*:\s*\{\s*"codegraph"/);
+    // No v1 top-level mcp.graphcall key in the snippet.
+    expect(out).not.toMatch(/"mcp"\s*:\s*\{\s*"graphcall"/);
   });
 
-  it('re-install migrates a v1 mcp.codegraph entry to mcp.servers.codegraph', () => {
+  it('re-install migrates a v1 mcp.graphcall entry to mcp.servers.graphcall', () => {
     const dir = path.dirname(configFile());
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile(), [
@@ -3766,7 +3766,7 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
       '  // keep me',
       '  "$schema": "https://opencode.ai/config.json",',
       '  "mcp": {',
-      '    "codegraph": { "type": "local", "command": ["codegraph", "serve", "--mcp"], "enabled": true },',
+      '    "graphcall": { "type": "local", "command": ["graphcall", "serve", "--mcp"], "enabled": true },',
       '    "other": { "type": "local", "command": ["x"], "enabled": true }',
       '  }',
       '}',
@@ -3782,11 +3782,11 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
     const text = fs.readFileSync(configFile(), 'utf-8');
     expect(text).toContain('// keep me');
     const cfg = parseJsonc(text);
-    expect(cfg.mcp.codegraph).toBeUndefined();
+    expect(cfg.mcp.graphcall).toBeUndefined();
     expect(cfg.mcp.other).toBeDefined();
-    expect(cfg.mcp.servers.codegraph).toEqual({
+    expect(cfg.mcp.servers.graphcall).toEqual({
       type: 'local',
-      command: ['codegraph', 'serve', '--mcp'],
+      command: ['graphcall', 'serve', '--mcp'],
       disabled: false,
       codemode: false,
     });
@@ -3796,7 +3796,7 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
     expect(second.files.find((f) => f.path === configFile())!.action).toBe('unchanged');
   });
 
-  it('uninstall removes a leftover v1 mcp.codegraph entry', () => {
+  it('uninstall removes a leftover v1 mcp.graphcall entry', () => {
     const dir = path.dirname(configFile());
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile(), [
@@ -3804,7 +3804,7 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
       '  // keep me',
       '  "$schema": "https://opencode.ai/config.json",',
       '  "mcp": {',
-      '    "codegraph": { "type": "local", "command": ["codegraph", "serve", "--mcp"], "enabled": true },',
+      '    "graphcall": { "type": "local", "command": ["graphcall", "serve", "--mcp"], "enabled": true },',
       '    "other": { "type": "local", "command": ["x"], "enabled": true }',
       '  }',
       '}',
@@ -3816,20 +3816,20 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
     const text = fs.readFileSync(configFile(), 'utf-8');
     expect(text).toContain('// keep me');
     expect(text).toContain('"other"');
-    expect(text).not.toContain('codegraph');
+    expect(text).not.toContain('graphcall');
     expect(opencode.detect('global').alreadyConfigured).toBe(false);
   });
 
-  it('uninstall removes a native mcp.servers.codegraph entry and an emptied servers wrapper', () => {
+  it('uninstall removes a native mcp.servers.graphcall entry and an emptied servers wrapper', () => {
     const dir = path.dirname(configFile());
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile(), JSON.stringify({
       $schema: 'https://opencode.ai/config.json',
       mcp: {
         servers: {
-          codegraph: {
+          graphcall: {
             type: 'local',
-            command: ['codegraph', 'serve', '--mcp'],
+            command: ['graphcall', 'serve', '--mcp'],
             disabled: false,
             codemode: false,
           },
@@ -3840,7 +3840,7 @@ describe('Installer targets — opencode native MCP shape (#1698)', () => {
     const opencode = getTarget('opencode')!;
     opencode.uninstall('global');
     const text = fs.readFileSync(configFile(), 'utf-8');
-    expect(text).not.toContain('codegraph');
+    expect(text).not.toContain('graphcall');
     expect(text).not.toContain('"servers"');
     expect(text).not.toContain('"mcp"');
     expect(opencode.detect('global').alreadyConfigured).toBe(false);
@@ -3904,7 +3904,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
   it('greenfield: targets ~/.config/opencode even when the dir does not exist yet (#535)', () => {
     // The rejected fallback design (#670) would send this install to
     // %APPDATA% — where opencode would never find it. opencode creates
-    // ~/.config/opencode itself on first run; installing codegraph FIRST
+    // ~/.config/opencode itself on first run; installing graphcall FIRST
     // must land where opencode will look.
     expect(fs.existsSync(path.join(tmpHome, '.config', 'opencode'))).toBe(false);
     const opencode = getTarget('opencode')!;
@@ -3924,7 +3924,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
   });
 
   it('install self-heals a pre-#535 %APPDATA% entry, preserving siblings and comments', () => {
-    // A previous codegraph version wrote into %APPDATA%/opencode. The user
+    // A previous graphcall version wrote into %APPDATA%/opencode. The user
     // also has another MCP server and a comment there — those must survive.
     fs.mkdirSync(legacyDir(), { recursive: true });
     fs.writeFileSync(path.join(legacyDir(), 'opencode.jsonc'), [
@@ -3932,7 +3932,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
       '  // my servers',
       '  "$schema": "https://opencode.ai/config.json",',
       '  "mcp": {',
-      '    "codegraph": { "type": "local", "command": ["codegraph", "serve", "--mcp"], "enabled": true },',
+      '    "graphcall": { "type": "local", "command": ["graphcall", "serve", "--mcp"], "enabled": true },',
       '    "other": { "type": "local", "command": ["other"], "enabled": true }',
       '  }',
       '}',
@@ -3947,7 +3947,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
     expect(fs.existsSync(xdgConfigFile())).toBe(true);
     // …stale entry swept out of the legacy file, siblings + comment intact.
     const legacyText = fs.readFileSync(path.join(legacyDir(), 'opencode.jsonc'), 'utf-8');
-    expect(legacyText).not.toContain('codegraph');
+    expect(legacyText).not.toContain('graphcall');
     expect(legacyText).toContain('"other"');
     expect(legacyText).toContain('// my servers');
     // …and the legacy AGENTS.md — block-only, so emptied — removed outright
@@ -3960,16 +3960,16 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
   });
 
   it('uninstall sweeps the legacy %APPDATA% entry too (no prior re-install needed)', () => {
-    // A user on the broken version goes straight to `codegraph uninstall`:
+    // A user on the broken version goes straight to `graphcall uninstall`:
     // the only entry that exists is the stale %APPDATA% one.
     fs.mkdirSync(legacyDir(), { recursive: true });
     fs.writeFileSync(path.join(legacyDir(), 'opencode.json'),
-      '{\n  "mcp": {\n    "codegraph": { "type": "local", "command": ["codegraph", "serve", "--mcp"], "enabled": true }\n  }\n}\n');
+      '{\n  "mcp": {\n    "graphcall": { "type": "local", "command": ["graphcall", "serve", "--mcp"], "enabled": true }\n  }\n}\n');
 
     const opencode = getTarget('opencode')!;
     const result = opencode.uninstall('global');
 
-    expect(fs.readFileSync(path.join(legacyDir(), 'opencode.json'), 'utf-8')).not.toContain('codegraph');
+    expect(fs.readFileSync(path.join(legacyDir(), 'opencode.json'), 'utf-8')).not.toContain('graphcall');
     expect(result.files.some((f) => f.action === 'removed' && inLegacyDir(f.path))).toBe(true);
   });
 
@@ -3980,7 +3980,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
     fs.mkdirSync(path.dirname(config), { recursive: true });
     fs.mkdirSync(legacyDir(), { recursive: true });
     if (existing) {
-      fs.writeFileSync(config, '{"mcp":{"servers":{"codegraph":{"command":["pinned"]}}}}');
+      fs.writeFileSync(config, '{"mcp":{"servers":{"graphcall":{"command":["pinned"]}}}}');
       fs.writeFileSync(agents, '# My instructions\n');
     }
     const configAlias = path.join(legacyDir(), 'opencode.jsonc');
@@ -3988,23 +3988,23 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
     fs.symlinkSync(config, configAlias, 'file');
     fs.symlinkSync(agents, agentsAlias, 'file');
     opencode.install('global', { autoAllow: false });
-    expect(parseJsonc(fs.readFileSync(config, 'utf-8')).mcp.servers.codegraph).toBeDefined();
+    expect(parseJsonc(fs.readFileSync(config, 'utf-8')).mcp.servers.graphcall).toBeDefined();
     expect(fs.readFileSync(agents, 'utf-8')).toContain(OPENCODE_INSTRUCTIONS_BLOCK);
     for (const alias of [configAlias, agentsAlias]) expect(fs.lstatSync(alias).isSymbolicLink()).toBe(true);
     expect(refreshTargets([opencode], 'global')[0]?.status).toBe('unchanged');
   });
 
   it.each([
-    ['custom', '{"mcp":{"codegraph":{"type":"local","enabled":false,"command":["pinned"],"environment":{"X":"keep"}}}}'],
-    ['custom disabled shorthand', '{"mcp":{"codegraph":false}}'],
-    ['duplicate', '{"mcp":{"codegraph":{},"codegraph":{}}}'],
-    ['duplicate nested key', String.raw`{"mcp":{"codegraph":{"environment":{"KEEP":"one","K\u0045EP":"two"}}}}`],
+    ['custom', '{"mcp":{"graphcall":{"type":"local","enabled":false,"command":["pinned"],"environment":{"X":"keep"}}}}'],
+    ['custom disabled shorthand', '{"mcp":{"graphcall":false}}'],
+    ['duplicate', '{"mcp":{"graphcall":{},"graphcall":{}}}'],
+    ['duplicate nested key', String.raw`{"mcp":{"graphcall":{"environment":{"KEEP":"one","K\u0045EP":"two"}}}}`],
   ])('preflights both APPDATA files before touching current config for a %s legacy server', (name, text) => {
     const opencode = getTarget('opencode')!;
     const config = xdgConfigFile();
     const agents = path.join(path.dirname(config), 'AGENTS.md');
-    const active = '{"mcp":{"servers":{"codegraph":{"command":["mine"]}}}}';
-    const oldDefault = '{"mcp":{"codegraph":{"type":"local","command":["codegraph","serve","--mcp"],"enabled":true}}}';
+    const active = '{"mcp":{"servers":{"graphcall":{"command":["mine"]}}}}';
+    const oldDefault = '{"mcp":{"graphcall":{"type":"local","command":["graphcall","serve","--mcp"],"enabled":true}}}';
     fs.mkdirSync(path.dirname(config), { recursive: true });
     fs.mkdirSync(legacyDir(), { recursive: true });
     fs.writeFileSync(config, active);
@@ -4024,7 +4024,7 @@ describe('Installer targets — opencode XDG config path (#535)', () => {
   it('install after install sweeps only once — second run reports no legacy changes', () => {
     fs.mkdirSync(legacyDir(), { recursive: true });
     fs.writeFileSync(path.join(legacyDir(), 'opencode.json'),
-      '{\n  "mcp": {\n    "codegraph": { "type": "local", "command": ["codegraph", "serve", "--mcp"], "enabled": true }\n  }\n}\n');
+      '{\n  "mcp": {\n    "graphcall": { "type": "local", "command": ["graphcall", "serve", "--mcp"], "enabled": true }\n  }\n}\n');
 
     const opencode = getTarget('opencode')!;
     const first = opencode.install('global', { autoAllow: true });
@@ -4086,7 +4086,7 @@ describe('Installer targets — Copilot family', () => {
 
   // ---- copilot-vscode ----
 
-  it('copilot-vscode: local install writes ./.vscode/mcp.json with servers.codegraph and an absolute --path pin', () => {
+  it('copilot-vscode: local install writes ./.vscode/mcp.json with servers.graphcall and an absolute --path pin', () => {
     const t = getTarget('copilot-vscode')!;
     const result = t.install('local', { autoAllow: true });
 
@@ -4094,10 +4094,10 @@ describe('Installer targets — Copilot family', () => {
     expect(result.files[0].path).toBe(file);
     expect(result.files[0].action).toBe('created');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    expect(cfg.servers.codegraph.type).toBe('stdio');
-    expect(cfg.servers.codegraph.command).toBe('codegraph');
+    expect(cfg.servers.graphcall.type).toBe('stdio');
+    expect(cfg.servers.graphcall.command).toBe('graphcall');
     // Cursor-mirror: local installs pin the project with an absolute path.
-    expect(cfg.servers.codegraph.args).toEqual(['serve', '--mcp', '--path', process.cwd()]);
+    expect(cfg.servers.graphcall.args).toEqual(['serve', '--mcp', '--path', process.cwd()]);
     // No mcpServers wrapper — VS Code's mcp.json uses `servers`.
     expect(cfg.mcpServers).toBeUndefined();
   });
@@ -4107,12 +4107,12 @@ describe('Installer targets — Copilot family', () => {
     // ${workspaceFolder} in any window with no folder open, toasting
     // "Variable workspaceFolder can not be resolved" (hit live). VS Code
     // documents cwd = workspace folder for stdio servers, and the
-    // codegraph server resolves the project from roots/cwd — so the
+    // graphcall server resolves the project from roots/cwd — so the
     // global entry must carry no --path and no variables at all.
     const t = getTarget('copilot-vscode')!;
     const result = t.install('global', { autoAllow: true });
     const cfg = JSON.parse(fs.readFileSync(result.files[0].path, 'utf-8'));
-    expect(cfg.servers.codegraph.args).toEqual(['serve', '--mcp']);
+    expect(cfg.servers.graphcall.args).toEqual(['serve', '--mcp']);
     expect(JSON.stringify(cfg)).not.toContain('${');
   });
 
@@ -4169,7 +4169,7 @@ describe('Installer targets — Copilot family', () => {
     expect(afterInstall).toContain('// my MCP servers');
     expect(afterInstall).toContain('// keep');
     expect(afterInstall).toContain('"other-server"');
-    expect(afterInstall).toContain('"codegraph"');
+    expect(afterInstall).toContain('"graphcall"');
 
     const second = t.install('local', { autoAllow: true });
     expect(second.files[0].action).toBe('unchanged');
@@ -4200,7 +4200,7 @@ describe('Installer targets — Copilot family', () => {
     const cfg = parseJsonc(text);
     expect(cfg.inputs).toBeDefined();
     expect(cfg.servers).toBeUndefined();
-    expect(text).not.toContain('codegraph');
+    expect(text).not.toContain('graphcall');
   });
 
   it('copilot-vscode: uninstall keeps a non-empty servers wrapper (sibling server survives)', () => {
@@ -4216,7 +4216,7 @@ describe('Installer targets — Copilot family', () => {
 
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
     expect(cfg.servers.other).toBeDefined();
-    expect(cfg.servers.codegraph).toBeUndefined();
+    expect(cfg.servers.graphcall).toBeUndefined();
   });
 
   it('copilot-vscode: uninstall when never installed reports not-found for both locations, no throw', () => {
@@ -4249,7 +4249,7 @@ describe('Installer targets — Copilot family', () => {
       const printed = snippetJson(t.printConfig(loc));
       const result = t.install(loc, { autoAllow: true });
       const onDisk = JSON.parse(fs.readFileSync(result.files[0].path, 'utf-8'));
-      expect(printed.servers.codegraph).toEqual(onDisk.servers.codegraph);
+      expect(printed.servers.graphcall).toEqual(onDisk.servers.graphcall);
     }
   });
 
@@ -4270,9 +4270,9 @@ describe('Installer targets — Copilot family', () => {
     expect(result.files[0].path).toBe(file);
     expect(result.files[0].action).toBe('created');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    expect(cfg.mcpServers.codegraph).toEqual({
+    expect(cfg.mcpServers.graphcall).toEqual({
       type: 'stdio',
-      command: 'codegraph',
+      command: 'graphcall',
       args: ['serve', '--mcp'],
       tools: ['*'],
       // Exempt from Copilot CLI's tool search, the same way `alwaysLoad` exempts it in Claude Code (#1696).
@@ -4286,13 +4286,13 @@ describe('Installer targets — Copilot family', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
       file,
-      JSON.stringify({ mcpServers: { codegraph: { type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'], tools: ['*'] } } }, null, 2),
+      JSON.stringify({ mcpServers: { graphcall: { type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'], tools: ['*'] } } }, null, 2),
     );
     const result = t.install('global', { autoAllow: true });
     expect(result.files[0].action).toBe('updated');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    expect(cfg.mcpServers.codegraph.deferTools).toBe('never');
-    expect(cfg.mcpServers.codegraph.tools).toEqual(['*']);
+    expect(cfg.mcpServers.graphcall.deferTools).toBe('never');
+    expect(cfg.mcpServers.graphcall.tools).toEqual(['*']);
   });
 
   it('copilot-cli: is global-only — local install skips with a clear note, uninstall is a no-op', () => {
@@ -4326,7 +4326,7 @@ describe('Installer targets — Copilot family', () => {
     expect(t.detect('global').alreadyConfigured).toBe(false);
   });
 
-  it('copilot-cli: uninstall removes only codegraph — sibling server and unrelated keys survive', () => {
+  it('copilot-cli: uninstall removes only graphcall — sibling server and unrelated keys survive', () => {
     const t = getTarget('copilot-cli')!;
     const file = path.join(tmpHome, '.copilot', 'mcp-config.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -4340,7 +4340,7 @@ describe('Installer targets — Copilot family', () => {
 
     const after = JSON.parse(fs.readFileSync(file, 'utf-8'));
     expect(after.mcpServers.other).toBeDefined();
-    expect(after.mcpServers.codegraph).toBeUndefined();
+    expect(after.mcpServers.graphcall).toBeUndefined();
     expect(after.banner).toBe('never');
   });
 
@@ -4372,7 +4372,7 @@ describe('Installer targets — Copilot family', () => {
     expect(result.files).toHaveLength(1);
     expect(result.files[0].action).toBe('not-found');
 
-    // Same when the file exists but holds no codegraph entry.
+    // Same when the file exists but holds no graphcall entry.
     const file = path.join(tmpHome, '.copilot', 'mcp-config.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { other: { command: 'x' } } }) + '\n');
@@ -4419,7 +4419,7 @@ describe('Installer targets — Copilot family', () => {
     const printed = snippetJson(t.printConfig('global'));
     const result = t.install('global', { autoAllow: true });
     const onDisk = JSON.parse(fs.readFileSync(result.files[0].path, 'utf-8'));
-    expect(printed.mcpServers.codegraph).toEqual(onDisk.mcpServers.codegraph);
+    expect(printed.mcpServers.graphcall).toEqual(onDisk.mcpServers.graphcall);
 
     expect(t.printConfig('local')).toMatch(/--location=global/);
   });
@@ -4436,7 +4436,7 @@ describe('Installer targets — Copilot family', () => {
     expect(result.files[0].action).toBe('created');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
     // Plain entry — no --path injection for this user-global config.
-    expect(cfg.servers.codegraph).toEqual({ type: 'stdio', command: 'codegraph', args: ['serve', '--mcp'] });
+    expect(cfg.servers.graphcall).toEqual({ type: 'stdio', command: 'graphcall', args: ['serve', '--mcp'] });
     expect(cfg.mcpServers).toBeUndefined();
   });
 
@@ -4497,14 +4497,14 @@ describe('Installer targets — Copilot family', () => {
     const afterInstall = fs.readFileSync(file, 'utf-8');
     expect(afterInstall).toContain('// hand-edited via Settings');
     expect(afterInstall).toContain('"other-server"');
-    expect(afterInstall).toContain('"codegraph"');
+    expect(afterInstall).toContain('"graphcall"');
 
     const second = t.install('global', { autoAllow: true });
     expect(second.files[0].action).toBe('unchanged');
     expect(fs.readFileSync(file, 'utf-8')).toBe(afterInstall);
   });
 
-  it('copilot-jetbrains: uninstall removes only codegraph and drops an emptied servers wrapper, keeping the file', () => {
+  it('copilot-jetbrains: uninstall removes only graphcall and drops an emptied servers wrapper, keeping the file', () => {
     const t = getTarget('copilot-jetbrains')!;
     t.install('global', { autoAllow: true });
     const file = path.join(tmpHome, '.config', 'github-copilot', 'intellij', 'mcp.json');
@@ -4529,7 +4529,7 @@ describe('Installer targets — Copilot family', () => {
 
     const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
     expect(cfg.servers.other).toBeDefined();
-    expect(cfg.servers.codegraph).toBeUndefined();
+    expect(cfg.servers.graphcall).toBeUndefined();
   });
 
   it('copilot-jetbrains: uninstall when never installed reports not-found, no throw', () => {
@@ -4554,7 +4554,7 @@ describe('Installer targets — Copilot family', () => {
     const printed = snippetJson(out);
     const result = t.install('global', { autoAllow: true });
     const onDisk = JSON.parse(fs.readFileSync(result.files[0].path, 'utf-8'));
-    expect(printed.servers.codegraph).toEqual(onDisk.servers.codegraph);
+    expect(printed.servers.graphcall).toEqual(onDisk.servers.graphcall);
 
     expect(t.printConfig('local')).toMatch(/--location=global/);
   });
@@ -4618,10 +4618,10 @@ describe('Installer targets — Claude CLAUDE_CONFIG_DIR override (#1627)', () =
 
     expect(result.files.map((f) => f.path)).toEqual(paths);
     const mcp = JSON.parse(fs.readFileSync(paths[0], 'utf-8'));
-    expect(mcp.mcpServers.codegraph.alwaysLoad).toBe(true);
+    expect(mcp.mcpServers.graphcall.alwaysLoad).toBe(true);
     const settings = JSON.parse(fs.readFileSync(paths[1], 'utf-8'));
-    expect(settings.permissions.allow).toContain('mcp__codegraph__*');
-    expect(fs.readFileSync(paths[2], 'utf-8')).toContain('codegraph explore');
+    expect(settings.permissions.allow).toContain('mcp__graphcall__*');
+    expect(fs.readFileSync(paths[2], 'utf-8')).toContain('graphcall explore');
     expect(claude.describePaths('global')).toEqual(paths);
     expect(claude.printConfig('global')).toContain(`# Add to ${paths[0]}`);
 
@@ -4673,7 +4673,7 @@ describe('Installer targets — Claude CLAUDE_CONFIG_DIR override (#1627)', () =
       path.join(tmpHome, '.claude', 'settings.json'),
       path.join(tmpHome, '.claude', 'CLAUDE.md'),
     ]);
-    expect(JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf-8')).mcpServers.codegraph).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf-8')).mcpServers.graphcall).toBeDefined();
     expect(fs.existsSync(path.join(tmpHome, '.claude', 'settings.json'))).toBe(true);
     expect(fs.existsSync(path.join(tmpHome, '.claude', 'CLAUDE.md'))).toBe(true);
     // Claude Code keeps the default MCP JSON beside ~/.claude, not inside it.
@@ -4692,7 +4692,7 @@ describe('Installer targets — Claude CLAUDE_CONFIG_DIR override (#1627)', () =
       path.join(tmpCwd, '.claude', 'settings.json'),
       path.join(tmpCwd, '.claude', 'CLAUDE.md'),
     ]);
-    expect(JSON.parse(fs.readFileSync(mcpPath, 'utf-8')).mcpServers.codegraph).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(mcpPath, 'utf-8')).mcpServers.graphcall).toBeDefined();
     expect(claude.detect('local')).toEqual({
       installed: true, alreadyConfigured: true, configPath: mcpPath,
     });
@@ -4736,7 +4736,7 @@ describe('Installer targets — Codex CODEX_HOME override (#1627)', () => {
 
     const toml = result.files.find((f) => f.path.endsWith('config.toml'))!;
     expect(path.resolve(toml.path)).toBe(path.resolve(path.join(custom, 'config.toml')));
-    expect(fs.readFileSync(path.join(custom, 'config.toml'), 'utf-8')).toContain('[mcp_servers.codegraph]');
+    expect(fs.readFileSync(path.join(custom, 'config.toml'), 'utf-8')).toContain('[mcp_servers.graphcall]');
     // The global AGENTS.md follows the config dir.
     expect(fs.existsSync(path.join(custom, 'AGENTS.md'))).toBe(true);
     // Nothing of ours may land in the default profile Codex is not reading.
@@ -4789,7 +4789,7 @@ describe('Installer targets — Codex CODEX_HOME override (#1627)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The agents that keep `mcpServers.codegraph` in a JSON file: each one's
+// The agents that keep `mcpServers.graphcall` in a JSON file: each one's
 // documented paths and entry, and what the shared editor promises all of them.
 // ---------------------------------------------------------------------------
 
@@ -4805,7 +4805,7 @@ interface JsonTargetCase {
   localInstructions: string[] | null;
 }
 
-const STDIO_ENTRY = { command: 'codegraph', args: ['serve', '--mcp'] };
+const STDIO_ENTRY = { command: 'graphcall', args: ['serve', '--mcp'] };
 
 const JSON_TARGETS: JsonTargetCase[] = [
   { id: 'bob', global: ['.bob', 'settings', 'mcp.json'], local: ['.bob', 'mcp.json'], entry: STDIO_ENTRY, globalInstructions: null, localInstructions: null },
@@ -4857,7 +4857,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
         it('writes the documented entry to the documented file, and nothing else for the MCP config', () => {
           const result = getTarget(c.id)!.install(location, { autoAllow: false });
 
-          expect(JSON.parse(fs.readFileSync(file(), 'utf-8'))).toEqual({ mcpServers: { codegraph: c.entry } });
+          expect(JSON.parse(fs.readFileSync(file(), 'utf-8'))).toEqual({ mcpServers: { graphcall: c.entry } });
           expect(result.files.find((f) => f.path === file())?.action).toBe('created');
         });
 
@@ -4865,7 +4865,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
           const result = getTarget(c.id)!.install(location, { autoAllow: false });
 
           if (instructions) {
-            expect(fs.readFileSync(instructionsFile(), 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+            expect(fs.readFileSync(instructionsFile(), 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
             expect(result.files.map((f) => f.path)).toEqual([file(), instructionsFile()]);
           } else {
             expect(result.files.map((f) => f.path)).toEqual([file()]);
@@ -4873,8 +4873,8 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
         });
 
         it('an entry the user changed stays as it is through a re-install and a refresh', () => {
-          const pinned = { ...c.entry, command: '/opt/bin/codegraph', args: ['serve', '--mcp', '--path', '/work'], cwd: '/work', disabled: true, alwaysAllow: ['codegraph_explore'], exposure: 'deferred' };
-          const content = `${JSON.stringify({ mcpServers: { codegraph: pinned } }, null, 2)}\n`;
+          const pinned = { ...c.entry, command: '/opt/bin/graphcall', args: ['serve', '--mcp', '--path', '/work'], cwd: '/work', disabled: true, alwaysAllow: ['graphcall_explore'], exposure: 'deferred' };
+          const content = `${JSON.stringify({ mcpServers: { graphcall: pinned } }, null, 2)}\n`;
           fs.mkdirSync(path.dirname(file()), { recursive: true });
           fs.writeFileSync(file(), content);
 
@@ -4892,11 +4892,11 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
 
         it('an entry missing a key gets only that key', () => {
           fs.mkdirSync(path.dirname(file()), { recursive: true });
-          fs.writeFileSync(file(), JSON.stringify({ mcpServers: { codegraph: { disabled: true } } }));
+          fs.writeFileSync(file(), JSON.stringify({ mcpServers: { graphcall: { disabled: true } } }));
 
           getTarget(c.id)!.install(location, { autoAllow: false });
 
-          expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).mcpServers.codegraph).toEqual({ ...c.entry, disabled: true });
+          expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).mcpServers.graphcall).toEqual({ ...c.entry, disabled: true });
         });
 
         it('the rest of the file is not reformatted, and uninstall gives its values back', () => {
@@ -4910,9 +4910,9 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
           const installed = fs.readFileSync(file(), 'utf-8');
           expect(installed).toContain('{\n    "theme": "dark",\n    "mcpServers": {\n');
           expect(installed).toContain('    "tail": [1, 2]\n}\n');
-          expect(installed).toContain('\n        "codegraph": {\n            "');
+          expect(installed).toContain('\n        "graphcall": {\n            "');
           expect(JSON.parse(installed).mcpServers.other).toEqual({ command: 'x' });
-          expect(JSON.parse(installed).mcpServers.codegraph).toEqual(c.entry);
+          expect(JSON.parse(installed).mcpServers.graphcall).toEqual(c.entry);
 
           target.uninstall(location);
           expect(JSON.parse(fs.readFileSync(file(), 'utf-8'))).toEqual(JSON.parse(content));
@@ -4942,14 +4942,14 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
 
           target.install(location, { autoAllow: true });
           const first = parsesAs(read());
-          expect(first.mcpServers.codegraph).toEqual(c.entry);
+          expect(first.mcpServers.graphcall).toEqual(c.entry);
 
           target.uninstall(location);
           // With nothing of the user's left in it, the file goes, as after any uninstall.
           expect(fs.existsSync(file())).toBe(kept !== null);
           if (kept !== null) {
             expect(read()).toContain(kept);
-            expect(read()).not.toContain('codegraph');
+            expect(read()).not.toContain('graphcall');
             parsesAs(read());
           }
 
@@ -4971,7 +4971,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
             warn.mockRestore();
           }
           expect(fs.readFileSync(`${file()}.backup`, 'utf-8')).toBe('{ half a config');
-          expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).mcpServers.codegraph).toEqual(c.entry);
+          expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).mcpServers.graphcall).toEqual(c.entry);
         });
 
         it('uninstall leaves a config that does not parse alone', () => {
@@ -5003,7 +5003,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
           const text = fs.readFileSync(file(), 'utf-8');
           expect(text.startsWith('\uFEFF')).toBe(true);
           expect(text.replace(/\r\n/g, '')).not.toContain('\n');
-          expect(JSON.parse(text.slice(1)).mcpServers.codegraph).toEqual(c.entry);
+          expect(JSON.parse(text.slice(1)).mcpServers.graphcall).toEqual(c.entry);
           expect(fs.existsSync(`${file()}.backup`)).toBe(false);
         });
       });
@@ -5019,7 +5019,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
 
     bob.install('global', { autoAllow: false });
 
-    expect(JSON.parse(fs.readFileSync(earlier, 'utf-8')).mcpServers.codegraph).toEqual(STDIO_ENTRY);
+    expect(JSON.parse(fs.readFileSync(earlier, 'utf-8')).mcpServers.graphcall).toEqual(STDIO_ENTRY);
     expect(fs.existsSync(path.join(settings, 'mcp.json'))).toBe(false);
     expect(bob.detect('global').alreadyConfigured).toBe(true);
 
@@ -5035,7 +5035,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
 
     getTarget('bob')!.install('global', { autoAllow: false });
 
-    expect(JSON.parse(fs.readFileSync(path.join(settings, 'mcp.json'), 'utf-8')).mcpServers.codegraph).toEqual(STDIO_ENTRY);
+    expect(JSON.parse(fs.readFileSync(path.join(settings, 'mcp.json'), 'utf-8')).mcpServers.graphcall).toEqual(STDIO_ENTRY);
     expect(fs.readFileSync(path.join(settings, 'mcp_settings.json'), 'utf-8')).toBe('{}\n');
   });
 
@@ -5082,7 +5082,7 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
     ['qoder', 'QODER_CONFIG_DIR', ['settings.json']],
     ['pi', 'PI_CODING_AGENT_DIR', ['mcp.json', 'AGENTS.md']],
     ['dsh', 'DSH_HOME', ['cordis.patch.yml', 'AGENTS.md']],
-    ['grok', 'GROK_HOME', ['config.toml', path.join('rules', 'codegraph.md')]],
+    ['grok', 'GROK_HOME', ['config.toml', path.join('rules', 'graphcall.md')]],
   ] as const)('%s: a global install follows %s', (id, name, files) => {
     process.env[name] = path.join(dirs.home(), 'moved');
     try {
@@ -5104,27 +5104,27 @@ describe('Installer targets — agents with a JSON mcpServers file', () => {
     ['~ is the home', '~', (home: string) => home],
     ['~/ starts in the home', '~/moved/here', (home: string) => path.join(home, 'moved', 'here')],
   ])('configDirFromEnv: %s', (_name, value, expected) => {
-    process.env.CODEGRAPH_TEST_HOME_DIR = value;
+    process.env.GRAPHCALL_TEST_HOME_DIR = value;
     try {
-      expect(configDirFromEnv('CODEGRAPH_TEST_HOME_DIR', path.join(dirs.home(), 'fallback'))).toBe(expected(dirs.home()));
+      expect(configDirFromEnv('GRAPHCALL_TEST_HOME_DIR', path.join(dirs.home(), 'fallback'))).toBe(expected(dirs.home()));
     } finally {
-      delete process.env.CODEGRAPH_TEST_HOME_DIR;
+      delete process.env.GRAPHCALL_TEST_HOME_DIR;
     }
   });
 
   it('configDirFromEnv: a relative path starts in the working directory', () => {
-    process.env.CODEGRAPH_TEST_HOME_DIR = path.join('some', 'dir');
+    process.env.GRAPHCALL_TEST_HOME_DIR = path.join('some', 'dir');
     try {
-      expect(configDirFromEnv('CODEGRAPH_TEST_HOME_DIR', 'unused')).toBe(path.join(process.cwd(), 'some', 'dir'));
+      expect(configDirFromEnv('GRAPHCALL_TEST_HOME_DIR', 'unused')).toBe(path.join(process.cwd(), 'some', 'dir'));
     } finally {
-      delete process.env.CODEGRAPH_TEST_HOME_DIR;
+      delete process.env.GRAPHCALL_TEST_HOME_DIR;
     }
   });
 });
 
 // ---------------------------------------------------------------------------
 // A config file that is edited in place has to parse. In one that doesn't, the
-// place of an edit is a guess: with a missing brace, CodeGraph's server went in
+// place of an edit is a guess: with a missing brace, GraphCall's server went in
 // beside the list of servers instead of inside it.
 // ---------------------------------------------------------------------------
 
@@ -5170,7 +5170,7 @@ describe('Installer targets — a config edited in place is never written while 
       /** The entry this target writes, as text, taken from a real install. */
       const entryText = () => {
         const parsed = JSON.parse(target.printConfig(c.location).replace(/^#.*$/gm, ''));
-        return JSON.stringify((parsed.mcp ?? parsed).servers.codegraph);
+        return JSON.stringify((parsed.mcp ?? parsed).servers.graphcall);
       };
 
       it.each<[string, (whole: string) => string, RegExp]>([
@@ -5197,17 +5197,17 @@ describe('Installer targets — a config edited in place is never written while 
         expect(message).toContain(file());
         expect(message).toContain('syntax error');
         expect(message).toMatch(where);
-        expect(message).toContain('codegraph install');
+        expect(message).toContain('graphcall install');
 
         // Once repaired, the same install puts the server among the user's own.
         fs.writeFileSync(file(), whole);
         install();
         const repaired = parseJsonc(fs.readFileSync(file(), 'utf-8'));
-        expect(Object.keys((repaired.mcp ?? repaired).servers)).toEqual(['other', 'third', 'codegraph']);
+        expect(Object.keys((repaired.mcp ?? repaired).servers)).toEqual(['other', 'third', 'graphcall']);
       });
 
       it('a refresh leaves an out-of-date entry in such a file alone, and reports it', () => {
-        const broken = c.wrap('      "codegraph": { "command": "old" }\n      "other": { "command": "x" }');
+        const broken = c.wrap('      "graphcall": { "command": "old" }\n      "other": { "command": "x" }');
         plant(broken);
 
         const [report] = refreshTargets([target], c.location);
@@ -5218,7 +5218,7 @@ describe('Installer targets — a config edited in place is never written while 
       });
 
       it('an entry that is already current needs no write, so such a file is no obstacle', () => {
-        const broken = c.wrap(`      "codegraph": ${entryText()}\n      "other": { "command": "x" }`);
+        const broken = c.wrap(`      "graphcall": ${entryText()}\n      "other": { "command": "x" }`);
         plant(broken);
 
         expect(install().files[0]!.action).toBe('unchanged');
@@ -5226,7 +5226,7 @@ describe('Installer targets — a config edited in place is never written while 
       });
 
       it('uninstall changes nothing in such a file, and says what is left in it', () => {
-        const broken = c.wrap(`      "codegraph": ${entryText()}\n      "other": { "command": "x" }`);
+        const broken = c.wrap(`      "graphcall": ${entryText()}\n      "other": { "command": "x" }`);
         plant(broken);
 
         const [report] = uninstallTargets([target], c.location);
@@ -5237,7 +5237,7 @@ describe('Installer targets — a config edited in place is never written while 
         expect(report!.notes.join('\n')).toContain('syntax error');
       });
 
-      it('uninstall has nothing to say about such a file when CodeGraph is not in it', () => {
+      it('uninstall has nothing to say about such a file when GraphCall is not in it', () => {
         const broken = c.wrap('      "other": { "command": "x"');
         plant(broken);
 
@@ -5257,13 +5257,13 @@ describe('Installer targets — a config edited in place is never written while 
         };
         const broken = (first: string, servers: string) => c.wrap(servers).replace('// mine', `${first} "theme": "dark"`);
 
-        expect(notes(broken('// "codegraph": {}\n ', other))).toBe(0);
-        expect(notes(broken('"inputs": { "codegraph": {} },', other))).toBe(0);
-        expect(notes(broken('"tools": { "codegraph": false },', other))).toBe(0);
-        expect(notes(broken('', `"codegraph" /* ours */ : ${entryText()}, ${other}`))).toBe(1);
-        expect(notes(broken('', `'codegraph': ${entryText()}, ${other}`))).toBe(1);
+        expect(notes(broken('// "graphcall": {}\n ', other))).toBe(0);
+        expect(notes(broken('"inputs": { "graphcall": {} },', other))).toBe(0);
+        expect(notes(broken('"tools": { "graphcall": false },', other))).toBe(0);
+        expect(notes(broken('', `"graphcall" /* ours */ : ${entryText()}, ${other}`))).toBe(1);
+        expect(notes(broken('', `'graphcall': ${entryText()}, ${other}`))).toBe(1);
         // A brace is missing in the server before it, so the parser reads ours inside that one.
-        expect(notes(c.wrap(`"other": { "command": "x", "codegraph": ${entryText()}`))).toBe(1);
+        expect(notes(c.wrap(`"other": { "command": "x", "graphcall": ${entryText()}`))).toBe(1);
       });
 
       it.each([
@@ -5278,10 +5278,10 @@ describe('Installer targets — a config edited in place is never written while 
 
         install();
         const first = parsesAs(read());
-        expect((first.mcp ?? first).servers.codegraph).toBeDefined();
+        expect((first.mcp ?? first).servers.graphcall).toBeDefined();
         target.uninstall(c.location);
         const removed = read();
-        expect(removed).not.toContain('codegraph');
+        expect(removed).not.toContain('graphcall');
         parsesAs(removed);
         install();
 
@@ -5291,8 +5291,8 @@ describe('Installer targets — a config edited in place is never written while 
       });
 
       it.each([
-        ['an entry with a trailing comma of its own', '"codegraph": { "command": "old" },'],
-        ['a comment beside the only entry', '"codegraph": { "command": "old" } /* a */ , /* b */'],
+        ['an entry with a trailing comma of its own', '"graphcall": { "command": "old" },'],
+        ['a comment beside the only entry', '"graphcall": { "command": "old" } /* a */ , /* b */'],
       ])('uninstall leaves a file that parses, with %s', (_what, servers) => {
         plant(c.wrap(servers));
 
@@ -5300,7 +5300,7 @@ describe('Installer targets — a config edited in place is never written while 
 
         const text = fs.readFileSync(file(), 'utf-8');
         parsesAs(text);
-        expect(text).not.toContain('"codegraph"');
+        expect(text).not.toContain('"graphcall"');
       });
 
       it.each([
@@ -5317,7 +5317,7 @@ describe('Installer targets — a config edited in place is never written while 
           parsesAs(read());
         }
         const config = parsesAs(read());
-        expect((config.mcp ?? config).servers.codegraph).toBeDefined();
+        expect((config.mcp ?? config).servers.graphcall).toBeDefined();
       });
 
       it.each(['[]', 'null', '"text"', '3', '[{ "servers": {} }]'])('a file that holds %s is refused by name, and is no syntax error', (content) => {
@@ -5351,7 +5351,7 @@ describe('Installer targets — a config edited in place is never written while 
 
         const text = fs.readFileSync(file(), 'utf-8');
         const parsed = parseJsonc(text);
-        expect((parsed.mcp ?? parsed).servers.codegraph).toBeDefined();
+        expect((parsed.mcp ?? parsed).servers.graphcall).toBeDefined();
         if (content.includes('theme')) expect(parsed.theme).toBe('dark');
         for (const comment of content.match(/\/\/.*|\/\*.*\*\//g) ?? []) expect(text).toContain(comment);
         expect(text.startsWith('\uFEFF')).toBe(content.startsWith('\uFEFF'));
@@ -5367,32 +5367,32 @@ describe('Installer — uninstallSummary, the closing line of an uninstall', () 
   const skipped = report('B', 'unsupported', 'no local config');
 
   it.each<[string, UninstallReport[], boolean, string]>([
-    ['nothing anywhere', [none, skipped], false, 'CodeGraph was not configured in any global agent — nothing to remove.'],
-    ['only the CLI', [none, skipped], true, 'No global agent had CodeGraph configured. The CLI is removed too — this was its last run.'],
-    ['one removed', [none, report('C', 'removed')], false, 'Removed CodeGraph from 1 agent: C. Restart it to apply.'],
+    ['nothing anywhere', [none, skipped], false, 'GraphCall was not configured in any global agent — nothing to remove.'],
+    ['only the CLI', [none, skipped], true, 'No global agent had GraphCall configured. The CLI is removed too — this was its last run.'],
+    ['one removed', [none, report('C', 'removed')], false, 'Removed GraphCall from 1 agent: C. Restart it to apply.'],
     ['two removed, and the CLI', [report('C', 'removed'), report('D', 'removed')], true,
-      'Removed CodeGraph from 2 agents: C, D. Restart them to apply. The CLI is removed too — this was its last run.'],
+      'Removed GraphCall from 2 agents: C, D. Restart them to apply. The CLI is removed too — this was its last run.'],
     ['one removed, one left', [report('C', 'removed'), report('E', 'not-configured', 'why')], false,
-      'Removed CodeGraph from 1 agent: C. Restart it to apply. CodeGraph is still in the config of E, see above.'],
-    ['one removed in part', [report('F', 'removed', 'why'), none], false, 'CodeGraph is still in the config of F, see above.'],
+      'Removed GraphCall from 1 agent: C. Restart it to apply. GraphCall is still in the config of E, see above.'],
+    ['one removed in part', [report('F', 'removed', 'why'), none], false, 'GraphCall is still in the config of F, see above.'],
     ['two left, and the CLI', [report('E', 'not-configured', 'why'), report('F', 'removed', 'why')], true,
-      'CodeGraph is still in the config of E, F, see above. The CLI is removed too — this was its last run.'],
+      'GraphCall is still in the config of E, F, see above. The CLI is removed too — this was its last run.'],
   ])('%s', (_what, reports, cliRemoved, line) => {
     expect(uninstallSummary(reports, 'global', cliRemoved)).toBe(line);
   });
 });
 
-describe('codegraph install — one agent\'s config has a syntax error', () => {
+describe('graphcall install — one agent\'s config has a syntax error', () => {
   const dirs = useTmpDirs('syntaxerr-cli');
   const BROKEN = '{\n  "servers": {\n    "other": {"command": "x"\n  }\n}\n';
 
   /** The built CLI, in the test's throwaway home and project (`useTmpDirs` points both variables and cwd there). */
   function runWithNodeArgs(nodeArgs: string[], args: string[]) {
-    const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+    const bin = path.resolve(__dirname, '../dist/bin/graphcall.js');
     return spawnSync(process.execPath, [...nodeArgs, bin, ...args], {
       cwd: dirs.cwd(),
       encoding: 'utf-8',
-      env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 120_000,
     });
@@ -5417,7 +5417,7 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
     expect(fs.readFileSync(file, 'utf-8')).toBe(BROKEN);
     for (const other of [['.cursor', 'mcp.json'], ['.pi', 'mcp.json']]) {
       const config = JSON.parse(fs.readFileSync(path.join(dirs.cwd(), ...other), 'utf-8'));
-      expect(config.mcpServers.codegraph).toBeDefined();
+      expect(config.mcpServers.graphcall).toBeDefined();
     }
     expect(r.stdout).toContain('VS Code (Copilot Chat): not installed');
     expect(r.stdout).toContain('Left alone: VS Code (Copilot Chat)');
@@ -5425,21 +5425,21 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
     expect(r.status, r.stdout + r.stderr).toBe(1);
   });
 
-  it('an uninstall that left such a file alone does not end by saying CodeGraph was not configured', () => {
+  it('an uninstall that left such a file alone does not end by saying GraphCall was not configured', () => {
     const file = plantBroken();
-    const withServer = BROKEN.replace('"other"', '"codegraph"');
+    const withServer = BROKEN.replace('"other"', '"graphcall"');
     fs.writeFileSync(file, withServer);
 
     const r = run('uninstall', '--yes', '--location', 'local');
 
     expect(fs.readFileSync(file, 'utf-8')).toBe(withServer);
-    expect(r.stdout).toContain('CodeGraph is still in the config of VS Code (Copilot Chat), see above.');
-    expect(r.stdout).not.toContain('CodeGraph was not configured in any');
+    expect(r.stdout).toContain('GraphCall is still in the config of VS Code (Copilot Chat), see above.');
+    expect(r.stdout).not.toContain('GraphCall was not configured in any');
     expect(r.status, r.stdout + r.stderr).toBe(0);
 
-    // With nothing of CodeGraph's anywhere, that is still what it says.
+    // With nothing of GraphCall's anywhere, that is still what it says.
     fs.writeFileSync(file, BROKEN);
-    expect(run('uninstall', '--yes', '--location', 'local').stdout).toContain('CodeGraph was not configured in any local agent');
+    expect(run('uninstall', '--yes', '--location', 'local').stdout).toContain('GraphCall was not configured in any local agent');
   });
 
   it('a config that is not an object is skipped the same way, and does not end the install', () => {
@@ -5492,7 +5492,7 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
       const r = run('install', '--yes', '--location', 'local', '--target', 'claude');
 
       const mcp = JSON.parse(fs.readFileSync(path.join(dirs.cwd(), '.mcp.json'), 'utf-8'));
-      expect(mcp.mcpServers.codegraph).toBeDefined();
+      expect(mcp.mcpServers.graphcall).toBeDefined();
       expect(fs.readFileSync(settings, 'utf-8')).toBe(brokenSettings);
       expect(fs.readFileSync(settings + '.backup', 'utf-8')).toBe(backupText);
       expect(r.status, r.stdout + r.stderr).toBe(1);
@@ -5511,7 +5511,7 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
       const r = run('install', '--yes', '--location', 'local', '--target', 'claude,cursor,copilot-vscode');
 
       const cursor = JSON.parse(fs.readFileSync(path.join(dirs.cwd(), '.cursor', 'mcp.json'), 'utf-8'));
-      expect(cursor.mcpServers.codegraph).toBeDefined();
+      expect(cursor.mcpServers.graphcall).toBeDefined();
       expect(fs.readFileSync(settings, 'utf-8')).toBe(brokenSettings);
       expect(fs.readFileSync(vscode, 'utf-8')).toBe(BROKEN);
       expect(r.status, r.stdout + r.stderr).toBe(1);
@@ -5593,18 +5593,18 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
     const instructions = path.join(dirs.cwd(), 'AGENTS.md');
     fs.writeFileSync(instructions, `${LEGACY_BLOCK}\n`);
     const file = plantBroken();
-    const stale = '{\n  "servers": {\n    "codegraph": {"command": "old"}\n    "other": {"command": "x"}\n  }\n}\n';
+    const stale = '{\n  "servers": {\n    "graphcall": {"command": "old"}\n    "other": {"command": "x"}\n  }\n}\n';
     fs.writeFileSync(file, stale);
 
     const r = run('install', '--refresh', '--location', 'local');
 
     expect(fs.readFileSync(file, 'utf-8')).toBe(stale);
-    expect(fs.readFileSync(instructions, 'utf-8')).toContain(CODEGRAPH_INSTRUCTIONS_BLOCK);
+    expect(fs.readFileSync(instructions, 'utf-8')).toContain(GRAPHCALL_INSTRUCTIONS_BLOCK);
     expect(r.stdout + r.stderr).toContain('VS Code (Copilot Chat): could not refresh');
     expect(r.status, r.stdout + r.stderr).toBe(1);
   });
 
-  it('`codegraph` with no arguments exits 1 too', async () => {
+  it('`graphcall` with no arguments exits 1 too', async () => {
     const file = getTarget('copilot-vscode')!.describePaths('global')[0]!;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, BROKEN);
@@ -5612,15 +5612,15 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
     const empty = path.join(dirs.home(), 'no-programs');
     fs.mkdirSync(empty);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'));
-    const child = spawn(process.execPath, [path.resolve(__dirname, '../dist/bin/codegraph.js')], {
+    const child = spawn(process.execPath, [path.resolve(__dirname, '../dist/bin/graphcall.js')], {
       cwd: dirs.cwd(),
-      env: { ...env, PATH: empty, CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
+      env: { ...env, PATH: empty, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     // VS Code is the one agent found here, so it is the one already ticked.
     const answers: Array<[string, string]> = [
-      ['Which agents should CodeGraph configure?', '\r'],
-      ['Install the codegraph CLI on your PATH?', 'n'],
+      ['Which agents should GraphCall configure?', '\r'],
+      ['Install the graphcall CLI on your PATH?', 'n'],
       ['Apply agent configs to all your projects', '\r'],
     ];
     let out = '';
@@ -5652,7 +5652,7 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
 
     expect(fs.readFileSync(file, 'utf-8')).toBe(broken);
     expect(fs.existsSync(path.join(dirs.cwd(), 'AGENTS.md'))).toBe(false);
-    expect(r.stdout).toContain('Removed CodeGraph from 1 agent: Cursor. Restart it to apply. CodeGraph is still in the config of opencode, see above.');
+    expect(r.stdout).toContain('Removed GraphCall from 1 agent: Cursor. Restart it to apply. GraphCall is still in the config of opencode, see above.');
   });
 
   it('with --init the index is still built, and the exit code is still 1', () => {
@@ -5662,7 +5662,7 @@ describe('codegraph install — one agent\'s config has a syntax error', () => {
     const r = run('install', '--yes', '--location', 'local', '--target', 'copilot-vscode', '--init');
 
     expect(fs.readFileSync(file, 'utf-8')).toBe(BROKEN);
-    expect(fs.existsSync(path.join(dirs.cwd(), '.codegraph', 'codegraph.db'))).toBe(true);
+    expect(fs.existsSync(path.join(dirs.cwd(), '.graphcall', 'graphcall.db'))).toBe(true);
     expect(r.status, r.stdout + r.stderr).toBe(1);
   });
 });
@@ -5694,7 +5694,7 @@ describe('Installer targets — settings files that hold comments', () => {
       for (const kept of ['// my setup', '// keep Chinese replies', '/* providers below */', '"qwen3-max"']) {
         expect(installed).toContain(kept);
       }
-      expect(parseJsonc(installed).mcpServers.codegraph).toEqual(STDIO_ENTRY);
+      expect(parseJsonc(installed).mcpServers.graphcall).toEqual(STDIO_ENTRY);
       expect(target.detect('global').alreadyConfigured).toBe(true);
       expect(fs.existsSync(`${file}.backup`)).toBe(false);
 
@@ -5721,7 +5721,7 @@ describe('Installer targets — Qwen Code auto-allow', () => {
   it('autoAllow adds the rule for the whole server, in the one write of the settings file', () => {
     const result = getTarget('qwen')!.install('global', { autoAllow: true });
 
-    expect(read().permissions).toEqual({ allow: ['mcp__codegraph'] });
+    expect(read().permissions).toEqual({ allow: ['mcp__graphcall'] });
     expect(result.files.filter((f) => f.path === settings())).toEqual([{ path: settings(), action: 'created' }]);
   });
 
@@ -5736,7 +5736,7 @@ describe('Installer targets — Qwen Code auto-allow', () => {
 
     qwen.install('global', { autoAllow: true });
     const installed = fs.readFileSync(settings(), 'utf-8');
-    expect(read().permissions).toEqual({ allow: ['Bash(git *)', 'mcp__codegraph'], deny: ['Read(.env)'] });
+    expect(read().permissions).toEqual({ allow: ['Bash(git *)', 'mcp__graphcall'], deny: ['Read(.env)'] });
     expect(installed).toContain('// team rules');
 
     for (const f of qwen.install('global', { autoAllow: true }).files) expect(f.action, f.path).toBe('unchanged');
@@ -5780,7 +5780,7 @@ describe('Installer targets — Qwen Code auto-allow', () => {
   });
 
   it('uninstall removes a rule left without its server, and the wrappers that held only it', () => {
-    seed(`${JSON.stringify({ theme: 'dark', permissions: { allow: ['mcp__codegraph'] } }, null, 2)}\n`);
+    seed(`${JSON.stringify({ theme: 'dark', permissions: { allow: ['mcp__graphcall'] } }, null, 2)}\n`);
 
     const result = getTarget('qwen')!.uninstall('global');
 
@@ -5792,19 +5792,19 @@ describe('Installer targets — Qwen Code auto-allow', () => {
 describe('Installer targets — Grok Build', () => {
   const dirs = useTmpDirs('grok');
   const tomlPath = () => path.join(dirs.home(), '.grok', 'config.toml');
-  const rulesPath = () => path.join(dirs.home(), '.grok', 'rules', 'codegraph.md');
+  const rulesPath = () => path.join(dirs.home(), '.grok', 'rules', 'graphcall.md');
   const seed = (content: string) => {
     fs.mkdirSync(path.dirname(tomlPath()), { recursive: true });
     fs.writeFileSync(tomlPath(), content);
   };
-  const TABLE = '[mcp_servers.codegraph]\ncommand = "codegraph"\nargs = ["serve", "--mcp"]\n';
+  const TABLE = '[mcp_servers.graphcall]\ncommand = "graphcall"\nargs = ["serve", "--mcp"]\n';
 
   it('a global install writes the table and the rules file', () => {
     const grok = getTarget('grok')!;
     const result = grok.install('global', { autoAllow: true });
 
     expect(fs.readFileSync(tomlPath(), 'utf-8')).toBe(TABLE);
-    expect(fs.readFileSync(rulesPath(), 'utf-8')).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(rulesPath(), 'utf-8')).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
     expect(result.files.map((f) => f.path)).toEqual([tomlPath(), rulesPath()]);
     expect(result.notes?.join(' ')).toMatch(/\/mcps/);
     expect(result.notes?.join(' ')).not.toMatch(/trusted/);
@@ -5819,7 +5819,7 @@ describe('Installer targets — Grok Build', () => {
     const result = grok.install('local', { autoAllow: false });
 
     expect(fs.readFileSync(path.join(dirs.cwd(), '.grok', 'config.toml'), 'utf-8')).toBe(TABLE);
-    expect(fs.existsSync(path.join(dirs.cwd(), '.grok', 'rules', 'codegraph.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dirs.cwd(), '.grok', 'rules', 'graphcall.md'))).toBe(true);
     expect(result.notes?.join(' ')).toMatch(/trusted/);
 
     grok.uninstall('local');
@@ -5850,7 +5850,7 @@ describe('Installer targets — Grok Build', () => {
   });
 
   it('a table the user changed stays as it is through a re-install and a refresh', () => {
-    const content = '[mcp_servers.codegraph]\ncommand = "/opt/bin/codegraph"\nargs = ["serve", "--mcp"]\nenabled = false\nstartup_timeout_sec = 60\n';
+    const content = '[mcp_servers.graphcall]\ncommand = "/opt/bin/graphcall"\nargs = ["serve", "--mcp"]\nenabled = false\nstartup_timeout_sec = 60\n';
     seed(content);
     const grok = getTarget('grok')!;
 
@@ -5861,7 +5861,7 @@ describe('Installer targets — Grok Build', () => {
   });
 
   it('a table written with an indent or quoted keys is found, and never defined twice', () => {
-    const content = '  [ "mcp_servers" . codegraph ]\n  command = "codegraph"\n  args = ["serve", "--mcp"]\n';
+    const content = '  [ "mcp_servers" . graphcall ]\n  command = "graphcall"\n  args = ["serve", "--mcp"]\n';
     seed(content);
     const grok = getTarget('grok')!;
 
@@ -5873,8 +5873,8 @@ describe('Installer targets — Grok Build', () => {
 
   it('dotted keys or an inline table are left as written, with a note', () => {
     for (const content of [
-      'mcp_servers.codegraph.command = "codegraph"\n',
-      '[mcp_servers]\ncodegraph = { command = "codegraph", args = ["serve", "--mcp"] }\n',
+      'mcp_servers.graphcall.command = "graphcall"\n',
+      '[mcp_servers]\ngraphcall = { command = "graphcall", args = ["serve", "--mcp"] }\n',
     ]) {
       seed(content);
       const grok = getTarget('grok')!;
@@ -5882,7 +5882,7 @@ describe('Installer targets — Grok Build', () => {
       const result = grok.install('global', { autoAllow: false });
 
       expect(result.files[0]).toEqual({ path: tomlPath(), action: 'unchanged' });
-      expect(result.notes?.join(' ')).toMatch(/Left the mcp_servers\.codegraph entry/);
+      expect(result.notes?.join(' ')).toMatch(/Left the mcp_servers\.graphcall entry/);
       expect(fs.readFileSync(tomlPath(), 'utf-8')).toBe(content);
     }
   });
@@ -5896,7 +5896,7 @@ describe('Installer targets — Grok Build', () => {
   });
 
   it('uninstall reports an entry inside an inline mcp_servers instead of touching it', () => {
-    const content = 'mcp_servers = { codegraph = { command = "codegraph" } }\n';
+    const content = 'mcp_servers = { graphcall = { command = "graphcall" } }\n';
     seed(content);
     const grok = getTarget('grok')!;
 
@@ -5913,7 +5913,7 @@ describe('Installer targets — Grok Build', () => {
     const grok = getTarget('grok')!;
 
     grok.install('global', { autoAllow: false });
-    expect(fs.readFileSync(rulesPath(), 'utf-8')).toBe(`# My notes\n\nBe terse.\n\n${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(fs.readFileSync(rulesPath(), 'utf-8')).toBe(`# My notes\n\nBe terse.\n\n${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
 
     grok.uninstall('global');
     expect(fs.readFileSync(rulesPath(), 'utf-8')).toBe('# My notes\n\nBe terse.\n');
@@ -5932,12 +5932,12 @@ describe('Installer targets — DeepSeek Harness', () => {
   const read = (file = patchPath()) => fs.readFileSync(file, 'utf-8');
   const ENTRY = [
     '- insert:',
-    '    - id: mcp-codegraph',
+    '    - id: mcp-graphcall',
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
-    '        serverName: codegraph',
+    '        serverName: graphcall',
     '        transport: stdio',
-    '        command: codegraph',
+    '        command: graphcall',
     '        args:',
     '          - serve',
     '          - --mcp',
@@ -5959,7 +5959,7 @@ describe('Installer targets — DeepSeek Harness', () => {
     const result = dsh().install('global', { autoAllow: true });
 
     expect(read()).toBe(ENTRY);
-    expect(read(agentsPath())).toBe(`${CODEGRAPH_INSTRUCTIONS_BLOCK}\n`);
+    expect(read(agentsPath())).toBe(`${GRAPHCALL_INSTRUCTIONS_BLOCK}\n`);
     expect(result.files.map((f) => f.path)).toEqual([patchPath(), agentsPath()]);
     expect(dsh().detect('global').alreadyConfigured).toBe(true);
     for (const f of dsh().install('global', { autoAllow: true }).files) expect(f.action, f.path).toBe('unchanged');
@@ -6012,12 +6012,12 @@ describe('Installer targets — DeepSeek Harness', () => {
   it('a row the user wrote stays as it is through a re-install and a refresh: a pinned cwd is not reset', () => {
     const row = [
       '- insert:',
-      '    - id: my-codegraph',
+      '    - id: my-graphcall',
       '      name: "@deepseek-ai/dsh-mcp-client"',
       '      config:',
-      '        serverName: "codegraph"',
+      '        serverName: "graphcall"',
       '        transport: stdio',
-      '        command: /opt/bin/codegraph',
+      '        command: /opt/bin/graphcall',
       '        args: [serve, --mcp, --path, /work]',
       '        cwd: /work',
       '',
@@ -6033,26 +6033,26 @@ describe('Installer targets — DeepSeek Harness', () => {
 
   it('a row merged into the user\'s insert list is found, and uninstall takes out only that row', () => {
     const ours = [
-      '    - id: mcp-codegraph',
+      '    - id: mcp-graphcall',
       "      name: '@deepseek-ai/dsh-mcp-client'",
       '      config:',
-      '        serverName: codegraph',
+      '        serverName: graphcall',
       '        transport: stdio',
-      '        command: codegraph',
+      '        command: graphcall',
       '        args: [serve, --mcp]',
       '',
     ].join('\n');
     seed(`- insert:\n${USER_ROW}${ours}${USER_ROW.replace(/github/g, 'gitlab')}`);
 
     dsh().install('global', { autoAllow: false });
-    expect(read().match(/serverName: codegraph/g)).toHaveLength(1);
+    expect(read().match(/serverName: graphcall/g)).toHaveLength(1);
 
     dsh().uninstall('global');
     expect(read()).toBe(`- insert:\n${USER_ROW}${USER_ROW.replace(/github/g, 'gitlab')}`);
   });
 
   it('a row written on one line is a row like any other', () => {
-    const flow = "    - { id: mcp-codegraph, name: '@deepseek-ai/dsh-mcp-client', config: { serverName: codegraph, transport: stdio, command: codegraph, args: [serve, --mcp] } }\n";
+    const flow = "    - { id: mcp-graphcall, name: '@deepseek-ai/dsh-mcp-client', config: { serverName: graphcall, transport: stdio, command: graphcall, args: [serve, --mcp] } }\n";
     seed(`- insert:\n${USER_ROW}${flow}`);
 
     expect(dsh().detect('global').alreadyConfigured).toBe(true);
@@ -6064,7 +6064,7 @@ describe('Installer targets — DeepSeek Harness', () => {
   });
 
   it('a comment that mentions the server is not an entry', () => {
-    const content = "# serverName: codegraph\n- id: tool-bash\n  disabled: true\n";
+    const content = "# serverName: graphcall\n- id: tool-bash\n  disabled: true\n";
     seed(content);
 
     expect(dsh().detect('global').alreadyConfigured).toBe(false);
@@ -6081,7 +6081,7 @@ describe('Installer targets — DeepSeek Harness', () => {
   });
 
   it('an entry in a form it can\'t edit is left alone, and uninstall says so', () => {
-    const content = "[{ insert: [{ id: mcp-codegraph, name: '@deepseek-ai/dsh-mcp-client', config: { serverName: codegraph } }] }]\n";
+    const content = "[{ insert: [{ id: mcp-graphcall, name: '@deepseek-ai/dsh-mcp-client', config: { serverName: graphcall } }] }]\n";
     seed(content);
 
     expect(dsh().detect('global').alreadyConfigured).toBe(true);
@@ -6099,9 +6099,9 @@ describe('Installer targets — DeepSeek Harness', () => {
       '    - id: my-group',
       '      name: group',
       '      config:',
-      '        - id: mcp-codegraph',
+      '        - id: mcp-graphcall',
       "          name: '@deepseek-ai/dsh-mcp-client'",
-      '          config: { serverName: codegraph }',
+      '          config: { serverName: graphcall }',
       '',
     ].join('\n');
     seed(content);
@@ -6129,7 +6129,7 @@ describe('Installer targets — DeepSeek Harness', () => {
     expect(dsh().detect('global').alreadyConfigured).toBe(true);
     const result = dsh().install('global', { autoAllow: false });
     expect(result.files[0]).toEqual({ path: patchPath(), action: 'unchanged' });
-    expect(result.notes?.join(' ')).toMatch(/Left the CodeGraph entry in .*web/);
+    expect(result.notes?.join(' ')).toMatch(/Left the GraphCall entry in .*web/);
     expect(fs.existsSync(patchPath())).toBe(false);
 
     const removed = dsh().uninstall('global');
@@ -6191,14 +6191,14 @@ describe('Antigravity macOS command persistence (#1443)', () => {
     fs.mkdirSync(bin, { recursive: true });
     const shim = path.join(tmpHome, 'npm-shim.js');
     fs.writeFileSync(shim, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    fs.symlinkSync(shim, path.join(bin, 'codegraph'));
+    fs.symlinkSync(shim, path.join(bin, 'graphcall'));
     return bin;
   }
 
   function installCommand(): string {
     getTarget('antigravity')!.install('global', { autoAllow: true });
     const file = path.join(tmpHome, '.gemini', 'antigravity', 'mcp_config.json');
-    return JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.codegraph.command;
+    return JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.graphcall.command;
   }
 
   it.runIf(process.platform === 'darwin')('keeps the saved command usable after the fnm shell symlink is removed', () => {
@@ -6211,8 +6211,8 @@ describe('Antigravity macOS command persistence (#1443)', () => {
     const command = installCommand();
     fs.unlinkSync(shell);
     expect(fs.existsSync(command)).toBe(true);
-    expect(command).toBe(path.join(bin, 'codegraph'));
-    expect(path.basename(command)).toBe('codegraph');
+    expect(command).toBe(path.join(bin, 'graphcall'));
+    expect(path.basename(command)).toBe('graphcall');
     vi.stubEnv('PATH', bin);
     expect(getTarget('antigravity')!.install('global', { autoAllow: true }).files[0].action).toBe('unchanged');
     expect(getTarget('antigravity')!.printConfig('global')).toContain(JSON.stringify(command));
@@ -6221,7 +6221,7 @@ describe('Antigravity macOS command persistence (#1443)', () => {
   it.runIf(process.platform === 'darwin')('preserves a stable command path without resolving the npm shim filename', () => {
     const bin = makeCommand();
     vi.stubEnv('PATH', bin);
-    expect(installCommand()).toBe(path.join(bin, 'codegraph'));
+    expect(installCommand()).toBe(path.join(bin, 'graphcall'));
   });
 
   it.runIf(process.platform === 'darwin')('keeps the discovered path if directory canonicalization fails', () => {
@@ -6232,12 +6232,12 @@ describe('Antigravity macOS command persistence (#1443)', () => {
       if (args[0] === bin) throw new Error('directory unavailable');
       return realpath(...args);
     });
-    expect(installCommand()).toBe(path.join(bin, 'codegraph'));
+    expect(installCommand()).toBe(path.join(bin, 'graphcall'));
   });
 
   it.runIf(process.platform === 'darwin')('falls back to the bare command when lookup fails', () => {
     vi.stubEnv('PATH', tmpHome);
-    expect(installCommand()).toBe('codegraph');
+    expect(installCommand()).toBe('graphcall');
   });
 });
 
@@ -6277,10 +6277,10 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
   // The entry as Codex 0.157 lists it back from a hooks.json holding it.
   const ENTRY = {
     type: 'command',
-    command: 'codegraph prompt-hook',
-    commandWindows: 'codegraph.cmd prompt-hook',
+    command: 'graphcall prompt-hook',
+    commandWindows: 'graphcall.cmd prompt-hook',
     timeout: 60,
-    statusMessage: 'Checking CodeGraph',
+    statusMessage: 'Checking GraphCall',
     additionalContextLimit: 10000,
   };
 
@@ -6296,8 +6296,8 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
   it('the same entry serves every system: one command for Windows, one for the rest', () => {
     codex().install('global', { autoAllow: false, promptHook: true });
     const [handler] = promptHandlers(read(globalHooks()));
-    expect(handler.command).toBe('codegraph prompt-hook');
-    expect(handler.commandWindows).toBe('codegraph.cmd prompt-hook');
+    expect(handler.command).toBe('graphcall prompt-hook');
+    expect(handler.commandWindows).toBe('graphcall.cmd prompt-hook');
   });
 
   it('install without promptHook writes no hooks.json', () => {
@@ -6342,10 +6342,10 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
     // Codex trusts a hook by a hash of the whole entry, so one the user has
     // reviewed is switched off by any change to it.
     for (const theirs of [
-      { type: 'command', command: 'codegraph prompt-hook' },
-      { type: 'command', command: 'codegraph prompt-hook', commandWindows: 'codegraph.cmd prompt-hook', timeout: 5 },
-      { type: 'command', command: 'npx @colbymchenry/codegraph prompt-hook', statusMessage: 'mine' },
-      { type: 'command', command: 'true', commandWindows: 'codegraph.cmd prompt-hook' },
+      { type: 'command', command: 'graphcall prompt-hook' },
+      { type: 'command', command: 'graphcall prompt-hook', commandWindows: 'graphcall.cmd prompt-hook', timeout: 5 },
+      { type: 'command', command: 'npx graphcall prompt-hook', statusMessage: 'mine' },
+      { type: 'command', command: 'true', commandWindows: 'graphcall.cmd prompt-hook' },
     ]) {
       const before = seed(globalHooks(), { hooks: { UserPromptSubmit: [{ hooks: [theirs] }] } });
       expect(writeCodexPromptHook('global')).toEqual({ file: { path: globalHooks(), action: 'unchanged' } });
@@ -6361,14 +6361,14 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
     expect(fs.existsSync(globalHooks())).toBe(false);
   });
 
-  it('uninstall removes only the CodeGraph handler, from a group it shares too', () => {
+  it('uninstall removes only the GraphCall handler, from a group it shares too', () => {
     seed(globalHooks(), {
       description: 'my hooks',
       hooks: {
         Stop: [{ hooks: [{ type: 'command', command: 'notify-done' }] }],
         UserPromptSubmit: [
           { hooks: [{ type: 'command', command: 'my-own-hook' }, ENTRY] },
-          { hooks: [{ type: 'command', command: 'codegraph.cmd prompt-hook' }] },
+          { hooks: [{ type: 'command', command: 'graphcall.cmd prompt-hook' }] },
         ],
       },
     });
@@ -6384,7 +6384,7 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
     });
   });
 
-  it('uninstall leaves a hooks.json with no CodeGraph hook exactly as it was', () => {
+  it('uninstall leaves a hooks.json with no GraphCall hook exactly as it was', () => {
     // Odd spacing on purpose: a rewrite would normalize it.
     const before = seed(globalHooks(), '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"my-own-hook"}]},{"hooks":[]}]}}');
     codex().install('global', { autoAllow: false });
@@ -6456,7 +6456,7 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
   it('says nothing when the hook is already declared in config.toml', () => {
     seed(
       path.join(tmpHome, '.codex', 'config.toml'),
-      '[[hooks.UserPromptSubmit]]\n\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "codegraph prompt-hook"\n',
+      '[[hooks.UserPromptSubmit]]\n\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "graphcall prompt-hook"\n',
     );
     const result = codex().install('global', { autoAllow: false, promptHook: true });
     expect(fs.existsSync(globalHooks())).toBe(false);
@@ -6474,7 +6474,7 @@ describe('Installer targets — Codex prompt hook (#3335)', () => {
     expect(promptHandlers(read(globalHooks()))).toEqual([ENTRY]);
   });
 
-  it('a refresh, as `codegraph upgrade` runs it, neither adds the hook nor takes it away', () => {
+  it('a refresh, as `graphcall upgrade` runs it, neither adds the hook nor takes it away', () => {
     codex().install('global', { autoAllow: false });
     expect(refreshTargets([codex()], 'global')[0]!.status).toBe('unchanged');
     expect(fs.existsSync(globalHooks())).toBe(false);
@@ -6558,7 +6558,7 @@ describe('Installer config read failures', () => {
     expect(install().files).toContainEqual({ path: file, action: 'updated' });
     const config = JSON.parse(fs.readFileSync(file, 'utf-8'));
     expect(config).toMatchObject(original);
-    expect(config.mcpServers.codegraph).toBeDefined();
+    expect(config.mcpServers.graphcall).toBeDefined();
     expect(fs.readFileSync(file + '.backup', 'utf-8')).toBe(backupBytes);
   });
 
@@ -6572,14 +6572,14 @@ describe('Installer config read failures', () => {
 
     expect(install().files).toContainEqual({ path: file, action: 'updated' });
     expect(JSON.parse(fs.readFileSync(file, 'utf-8'))).toEqual({
-      theme: 'dark', permissions: { allow: ['Read', 'mcp__codegraph__*'] },
+      theme: 'dark', permissions: { allow: ['Read', 'mcp__graphcall__*'] },
     });
     expect(fs.readFileSync(file + '.backup', 'utf-8')).toBe(backupBytes);
   });
 
   it('detects an unreadable config silently without touching it', () => {
     const file = cursorConfig();
-    const bytes = seedConfig(file, { mcpServers: { codegraph: { command: 'codegraph' } } });
+    const bytes = seedConfig(file, { mcpServers: { graphcall: { command: 'graphcall' } } });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reads = failFirstRead(file, 'EACCES');
 
@@ -6598,7 +6598,7 @@ describe('Installer config read failures', () => {
     const file = cursorConfig();
 
     expect(cursor.install('global', { autoAllow: false }).files).toContainEqual({ path: file, action: 'created' });
-    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.codegraph).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.graphcall).toBeDefined();
     expect(fs.existsSync(file + '.backup')).toBe(false);
   });
 
@@ -6616,7 +6616,7 @@ describe('Installer config read failures', () => {
     fs.mkdirSync(path.dirname(linkedFile));
     expect(install().files).toContainEqual({ path: file, action: 'created' });
     expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
-    expect(JSON.parse(fs.readFileSync(linkedFile, 'utf-8')).mcpServers.codegraph).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(linkedFile, 'utf-8')).mcpServers.graphcall).toBeDefined();
     expect(fs.existsSync(file + '.backup')).toBe(false);
   });
 });
@@ -6664,7 +6664,7 @@ describe('Installer — a config that is JSON but not an object', () => {
       try {
         const file = target.detect('global').configPath!;
         target.install('global', { autoAllow: true });
-        expectedEntry = JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.codegraph;
+        expectedEntry = JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers.graphcall;
         expect(expectedEntry).toMatchObject({ command: expect.any(String), args: expect.any(Array) });
         return expectedEntry;
       } finally {
@@ -6682,7 +6682,7 @@ describe('Installer — a config that is JSON but not an object', () => {
 
     function expectWorkingConfig(file: string) {
       const config = JSON.parse(fs.readFileSync(file, 'utf-8'));
-      expect(config.mcpServers.codegraph).toEqual(freshEntry());
+      expect(config.mcpServers.graphcall).toEqual(freshEntry());
       expect(target.detect('global').alreadyConfigured).toBe(true);
       return config;
     }
@@ -6711,7 +6711,7 @@ describe('Installer — a config that is JSON but not an object', () => {
         expect(second.files).toContainEqual({ path: file, action: 'unchanged' });
         target.uninstall('global');
         if (fs.existsSync(file)) {
-          expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers?.codegraph).toBeUndefined();
+          expect(JSON.parse(fs.readFileSync(file, 'utf-8')).mcpServers?.graphcall).toBeUndefined();
         }
       });
     }
@@ -6797,6 +6797,6 @@ describe('Installer — a config that is JSON but not an object', () => {
     expect(fs.existsSync(file + '.backup')).toBe(false);
     expect(reports[1].status).toBe('refreshed');
     expect(reports[1].changedPaths).toContain(claudeMd);
-    expect(fs.readFileSync(claudeMd, 'utf-8')).toContain('codegraph_explore');
+    expect(fs.readFileSync(claudeMd, 'utf-8')).toContain('graphcall_explore');
   });
 });

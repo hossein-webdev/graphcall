@@ -1,4 +1,4 @@
--- CodeGraph SQLite Schema
+-- GraphCall SQLite Schema
 -- Version 1
 
 -- Schema version tracking
@@ -189,7 +189,7 @@ END;
 -- tokenizer keeps camelCase names as single tokens), so segments are
 -- materialized on the node write path.
 -- Deletions leave orphan rows ON PURPOSE: rows are PROPOSALS, always
--- re-verified against nodes before being surfaced (CodeGraph.getSegmentMatches),
+-- re-verified against nodes before being surfaced (GraphCall.getSegmentMatches),
 -- and a full index prunes them once it completes (a fresh one starts the table
 -- empty). Populated lazily on old databases (empty until the next index/sync
 -- heals it).

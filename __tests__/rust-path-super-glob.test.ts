@@ -8,10 +8,10 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 let root: string;
-let cg: CodeGraph | undefined;
+let cg: GraphCall | undefined;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-rust-path-super-'));
@@ -44,7 +44,7 @@ async function indexWorkspace(layout: Record<string, string>) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, text);
   }
-  cg = await CodeGraph.init(root, { index: true });
+  cg = await GraphCall.init(root, { index: true });
 }
 
 function callTargets(testFn: string): string[] {

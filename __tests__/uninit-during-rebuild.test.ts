@@ -9,7 +9,7 @@ import { getWriterPidPath, holdIndexForRemoval, readWriterLock, tryAcquireWriter
 
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
 
-const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const bin = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const preload = path.join(__dirname, 'fixtures/uninit-rebuild-barriers.cjs');
 const labels = ['bulk', 'claim', 'cleanup', 'rmdir'];
 const source = 'export function projectEntry() { return dependency(); }\nexport function dependency() { return 42; }\n';
@@ -32,11 +32,11 @@ function start(cwd: string, args: string[], mode?: 'bulk' | 'claim' | 'probe' | 
     cwd,
     env: {
       ...process.env,
-      CODEGRAPH_DIR: indexName, CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_QUERY_POOL_SIZE: '0',
-      CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1', CODEGRAPH_NO_WATCHDOG: '1', NO_COLOR: '1',
+      GRAPHCALL_DIR: indexName, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_QUERY_POOL_SIZE: '0',
+      GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1', GRAPHCALL_NO_WATCHDOG: '1', NO_COLOR: '1',
       GIT_CEILING_DIRECTORIES: root,
       // Run the real bulk load with a tiny fixture and keep resolution on the main thread.
-      CODEGRAPH_PARALLEL_RESOLVE_MIN: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1',
+      GRAPHCALL_PARALLEL_RESOLVE_MIN: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1',
       UNINIT_REBUILD_MODE: mode, UNINIT_REBUILD_SIGNALS: signals, UNINIT_REBUILD_DIR: indexDir(cwd),
     },
     windowsHide: true,
@@ -94,7 +94,7 @@ async function init(cwd = project, contents = source) {
 }
 
 function edgeIndexes() {
-  const file = path.join(indexDir(project), 'codegraph.db');
+  const file = path.join(indexDir(project), 'graphcall.db');
   if (!fs.existsSync(file)) return;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
@@ -125,7 +125,7 @@ beforeEach(() => {
   signals = path.join(root, 'signals');
   fs.mkdirSync(project);
   fs.mkdirSync(signals);
-  indexName = '.codegraph';
+  indexName = '.graphcall';
   children = [];
 });
 
@@ -153,15 +153,15 @@ it.each([
     CREATE TABLE unresolved_refs (label TEXT);
   `],
 ])('preserves a foreign SQLite database with %s', async (_description, otherTables) => {
-  indexName = '.codegraph-custom';
+  indexName = '.graphcall-custom';
   const parent = project;
   await init(parent, 'export function parentEntry() { return 0; }\n');
-  const parentDatabase = path.join(indexDir(parent), 'codegraph.db');
+  const parentDatabase = path.join(indexDir(parent), 'graphcall.db');
   const parentBefore = fs.readFileSync(parentDatabase);
   project = path.join(parent, 'child');
   const directory = indexDir(project);
   fs.mkdirSync(directory, { recursive: true });
-  const database = path.join(directory, 'codegraph.db');
+  const database = path.join(directory, 'graphcall.db');
   const sqlite = new DatabaseSync(database);
   try {
     sqlite.exec(`
@@ -173,7 +173,7 @@ it.each([
     sqlite.close();
   }
   fs.writeFileSync(path.join(directory, 'notes.txt'), 'unrelated notes\r\n');
-  fs.writeFileSync(path.join(directory, 'codegraph.lock'), String(deadPid));
+  fs.writeFileSync(path.join(directory, 'graphcall.lock'), String(deadPid));
   fs.writeFileSync(path.join(directory, 'rebuild.pid'), JSON.stringify({ pid: deadPid, mode: 'rebuild' }));
   fs.writeFileSync(path.join(directory, 'writer.pid'), JSON.stringify({ pid: deadPid, mode: 'direct' }));
 
@@ -184,7 +184,7 @@ it.each([
   const result = await finish(start(project, force));
 
   expect.soft(result.status, result.out).toBe(1);
-  expect.soft(result.out).toMatch(/could not verify.*CodeGraph index/i);
+  expect.soft(result.out).toMatch(/could not verify.*GraphCall index/i);
   expect.soft(result.out).not.toMatch(/retry/i);
   expect(fs.readFileSync(parentDatabase)).toEqual(parentBefore);
   expect(fs.existsSync(directory)).toBe(true);
@@ -194,7 +194,7 @@ it.each([
 it('preserves an index whose schema changes in place before the removal claim', async () => {
   await init();
   const directory = indexDir(project);
-  const database = path.join(directory, 'codegraph.db');
+  const database = path.join(directory, 'graphcall.db');
   const notes = path.join(directory, 'notes.txt');
   fs.writeFileSync(notes, 'keep these notes');
   const inode = fs.statSync(database, { bigint: true }).ino;
@@ -213,12 +213,12 @@ it('preserves an index whose schema changes in place before the removal claim', 
   const result = await finish(uninit);
 
   expect.soft(result.status, result.out).toBe(1);
-  expect.soft(result.out).toMatch(/could not verify.*CodeGraph index/i);
+  expect.soft(result.out).toMatch(/could not verify.*GraphCall index/i);
   expect.soft(result.out).not.toMatch(/retry/i);
   expect(fs.readFileSync(database)).toEqual(before);
   expect(fs.readFileSync(notes, 'utf8')).toBe('keep these notes');
   expect(readSlot('rebuild.pid')).toBeUndefined();
-  expect(readSlot('codegraph.lock')).toBeUndefined();
+  expect(readSlot('graphcall.lock')).toBeUndefined();
 });
 
 it.each(['init', 'index', 'index before the removal claim'] as const)(
@@ -282,7 +282,7 @@ it.each([deadPid, 0])('removes an initialized index with stale lease PID %s', as
 });
 
 it.runIf(process.platform !== 'win32').each([
-  'writer.pid', 'rebuild.pid', 'rebuild.pid.break', 'codegraph.lock', 'codegraph.lock.break',
+  'writer.pid', 'rebuild.pid', 'rebuild.pid.break', 'graphcall.lock', 'graphcall.lock.break',
 ])('finishes promptly when %s is a FIFO', async name => {
   await init();
   const dir = indexDir(project);
@@ -331,7 +331,7 @@ it('only removes a linked data directory and releases its target lease', async (
   const original = path.join(root, 'original');
   await init(original);
   const target = indexDir(original);
-  const database = path.join(target, 'codegraph.db');
+  const database = path.join(target, 'graphcall.db');
   const before = fs.readFileSync(database);
   fs.symlinkSync(target, indexDir(project), process.platform === 'win32' ? 'junction' : 'dir');
   const result = await finish(start(project, force));
@@ -376,7 +376,7 @@ it.each(['direct', 'fallback'] as const)(
     });
     server.cli.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
     const search = (id: number, query: string) => rpc(server, id, 'tools/call', {
-      name: 'codegraph_search', arguments: { query, ...(mode === 'fallback' ? { projectPath: project } : {}) },
+      name: 'graphcall_search', arguments: { query, ...(mode === 'fallback' ? { projectPath: project } : {}) },
     });
     expect(await search(2, 'projectEntry')).toContain('app.ts');
     expect(JSON.parse(readSlot('writer.pid')!)).toMatchObject({ mode, pid: server.cli.pid });
@@ -480,7 +480,7 @@ it.each(['deleted', 'replaced'] as const)(
   'refuses a surviving fresh writer when its database is %s by removal', outcome => {
     const writerPath = getWriterPidPath(project);
     const directory = path.dirname(writerPath);
-    const database = path.join(directory, 'codegraph.db');
+    const database = path.join(directory, 'graphcall.db');
     const replacement = path.join(project, 'replacement.db');
     fs.mkdirSync(directory);
     const original = new DatabaseSync(database);
@@ -560,7 +560,7 @@ it('holds the removal slot through cleanup and preserves an init before the fina
 
 it('releases the removal lease when the database cannot be deleted and permits another attempt', async () => {
   await init();
-  const database = path.join(indexDir(project), 'codegraph.db');
+  const database = path.join(indexDir(project), 'graphcall.db');
   const writer = spawnSync(process.execPath, ['-e', `
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(process.argv[1]);
@@ -620,9 +620,9 @@ it('reports that the child index is already removed when a file arrives during f
   expect(result.status, result.out).toBe(1);
   expect(result.out).toMatch(/index was removed/i);
   expect(result.out).not.toMatch(/retry/i);
-  expect(fs.existsSync(path.join(dir, 'codegraph.db'))).toBe(false);
+  expect(fs.existsSync(path.join(dir, 'graphcall.db'))).toBe(false);
   expect(fs.readFileSync(lateFile, 'utf8')).toBe('new file');
-  expect(fs.existsSync(path.join(indexDir(parent), 'codegraph.db'))).toBe(true);
+  expect(fs.existsSync(path.join(indexDir(parent), 'graphcall.db'))).toBe(true);
 });
 
 function checkCaseFolding(skip: (condition: boolean, note?: string) => void) {
@@ -639,21 +639,21 @@ it('removes the selected child database when its on-disk name differs in case', 
   await init();
   const dir = indexDir(project);
   const intermediate = path.join(dir, 'db-intermediate');
-  fs.renameSync(path.join(dir, 'codegraph.db'), intermediate);
-  fs.renameSync(intermediate, path.join(dir, 'CodeGraph.DB'));
+  fs.renameSync(path.join(dir, 'graphcall.db'), intermediate);
+  fs.renameSync(intermediate, path.join(dir, 'GraphCall.DB'));
 
   const result = await finish(start(project, force));
   expect(result.status, result.out).toBe(0);
   expect(fs.existsSync(dir)).toBe(false);
-  expect(fs.existsSync(path.join(indexDir(parent), 'codegraph.db'))).toBe(true);
+  expect(fs.existsSync(path.join(indexDir(parent), 'graphcall.db'))).toBe(true);
 });
 
-for (const name of ['Rebuild.PID', 'Writer.PID', 'CodeGraph.LOCK']) {
+for (const name of ['Rebuild.PID', 'Writer.PID', 'GraphCall.LOCK']) {
   it(`refuses to remove a live lease whose on-disk name is ${name}`, async ({ skip }) => {
     checkCaseFolding(skip);
     await init();
     const file = path.join(indexDir(project), name);
-    const lease = name === 'CodeGraph.LOCK' ? String(process.pid) : JSON.stringify({ pid: process.pid, mode: 'rebuild' });
+    const lease = name === 'GraphCall.LOCK' ? String(process.pid) : JSON.stringify({ pid: process.pid, mode: 'rebuild' });
     fs.writeFileSync(file, lease);
 
     const result = await finish(start(project, force));

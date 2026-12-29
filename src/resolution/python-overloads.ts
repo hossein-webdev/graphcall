@@ -58,7 +58,7 @@ export function preferPythonImplementationReference(
 
 /**
  * `preferPythonImplementationReference`, answered by the native kernel's port
- * where it has one (codegraph-kernel/src/resolve/python_overloads.rs; the gate
+ * where it has one (graphcall-kernel/src/resolve/python_overloads.rs; the gate
  * form of kernel-route.ts). The gate is its first refusal: a null result or
  * a reference that is not Python.
  */

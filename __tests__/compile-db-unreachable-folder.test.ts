@@ -19,11 +19,11 @@ import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { DatabaseConnection, getDatabasePath } from '../src/db';
 import { NODE_RUNTIME_FLAGS, WASM_RUNTIME_FLAGS } from '../src/extraction/wasm-runtime-flags';
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const posix = process.platform !== 'win32';
 // Root enters any folder, and Windows has no mode bits that close one.
 const canCloseFolder = posix && process.getuid?.() !== 0;
@@ -50,7 +50,7 @@ const FOLDERS = ['build', 'cmake-build-debug', 'cmake-build-release', 'out'];
 const roots: string[] = [];
 const closed: string[] = [];
 const denied: string[] = [];
-const graphs: CodeGraph[] = [];
+const graphs: GraphCall[] = [];
 
 afterEach(() => {
   // Permissions first, and each list emptied as it is read: whatever fails
@@ -96,8 +96,8 @@ function close(root: string, folder: string, mode = 0): void {
 const compileDb = (root: string, dir: string): string =>
   JSON.stringify([{ directory: root, file: 'native/addon.cc', command: `c++ -I${dir} -c native/addon.cc` }]);
 
-async function index(root: string): Promise<CodeGraph> {
-  const graph = await CodeGraph.init(root, { index: true });
+async function index(root: string): Promise<GraphCall> {
+  const graph = await GraphCall.init(root, { index: true });
   graphs.push(graph);
   return graph;
 }
@@ -119,7 +119,7 @@ function graphOf(root: string): { nodes: string[]; edges: string[]; refs: string
 }
 
 /** The header the `"shape.h"` of the C++ file lands in. */
-function shapeHeader(graph: CodeGraph): string[] {
+function shapeHeader(graph: GraphCall): string[] {
   return graph.getNodesInFile('native/addon.cc').filter((n) => n.kind === 'file')
     .flatMap((n) => graph.getOutgoingEdges(n.id))
     .filter((e) => e.kind === 'imports')
@@ -131,7 +131,7 @@ function cli(...args: string[]): { status: number | null; output: string } {
   const run = spawnSync(process.execPath, [...WASM_RUNTIME_FLAGS, ...NODE_RUNTIME_FLAGS, BIN, ...args], {
     cwd: os.tmpdir(),
     encoding: 'utf8',
-    env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1', CODEGRAPH_DEBUG: '', NO_COLOR: '1', CI: '1' },
+    env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1', GRAPHCALL_DEBUG: '', NO_COLOR: '1', CI: '1' },
   });
   return { status: run.status, output: run.stdout + run.stderr };
 }
@@ -152,7 +152,7 @@ describe('a compile database that can\'t be looked at is not there', () => {
       expect(graphOf(shut)).toEqual(graphOf(plain));
     }
 
-    it('codegraph init, then sync, succeed and print what they always print', () => {
+    it('graphcall init, then sync, succeed and print what they always print', () => {
       const plain = project();
       const shut = project();
       close(shut, 'build');

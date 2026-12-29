@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The name matcher's shared predicates, second half, held to its port in the native kernel
-// (scripts/resolve-name-matcher-core-b-lib.mjs, codegraph-kernel/src/resolve/nm_core_b.rs).
+// (scripts/resolve-name-matcher-core-b-lib.mjs, graphcall-kernel/src/resolve/nm_core_b.rs).
 //
 //   node scripts/resolve-name-matcher-core-b-proof.mjs written                  the hand-written cases of every unit
 //   node scripts/resolve-name-matcher-core-b-proof.mjs generated [<count>] [<seed>]   the seeded cases (default 3000 a unit)

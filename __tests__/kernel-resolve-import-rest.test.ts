@@ -1,6 +1,6 @@
 /**
  * The rest of import-resolver.ts the resolver calls, in the native
- * kernel (codegraph-kernel/src/resolve/import_rest.rs, import_rest_python.rs),
+ * kernel (graphcall-kernel/src/resolve/import_rest.rs, import_rest_python.rs),
  * held to the TypeScript reference (docs/design/kernel-resolution.md, "The rest
  * of the import resolver"):
  *
@@ -62,7 +62,7 @@ import {
 } from '../src/resolution/import-resolver';
 import { bindKernelContext, createKernelSession, kernelSessionIdOf, kernelDeferralReasons, endKernelSession, kernelRouteCounts, kernelHelperCounts, resetKernelRouteCounts, KernelResolveDifference } from '../src/resolution/kernel-route';
 import type { ResolutionContext, UnresolvedRef } from '../src/resolution/types';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { compareOnModel, generate, variantsOf } from '../scripts/resolve-import-rest-harness.mjs';
 import { SHAPES } from '../scripts/resolve-import-rest-growth.mjs';
 import { modelOf } from '../scripts/resolve-via-import-harness.mjs';
@@ -75,19 +75,19 @@ const run = ready ? describe : describe.skip;
 
 // The route is opt-in (unset is the reference). These tests mean the route on, so each one sets it
 // (and puts the file's own value back after), unless it sets the switch itself.
-const routeSwitchBeforeFile = process.env.CODEGRAPH_KERNEL_RESOLVE;
+const routeSwitchBeforeFile = process.env.GRAPHCALL_KERNEL_RESOLVE;
 beforeEach(() => {
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
 });
 afterEach(() => {
-  if (routeSwitchBeforeFile === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-  else process.env.CODEGRAPH_KERNEL_RESOLVE = routeSwitchBeforeFile;
+  if (routeSwitchBeforeFile === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+  else process.env.GRAPHCALL_KERNEL_RESOLVE = routeSwitchBeforeFile;
 });
 
 type Files = Record<string, string>;
 
 const roots: string[] = [];
-const graphs: CodeGraph[] = [];
+const graphs: GraphCall[] = [];
 afterEach(() => {
   for (const g of graphs.splice(0)) g.close();
   for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true });
@@ -144,10 +144,10 @@ async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Pr
 
 /** Index `files` with the route in `mode` on this thread. */
 async function indexed(files: Files, { mode = 'check', crlf = false }: { mode?: string; crlf?: boolean } = {}) {
-  return withEnv({ CODEGRAPH_KERNEL_RESOLVE: mode, CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, async () => {
+  return withEnv({ GRAPHCALL_KERNEL_RESOLVE: mode, GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, async () => {
     resetKernelRouteCounts();
     const root = writeProject(files, crlf);
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     graphs.push(cg);
     if (mode === 'check') tally();
     return { cg, root };
@@ -155,8 +155,8 @@ async function indexed(files: Files, { mode = 'check', crlf = false }: { mode?: 
 }
 
 /** Sync `cg` after `edit` with the route in check mode. */
-async function synced(cg: CodeGraph, root: string, edit: (root: string) => void, crlf = false): Promise<void> {
-  await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, async () => {
+async function synced(cg: GraphCall, root: string, edit: (root: string) => void, crlf = false): Promise<void> {
+  await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, async () => {
     resetKernelRouteCounts();
     edit(root);
     if (crlf) {
@@ -173,7 +173,7 @@ async function synced(cg: CodeGraph, root: string, edit: (root: string) => void,
 function walk(dir: string): string[] {
   const out: string[] = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === '.codegraph') continue;
+    if (e.name === '.graphcall') continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) out.push(...walk(p));
     else out.push(p);
@@ -182,7 +182,7 @@ function walk(dir: string): string[] {
 }
 
 /** Where a node's edges of `kind` named `name` go: `kind:qualifiedName@file`. */
-function targets(cg: CodeGraph, file: string, from: string, name: string, kind = 'references'): string[] {
+function targets(cg: GraphCall, file: string, from: string, name: string, kind = 'references'): string[] {
   const node = cg.getNodesInFile(file).find((n) => n.name === from && n.kind !== 'file');
   expect(node, `${from} in ${file}`).toBeDefined();
   return cg.getOutgoingEdges(node!.id)
@@ -576,8 +576,8 @@ run("the rest of the import resolver: Python's sync scopes, synced in check mode
 /** A family's model (its index read through the resolver's own context, dist/), and the calls the harness makes of it. */
 async function modelFor(files: Files) {
   const root = writeProject(files);
-  const { CodeGraph: DistGraph } = require('../dist/index.js');
-  const cg = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, () => DistGraph.init(root, { index: true }));
+  const { GraphCall: DistGraph } = require('../dist/index.js');
+  const cg = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, () => DistGraph.init(root, { index: true }));
   try {
     return modelOf(cg, root);
   } finally {
@@ -629,7 +629,7 @@ const ref = (o: Partial<UnresolvedRef>): UnresolvedRef => ({ fromNodeId: 'f', re
 
 run('the rest of the import resolver: the route', () => {
   it('a gate keeps back what the function refuses at once, without a crossing, and check mode proves it', async () => {
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       const ctx = plainContext();
       expect(resolveJvmImport(ref({ referenceKind: 'calls', language: 'java', referenceName: 'a.B' }), ctx)).toBeNull();
@@ -681,7 +681,7 @@ run('the rest of the import resolver: the route', () => {
     bindKernelContext(ctx, session);
     const line = files['src/u.ts']!.split('\n')[1]!;
     const at = (name: string, nth = 0) => { let i = -1; for (let k = 0; k <= nth; k++) i = line.indexOf(name, i + 1); return i; };
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       const r = (name: string, column: number) => resolveTsQualifiedTypeRef(ref({ referenceName: name, referenceKind: 'references', filePath: 'src/u.ts', line: 2, column }), ctx);
       const answers = [
@@ -711,7 +711,7 @@ run('the rest of the import resolver: the route', () => {
     // Contexts that keep the import memos: bound to a session of their own.
     const session = createKernelSession({});
     bindKernelContext(ctx, session);
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       for (const name of ['a.b', 'a-b', 'NS', 'Named', 'NS.go', 'Named.go', 'a-b.go']) {
         for (const kind of ['extends', 'calls', 'references']) {
@@ -763,7 +763,7 @@ run('the rest of the import resolver: the route', () => {
     ];
     const r = ref({ referenceName: 'Thing', referenceKind: 'extends', filePath: 'src/f.ts', language: 'typescript' });
     for (const mode of ['on', 'check']) {
-      await withEnv({ CODEGRAPH_KERNEL_RESOLVE: mode }, async () => {
+      await withEnv({ GRAPHCALL_KERNEL_RESOLVE: mode }, async () => {
         resetKernelRouteCounts();
         // The target crosses as `{filePath}`: a target whose path is each value.
         for (const [label, value] of odd) {
@@ -801,7 +801,7 @@ run('the rest of the import resolver: the route', () => {
       getNodesByName: ((name: string) => nodes.filter((n) => n.name === name)) as never,
       getNodesInFile: ((f: string) => nodes.filter((n) => n.filePath === f)) as never,
     });
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       for (let i = 0; i < 60; i++) {
         expect(resolveJvmImport(ref({ referenceKind: 'imports', language: 'java', referenceName: `p${i}.Thing${i}Kt`, filePath: 'A.java' }), ctx)).toBeNull();
@@ -825,7 +825,7 @@ run('the rest of the import resolver: the route', () => {
       getNodesByName: ((name: string) => (name === '.kt' ? [file] : [])) as never,
       getNodesInFile: ((f: string) => (f === 'p/.kt' ? [file, ns] : [])) as never,
     });
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       // The gate keeps `.B` back (no dot past the start): check mode requires the reference's null.
       expect(resolveJvmImport(ref({ referenceKind: 'imports', language: 'java', referenceName: '.B' }), ctx)).toBeNull();
@@ -873,7 +873,7 @@ run('the rest of the import resolver: the route', () => {
       readFile: (() => text) as never,
     });
     const r = (name: string, kind = 'calls', line = 3, column = 0) => ref({ referenceName: name, referenceKind: kind, language: 'php', filePath: 'c.php', line, column });
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       const answers = [
         resolvePhpImportedStaticCall(r('S.m'), ctx),
@@ -909,7 +909,7 @@ run('the rest of the import resolver: the route', () => {
     const nodes = [{ id: 'c1', kind: 'class', name: 'B', qualifiedName: 'a::B', filePath: 'B.java', language: 'java', startLine: 1, endLine: 2, startColumn: 0, endColumn: 1 }];
     const ctx = plainContext({ getNodesByQualifiedName: (q: string) => (q === 'a::B' ? nodes : []) } as never);
     for (const mode of ['on', '0', 'check']) {
-      await withEnv({ CODEGRAPH_KERNEL_RESOLVE: mode }, async () => {
+      await withEnv({ GRAPHCALL_KERNEL_RESOLVE: mode }, async () => {
         resetKernelRouteCounts();
         const r = ref({ referenceKind: 'imports', language: 'java', referenceName: 'a.B' });
         expect(resolveJvmImport(r, ctx)).toEqual({ original: r, targetNodeId: 'c1', confidence: 0.95, resolvedBy: 'import' });
@@ -939,12 +939,12 @@ run('the rest of the import resolver: the route', () => {
     const empty = { ...base, getImportMappings: () => [], readFile: () => null, getFileLines: () => null } as ResolutionContext;
     const r = ref({ referenceName: 'svc.run', referenceKind: 'calls', filePath: 'src/a.ts', language: 'typescript', line: 4, column: 2 });
     for (const [first, second] of [[base, base], [base, empty], [empty, base]] as const) {
-      const want = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: '0' }, async () => importBindingTailReference({ ...r }, first, second));
-      const got = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => importBindingTail({ ...r }, first, second));
+      const want = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: '0' }, async () => importBindingTailReference({ ...r }, first, second));
+      const got = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => importBindingTail({ ...r }, first, second));
       expect(got).toBe(want);
-      await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => importBindingTail({ ...r }, first, second));
+      await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => importBindingTail({ ...r }, first, second));
     }
-    const answers = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: '0' }, async () => [importBindingTailReference({ ...r }, base, base), importBindingTailReference({ ...r }, base, empty)]);
+    const answers = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: '0' }, async () => [importBindingTailReference({ ...r }, base, base), importBindingTailReference({ ...r }, base, empty)]);
     expect(answers[0]).not.toBe(answers[1]);
   }, 60_000);
 
@@ -959,7 +959,7 @@ run('the rest of the import resolver: the route', () => {
     for (const c of contexts) bindKernelContext(c, session);
     const file = 'src/components/Panel.tsx';
     const lines = TS_QUALIFIED[file]!.split('\n');
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       let asked = 0;
       for (const ctx of contexts) {
@@ -996,13 +996,13 @@ run('the rest of the import resolver: the route', () => {
     const ctx = (cg as unknown as { resolver: { context: ResolutionContext } }).resolver.context;
     const inits = ['src/app/__init__.py', 'src/app/sub/__init__.py'];
     const want = pythonPackageImportersReference(ctx, inits);
-    expect(await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => pythonPackageImporters(ctx, inits))).toEqual(want);
+    expect(await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => pythonPackageImporters(ctx, inits))).toEqual(want);
     const order = (m: Map<string, Map<string, string | null>>) => JSON.stringify([...m].map(([k, v]) => [k, [...v]]));
-    expect(order(await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => pythonPackageImporters(ctx, inits)))).toBe(order(want));
+    expect(order(await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => pythonPackageImporters(ctx, inits)))).toBe(order(want));
     expect(want.size).toBeGreaterThan(0);
     // The fingerprint of the context as the resolver hands it (`diskContext` is a fresh object each time).
     const fresh = { ...ctx } as ResolutionContext;
-    expect(await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => pythonRootFingerprint(fresh))).toBe(pythonRootFingerprintReference({ ...ctx } as ResolutionContext));
+    expect(await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => pythonRootFingerprint(fresh))).toBe(pythonRootFingerprintReference({ ...ctx } as ResolutionContext));
     // A difference throws with the function's name.
     expect(new KernelResolveDifference('x', ref({}), 'y').message).toContain('x differs');
   }, 60_000);
@@ -1061,7 +1061,7 @@ export const PY_SCOPES: Files = {
 run("the rest of the import resolver: Python's sync scopes on the shapes the sync does not make", () => {
   /** The port in check mode on `ctx` (bound), with the reference's answer; the counts must show it answered and not deferred. */
   async function checked<T>(fn: string, port: () => T, reference: () => T): Promise<T> {
-    const got = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    const got = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       return port();
     });
@@ -1190,7 +1190,7 @@ export const TOOL_CONFIG_TEXTS: Array<[string, string]> = [
 run("the rest of the import resolver: the Python configuration, the Kotlin facade and the PHP forms, held to the reference", () => {
   /** The port in check mode on a bound `ctx`; its answer and the reference's must be equal, with no deferral. */
   async function checkedBound<T>(fn: string, port: () => T, reference: () => T): Promise<T> {
-    const got = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    const got = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       return port();
     });
@@ -1203,7 +1203,7 @@ run("the rest of the import resolver: the Python configuration, the Kotlin facad
   }
   /** A form the route's gate refuses: the port answers as the gate does (no crossing), and the reference's answer must be the same. */
   async function gatedBound<T>(fn: string, port: () => T, reference: () => T): Promise<T> {
-    const got = await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'check' }, async () => {
+    const got = await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'check' }, async () => {
       resetKernelRouteCounts();
       return port();
     });
@@ -1902,11 +1902,11 @@ run("the rest of the import resolver: the memos live as the reference's", () => 
   it('a file edited and synced on one resolver: the second answer is the edited file\'s', async () => {
     const { cg, root } = await indexed(TS_IMPORTS, { mode: 'on' });
     const resolver = (cg as unknown as { resolver: { context: ResolutionContext } }).resolver;
-    const ask = () => withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => moduleDefaultExport('src/defaults/x.ts', 'typescript', resolver.context)?.name);
+    const ask = () => withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => moduleDefaultExport('src/defaults/x.ts', 'typescript', resolver.context)?.name);
     expect(await ask()).toBe('A');
     expect(await ask()).toBe('A');
     fs.writeFileSync(path.join(root, 'src/defaults/x.ts'), 'export class A { run(): number { return 1; } }\nexport class B { run(): number { return 2; } }\nexport default B;\n');
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, () => cg.sync());
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, () => cg.sync());
     expect(await ask()).toBe('B');
     expect(moduleDefaultExportReference('src/defaults/x.ts', 'typescript', resolver.context)?.name).toBe('B');
   }, 60_000);
@@ -1930,7 +1930,7 @@ run("the rest of the import resolver: the memos live as the reference's", () => 
       }
     };
     for (const mode of ['on', 'check']) {
-      await withEnv({ CODEGRAPH_KERNEL_RESOLVE: mode }, async () => {
+      await withEnv({ GRAPHCALL_KERNEL_RESOLVE: mode }, async () => {
         resetKernelRouteCounts();
         expect(importBindingTail({ ...r }, context, context)).toBe('module:fastapi');
         expect(kernel!.debugResolveViaMemoSize!(session)[1]).toBeGreaterThan(0);
@@ -1954,11 +1954,11 @@ run("the rest of the import resolver: the memos live as the reference's", () => 
     const { cg, root } = await indexed(files, { mode: 'on' });
     const resolver = (cg as unknown as { resolver: { context: ResolutionContext } }).resolver;
     const r = ref({ referenceName: 'FastAPI', referenceKind: 'calls', filePath: 'src/app/sub/uses.py', language: 'python', line: 4, column: 4 });
-    const ask = () => withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on' }, async () => importBindingTail({ ...r }, resolver.context));
+    const ask = () => withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on' }, async () => importBindingTail({ ...r }, resolver.context));
     expect(await ask()).toBeUndefined();
     fs.mkdirSync(path.join(root, 'fastapi'), { recursive: true });
     fs.writeFileSync(path.join(root, 'fastapi/applications.py'), 'class FastAPI:\n    pass\n');
-    await withEnv({ CODEGRAPH_KERNEL_RESOLVE: 'on', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' }, () => cg.sync());
+    await withEnv({ GRAPHCALL_KERNEL_RESOLVE: 'on', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' }, () => cg.sync());
     const after = await ask();
     expect(after).toBe(importBindingTailReference({ ...r }, resolver.context));
     expect(after).toBe('module:fastapi');

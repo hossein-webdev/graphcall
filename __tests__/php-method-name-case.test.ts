@@ -10,12 +10,12 @@ import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import type { ReferenceResolver } from '../src/resolution';
 import { matchMethodCall } from '../src/resolution/name-matcher';
 
 let root = '';
-let cg: CodeGraph;
+let cg: GraphCall;
 
 const FILES: Record<string, string> = {
   'owners.php': `<?php
@@ -113,7 +113,7 @@ beforeAll(async () => {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), content);
   }
-  cg = await CodeGraph.init(root, { index: true });
+  cg = await GraphCall.init(root, { index: true });
 });
 
 afterAll(() => {

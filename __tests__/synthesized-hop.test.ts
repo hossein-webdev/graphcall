@@ -1,8 +1,8 @@
 /**
  * One wording for a synthesized (dynamic-dispatch) hop, on both surfaces that
- * print one: codegraph_explore's Flow and the codegraph_node trail
+ * print one: graphcall_explore's Flow and the graphcall_node trail
  * (`dynamic: …`), and ContextBuilder's "## Call paths" (`→[…]`, what
- * `buildContext` and `codegraph context` print). The call paths used to keep
+ * `buildContext` and `graphcall context` print). The call paths used to keep
  * their own list, and every synthesizer missing from it — interface dispatch,
  * a C++ override, a redux thunk — read as an "event".
  */
@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { ToolHandler } from '../src/mcp/tools';
 import { describeSynthesizedHop } from '../src/graph/synthesized-hop';
 import type { Edge } from '../src/types';
@@ -18,13 +18,13 @@ import type { Edge } from '../src/types';
 describe('an interface-impl hop on both surfaces', () => {
   const query = 'runExport exportReport renderPdf';
   let dir: string;
-  let cg: CodeGraph;
-  // Assertions read RAW codegraph_explore output; managed offload would replace it.
+  let cg: GraphCall;
+  // Assertions read RAW graphcall_explore output; managed offload would replace it.
   let prevOffloadDisable: string | undefined;
 
   beforeAll(async () => {
-    prevOffloadDisable = process.env.CODEGRAPH_OFFLOAD_DISABLE;
-    process.env.CODEGRAPH_OFFLOAD_DISABLE = '1';
+    prevOffloadDisable = process.env.GRAPHCALL_OFFLOAD_DISABLE;
+    process.env.GRAPHCALL_OFFLOAD_DISABLE = '1';
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-synth-hop-'));
     // One file each: ContextBuilder keeps only a few nodes per file, and with
     // everything in one file the interface method is the node it drops.
@@ -57,15 +57,15 @@ export function runExport(exporter: Exporter): string {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
       fs.writeFileSync(path.join(dir, rel), body);
     }
-    cg = CodeGraph.initSync(dir);
+    cg = GraphCall.initSync(dir);
     await cg.indexAll();
   });
 
   afterAll(() => {
     cg?.close();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
-    if (prevOffloadDisable === undefined) delete process.env.CODEGRAPH_OFFLOAD_DISABLE;
-    else process.env.CODEGRAPH_OFFLOAD_DISABLE = prevOffloadDisable;
+    if (prevOffloadDisable === undefined) delete process.env.GRAPHCALL_OFFLOAD_DISABLE;
+    else process.env.GRAPHCALL_OFFLOAD_DISABLE = prevOffloadDisable;
   });
 
   it('ContextBuilder call paths label it interface dispatch, not "event"', async () => {
@@ -82,8 +82,8 @@ export function runExport(exporter: Exporter): string {
     expect(callPaths).not.toContain('→[event');
   });
 
-  it('codegraph_explore tags the same hop with the same words', async () => {
-    const res = await new ToolHandler(cg).execute('codegraph_explore', { query });
+  it('graphcall_explore tags the same hop with the same words', async () => {
+    const res = await new ToolHandler(cg).execute('graphcall_explore', { query });
     expect(res.content?.[0]?.text).toContain('↓ dynamic: interface → impl @src/pdf-exporter.ts:5');
   });
 });

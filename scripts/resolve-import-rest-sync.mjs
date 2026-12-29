@@ -1,7 +1,7 @@
 // Python's sync scopes (the rest of the import resolver: pythonRootFingerprint, pythonReopenScope,
 // pythonScriptModuleScope, pythonPackageImporters) run only when a sync sees
 // Python files change. This edits real projects and syncs them in check mode
-// (CODEGRAPH_KERNEL_RESOLVE=check: every call answered by both engines and
+// (GRAPHCALL_KERNEL_RESOLVE=check: every call answered by both engines and
 // compared, a difference throws), in one process per project:
 //
 //   node scripts/resolve-import-rest-sync.mjs [--syncs N] [--seed S] [--crlf] <project> [project…]
@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const SKIP = new Set(['.codegraph', 'node_modules', '.git', '.venv', 'venv', '__pycache__']);
+const SKIP = new Set(['.graphcall', 'node_modules', '.git', '.venv', 'venv', '__pycache__']);
 
 function rng(seed) {
   let x = seed >>> 0 || 1;
@@ -44,9 +44,9 @@ function pyFiles(dir, rel = '') {
 }
 
 export async function syncProject(root, { syncs = 50, seed = 1, crlf = false, log = () => {} } = {}) {
-  const env = { CODEGRAPH_KERNEL_RESOLVE: 'check', CODEGRAPH_NO_PARALLEL_RESOLVE: '1', CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1' };
+  const env = { GRAPHCALL_KERNEL_RESOLVE: 'check', GRAPHCALL_NO_PARALLEL_RESOLVE: '1', GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1' };
   Object.assign(process.env, env);
-  const { CodeGraph } = require('../dist/index.js');
+  const { GraphCall } = require('../dist/index.js');
   const route = require('../dist/resolution/kernel-route.js');
   const work = mkdtempSync(path.join(tmpdir(), 'cg-rest-sync-'));
   const copy = path.join(work, path.basename(root));
@@ -71,7 +71,7 @@ export async function syncProject(root, { syncs = 50, seed = 1, crlf = false, lo
   let failures = 0;
   try {
     route.resetKernelRouteCounts();
-    cg = await CodeGraph.init(copy, { index: true });
+    cg = await GraphCall.init(copy, { index: true });
     add();
     for (let i = 0; i < syncs; i++) {
       const files = pyFiles(copy);
@@ -157,7 +157,7 @@ async function main() {
   }
   console.log('all projects');
   for (const [fn, c] of Object.entries(all)) console.log(`  ${fn.padEnd(26)} ${JSON.stringify(c)}`);
-  // Branch counts of the kernel's side (CODEGRAPH_KERNEL_RESOLVE_BRANCHES=1), every project together.
+  // Branch counts of the kernel's side (GRAPHCALL_KERNEL_RESOLVE_BRANCHES=1), every project together.
   const branches = require('../dist/resolution/kernel-route.js').restBranchCounts();
   if (Object.keys(branches).length) console.log('  branches: ' + Object.entries(branches).sort().map(([k, n]) => `${k} ${n}`).join(', '));
   console.log(bad === 0 ? 'SYNC: no difference' : 'SYNC: DIFFERENCES');

@@ -16,10 +16,10 @@ import type { ExtractionResult } from '../src/types';
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
 const kernelBuilt = fs.existsSync(KERNEL_PATH);
 
@@ -47,8 +47,8 @@ function refsFrom(result: ExtractionResult, name: string): string[] {
 }
 
 describe('Kotlin explicit backing fields', () => {
-  const savedLangs = process.env.CODEGRAPH_KERNEL_LANGS;
-  const savedKernel = process.env.CODEGRAPH_KERNEL;
+  const savedLangs = process.env.GRAPHCALL_KERNEL_LANGS;
+  const savedKernel = process.env.GRAPHCALL_KERNEL;
 
   beforeAll(async () => {
     await initGrammars();
@@ -56,10 +56,10 @@ describe('Kotlin explicit backing fields', () => {
   });
 
   afterEach(() => {
-    if (savedLangs === undefined) delete process.env.CODEGRAPH_KERNEL_LANGS;
-    else process.env.CODEGRAPH_KERNEL_LANGS = savedLangs;
-    if (savedKernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = savedKernel;
+    if (savedLangs === undefined) delete process.env.GRAPHCALL_KERNEL_LANGS;
+    else process.env.GRAPHCALL_KERNEL_LANGS = savedLangs;
+    if (savedKernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = savedKernel;
   });
 
   it('attribute the initializer’s calls to the property, and mint no `field`', () => {
@@ -71,8 +71,8 @@ describe('Kotlin explicit backing fields', () => {
   });
 
   it.runIf(kernelBuilt)('the kernel reads them the same', () => {
-    process.env.CODEGRAPH_KERNEL_LANGS = 'all';
-    delete process.env.CODEGRAPH_KERNEL;
+    process.env.GRAPHCALL_KERNEL_LANGS = 'all';
+    delete process.env.GRAPHCALL_KERNEL;
     const viaKernel = tryKernelExtract('src/StatsViewModel.kt', SOURCE, 'kotlin');
     expect(viaKernel).not.toBeNull();
     expect(refsFrom(viaKernel!, 'state')).toEqual(expect.arrayContaining(['calls MutableStateFlow', 'calls State']));

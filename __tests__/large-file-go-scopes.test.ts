@@ -33,7 +33,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import {
   clearNameMatcherMemos,
   goLocalDeclarationAt,
@@ -270,16 +270,16 @@ describe('a Go name resolves to the declaration around it, without reading every
 
   describe('through the index', () => {
     let tempDir: string;
-    let cg: CodeGraph | null = null;
+    let cg: GraphCall | null = null;
 
     /** The method calls a function makes, as `L<line> <name> at <line of its declaration>`, sorted. */
     async function methodCalls(files: Record<string, string>, fromName: string): Promise<string[]> {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-go-scopes-'));
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-go-scopes-'));
       for (const [rel, source] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(tempDir, rel)), { recursive: true });
         fs.writeFileSync(path.join(tempDir, rel), source);
       }
-      cg = await CodeGraph.init(tempDir, { index: true });
+      cg = await GraphCall.init(tempDir, { index: true });
       cg.resolveReferences();
       const from = cg.getNodesByKind('function').find((n) => n.name === fromName)!;
       expect(from).toBeDefined();
@@ -429,13 +429,13 @@ describe('a Go name resolves to the declaration around it, without reading every
 
     /** Indexes one file of the shape, and says how long that took and how many calls reached Add and Done. */
     async function indexed(shape: Shape, bytes: number) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-go-scopes-size-'));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-go-scopes-size-'));
       const { text, units } = goFile(shape, bytes);
       fs.writeFileSync(path.join(dir, 'go.mod'), GO_MOD);
       fs.writeFileSync(path.join(dir, 'big.go'), text);
       try {
         const started = performance.now();
-        const graph = await CodeGraph.init(dir, { index: true });
+        const graph = await GraphCall.init(dir, { index: true });
         const ms = performance.now() - started;
         try {
           const callsTo = (name: string): number =>

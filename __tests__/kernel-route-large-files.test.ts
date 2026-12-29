@@ -22,7 +22,7 @@ import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 // Each language indexes the file twice with the route off, and up to twice with it on.
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 60_000 });
@@ -76,7 +76,7 @@ interface Run {
 
 /** One large file of `shape`, written into a fresh directory. */
 function writeProject(shape: Shape): { dir: string; units: number } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-route-large-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-route-large-'));
   const parts = [shape.head];
   let length = shape.head.length + shape.tail.length;
   let units = 0;
@@ -92,15 +92,15 @@ function writeProject(shape: Shape): { dir: string; units: number } {
   return { dir, units };
 }
 
-/** Indexes the project with the route `mode` (`on`: the route on, `CODEGRAPH_KERNEL_RESOLVE=1`; `off`: the TypeScript path). The route is opt-in, so `on` is set, not left unset. */
+/** Indexes the project with the route `mode` (`on`: the route on, `GRAPHCALL_KERNEL_RESOLVE=1`; `off`: the TypeScript path). The route is opt-in, so `on` is set, not left unset. */
 async function indexed(shape: Shape, mode: 'on' | 'off'): Promise<Run> {
-  const saved = { resolve: process.env.CODEGRAPH_KERNEL_RESOLVE, kernel: process.env.CODEGRAPH_KERNEL };
-  process.env.CODEGRAPH_KERNEL_RESOLVE = mode === 'off' ? '0' : '1';
-  if (mode === 'on') delete process.env.CODEGRAPH_KERNEL;
+  const saved = { resolve: process.env.GRAPHCALL_KERNEL_RESOLVE, kernel: process.env.GRAPHCALL_KERNEL };
+  process.env.GRAPHCALL_KERNEL_RESOLVE = mode === 'off' ? '0' : '1';
+  if (mode === 'on') delete process.env.GRAPHCALL_KERNEL;
   const { dir, units } = writeProject(shape);
   try {
     const started = performance.now();
-    const graph = await CodeGraph.init(dir, { index: true });
+    const graph = await GraphCall.init(dir, { index: true });
     const ms = performance.now() - started;
     try {
       const stats = graph.getStats();
@@ -115,8 +115,8 @@ async function indexed(shape: Shape, mode: 'on' | 'off'): Promise<Run> {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     for (const [key, value] of [
-      ['CODEGRAPH_KERNEL_RESOLVE', saved.resolve],
-      ['CODEGRAPH_KERNEL', saved.kernel],
+      ['GRAPHCALL_KERNEL_RESOLVE', saved.resolve],
+      ['GRAPHCALL_KERNEL', saved.kernel],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

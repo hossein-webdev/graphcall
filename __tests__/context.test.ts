@@ -8,14 +8,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 describe('Context Builder', () => {
   let testDir: string;
-  let cg: CodeGraph;
+  let cg: GraphCall;
 
   beforeEach(async () => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-context-test-'));
+    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-context-test-'));
 
     // Create a sample codebase
     const srcDir = path.join(testDir, 'src');
@@ -141,8 +141,8 @@ export function validateEmail(email: string): boolean {
 `
     );
 
-    // Initialize CodeGraph
-    cg = CodeGraph.initSync(testDir, {
+    // Initialize GraphCall
+    cg = GraphCall.initSync(testDir, {
       config: {
         include: ['**/*.ts', '**/*.c'],
         exclude: [],
@@ -227,7 +227,7 @@ export function validateEmail(email: string): boolean {
     });
 
     it('adds a widely implemented interface\'s subtypes within the hierarchy budget', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-context-hierarchy-'));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-context-hierarchy-'));
       fs.writeFileSync(path.join(dir, 'lifecycle.ts'), 'export interface IDisposable {\n  release(): void;\n}\n');
       for (let i = 0; i < 15; i++) {
         fs.writeFileSync(
@@ -235,7 +235,7 @@ export function validateEmail(email: string): boolean {
           `import { IDisposable } from './lifecycle';\nexport class Impl${i} implements IDisposable {\n  release(): void {}\n}\n`
         );
       }
-      const graph = CodeGraph.initSync(dir, { config: { include: ['**/*.ts'], exclude: [] } });
+      const graph = GraphCall.initSync(dir, { config: { include: ['**/*.ts'], exclude: [] } });
       try {
         await graph.indexAll();
         // No traversal, so every implementor here comes from the hierarchy

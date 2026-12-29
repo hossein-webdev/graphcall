@@ -1,6 +1,6 @@
 /**
- * `codegraph init --local-only` (#910): a `.codegraph/.gitignore` that ignores
- * itself, so a project's CodeGraph data leaves no trace in `git status`.
+ * `graphcall init --local-only` (#910): a `.graphcall/.gitignore` that ignores
+ * itself, so a project's GraphCall data leaves no trace in `git status`.
  *
  * The default stays as it was, because a committed `.gitignore` is how a team
  * shares the rule. So these also pin what must NOT be rewritten: a file with the
@@ -12,26 +12,26 @@ import * as childProcess from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createDirectory, getCodeGraphDir, makeGitignoreLocalOnly, validateDirectory } from '../src/directory';
-import CodeGraph from '../src/index';
+import { createDirectory, getGraphCallDir, makeGitignoreLocalOnly, validateDirectory } from '../src/directory';
+import GraphCall from '../src/index';
 
 vi.mock('child_process', async (importOriginal) => ({ ...await importOriginal<typeof import('child_process')>() }));
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
 
 const { execFileSync, spawnSync } = childProcess;
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 // These index a project and spawn the real CLI, up to several times a test.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const LOCAL_ONLY = '*\n';
-const DEFAULT = `# CodeGraph data files — local to each machine, not for committing.
-# Ignore everything in .codegraph/ except this file itself, so transient
+const DEFAULT = `# GraphCall data files — local to each machine, not for committing.
+# Ignore everything in .graphcall/ except this file itself, so transient
 # files (the database, daemon.pid, sockets, logs) never show up in git.
 *
 !.gitignore
 `;
-const STALE_DEFAULT = `# CodeGraph data files
+const STALE_DEFAULT = `# GraphCall data files
 *.db
 *.db-wal
 *.db-shm
@@ -39,13 +39,13 @@ cache/
 .dirty
 `;
 
-describe('local-only .codegraph/.gitignore', () => {
+describe('local-only .graphcall/.gitignore', () => {
   let dir: string;
   let gitignore: string;
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-local-only-'));
-    gitignore = path.join(dir, '.codegraph', '.gitignore');
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-local-only-'));
+    gitignore = path.join(dir, '.graphcall', '.gitignore');
     fs.writeFileSync(path.join(dir, 'a.ts'), 'export const a = 1;\n');
   });
 
@@ -115,10 +115,10 @@ describe('local-only .codegraph/.gitignore', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        GIT_AUTHOR_NAME: 'CodeGraph Test',
-        GIT_AUTHOR_EMAIL: 'codegraph-test@example.invalid',
-        GIT_COMMITTER_NAME: 'CodeGraph Test',
-        GIT_COMMITTER_EMAIL: 'codegraph-test@example.invalid',
+        GIT_AUTHOR_NAME: 'GraphCall Test',
+        GIT_AUTHOR_EMAIL: 'graphcall-test@example.invalid',
+        GIT_COMMITTER_NAME: 'GraphCall Test',
+        GIT_COMMITTER_EMAIL: 'graphcall-test@example.invalid',
       },
     });
   }
@@ -129,11 +129,11 @@ describe('local-only .codegraph/.gitignore', () => {
     git('commit', '-qm', 'baseline');
   }
 
-  function codegraph(...args: string[]): { code: number | null; output: string } {
+  function graphcall(...args: string[]): { code: number | null; output: string } {
     const run = spawnSync(process.execPath, [BIN, ...args], {
       cwd: dir,
       encoding: 'utf-8',
-      env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', NO_COLOR: '1', DO_NOT_TRACK: '1', CODEGRAPH_TELEMETRY: '0' },
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', NO_COLOR: '1', DO_NOT_TRACK: '1', GRAPHCALL_TELEMETRY: '0' },
     });
     return { code: run.status, output: run.stdout + run.stderr };
   }
@@ -163,7 +163,7 @@ describe('local-only .codegraph/.gitignore', () => {
     });
 
     it.each([false, true])('opens the index when another creator wins (write-only: %s)', (writeOnly) => {
-      CodeGraph.initSync(dir).close();
+      GraphCall.initSync(dir).close();
       fs.unlinkSync(gitignore);
       let won = false;
       const openSync = fs.openSync;
@@ -178,14 +178,14 @@ describe('local-only .codegraph/.gitignore', () => {
       beforeGitignoreCreate(() => {
         const umask = writeOnly && process.platform !== 'win32' ? process.umask(0o477) : undefined;
         try {
-          CodeGraph.openSync(dir, { readOnly: true }).close();
+          GraphCall.openSync(dir, { readOnly: true }).close();
           won = true;
         } finally {
           if (umask !== undefined) process.umask(umask);
         }
       });
 
-      CodeGraph.openSync(dir, { readOnly: true }).close();
+      GraphCall.openSync(dir, { readOnly: true }).close();
 
       expect(won).toBe(true);
       fs.chmodSync(gitignore, 0o600);
@@ -193,13 +193,13 @@ describe('local-only .codegraph/.gitignore', () => {
     });
 
     it('rejects an index with a missing ignore file that cannot be created', () => {
-      CodeGraph.initSync(dir).close();
+      GraphCall.initSync(dir).close();
       fs.unlinkSync(gitignore);
       beforeGitignoreCreate(() => {
         throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
       });
 
-      expect(() => CodeGraph.openSync(dir, { readOnly: true })).toThrow('could not be created');
+      expect(() => GraphCall.openSync(dir, { readOnly: true })).toThrow('could not be created');
       expect(fs.existsSync(gitignore)).toBe(false);
     });
 
@@ -253,7 +253,7 @@ describe('local-only .codegraph/.gitignore', () => {
       } else {
         expect(validateDirectory(dir)).toEqual({
           valid: false,
-          errors: ['.gitignore missing in .codegraph directory and could not be created'],
+          errors: ['.gitignore missing in .graphcall directory and could not be created'],
         });
       }
       if (process.platform === 'win32') {
@@ -510,7 +510,7 @@ describe('local-only .codegraph/.gitignore', () => {
     it('leaves a tracked generated ignore file when the Git probe hits EMFILE', () => {
       seedGitignore(DEFAULT);
       git('init', '-q');
-      git('add', '.codegraph/.gitignore');
+      git('add', '.graphcall/.gitignore');
       const probe = vi.spyOn(childProcess, 'execFileSync').mockImplementation(() => {
         throw Object.assign(new Error('spawnSync git EMFILE'), { code: 'EMFILE' });
       });
@@ -531,7 +531,7 @@ describe('local-only .codegraph/.gitignore', () => {
     it('leaves a tracked ignore file absent after it has been removed', () => {
       seedGitignore(DEFAULT);
       git('init', '-q');
-      git('add', '.codegraph/.gitignore');
+      git('add', '.graphcall/.gitignore');
       fs.unlinkSync(gitignore);
 
       expect(makeGitignoreLocalOnly(dir)).toBe('tracked');
@@ -547,12 +547,12 @@ describe('local-only .codegraph/.gitignore', () => {
       git('init', '-q');
       if (tracked) {
         seedGitignore(DEFAULT);
-        git('add', '.codegraph/.gitignore');
+        git('add', '.graphcall/.gitignore');
       }
 
       vi.stubEnv(variable, '1');
       try {
-        const { code, output } = codegraph('init', '-y', '--local-only');
+        const { code, output } = graphcall('init', '-y', '--local-only');
         expect(code, output).toBe(0);
         expect(fs.readFileSync(gitignore, 'utf-8')).toBe(tracked ? DEFAULT : LOCAL_ONLY);
       } finally {
@@ -566,18 +566,18 @@ describe('local-only .codegraph/.gitignore', () => {
       { state: 'missing', initialized: true },
       { state: 'stale', initialized: true },
     ])('explains default repair of a $state tracked file (already initialized: $initialized)', ({ state, initialized }) => {
-      if (initialized) CodeGraph.initSync(dir).close();
+      if (initialized) GraphCall.initSync(dir).close();
       seedGitignore(STALE_DEFAULT);
       git('init', '-q');
-      git('add', '.codegraph/.gitignore');
+      git('add', '.graphcall/.gitignore');
       if (state === 'missing') fs.unlinkSync(gitignore);
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code, output).toBe(0);
       expect(fs.readFileSync(gitignore, 'utf-8')).toBe(DEFAULT);
-      expect(output).toContain('Skipped local-only conversion of .codegraph/.gitignore because Git tracks it');
-      expect(output).not.toContain('Left .codegraph/.gitignore as it is');
+      expect(output).toContain('Skipped local-only conversion of .graphcall/.gitignore because Git tracks it');
+      expect(output).not.toContain('Left .graphcall/.gitignore as it is');
     });
 
     it.for([
@@ -588,10 +588,10 @@ describe('local-only .codegraph/.gitignore', () => {
       const link = fs.readlinkSync(gitignore);
       const identity = fileIdentity(gitignore);
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code).toBe(0);
-      expect(output).toContain('.codegraph/.gitignore');
+      expect(output).toContain('.graphcall/.gitignore');
       expect(output).toContain('is a link');
       expect(output).not.toContain('your own rules');
       expect(output).not.toContain('A lone *');
@@ -612,21 +612,21 @@ describe('local-only .codegraph/.gitignore', () => {
     });
 
     it('writes into the directory the project really uses', () => {
-      const custom = process.env.CODEGRAPH_DIR;
-      process.env.CODEGRAPH_DIR = '.cg-custom';
+      const custom = process.env.GRAPHCALL_DIR;
+      process.env.GRAPHCALL_DIR = '.cg-custom';
       try {
-        fs.mkdirSync(getCodeGraphDir(dir));
+        fs.mkdirSync(getGraphCallDir(dir));
 
         expect(makeGitignoreLocalOnly(dir)).toBe('written');
         expect(fs.readFileSync(path.join(dir, '.cg-custom', '.gitignore'), 'utf-8')).toBe(LOCAL_ONLY);
       } finally {
-        if (custom === undefined) delete process.env.CODEGRAPH_DIR;
-        else process.env.CODEGRAPH_DIR = custom;
+        if (custom === undefined) delete process.env.GRAPHCALL_DIR;
+        else process.env.GRAPHCALL_DIR = custom;
       }
     });
 
-    it('replaces the default CodeGraph generates, as the code generates it', () => {
-      CodeGraph.initSync(dir).close();
+    it('replaces the default GraphCall generates, as the code generates it', () => {
+      GraphCall.initSync(dir).close();
       expect(fs.readFileSync(gitignore, 'utf-8')).toBe(DEFAULT);
 
       expect(makeGitignoreLocalOnly(dir)).toBe('written');
@@ -658,7 +658,7 @@ describe('local-only .codegraph/.gitignore', () => {
     });
 
     it.each([
-      ['the user wrote', 'codegraph.db\n'],
+      ['the user wrote', 'graphcall.db\n'],
       ['we generated and the user added to', `${DEFAULT}!shared-notes.md\n`],
     ])('leaves a file %s', (_label, content) => {
       seedGitignore(content);
@@ -670,7 +670,7 @@ describe('local-only .codegraph/.gitignore', () => {
     it('leaves a default the repository has committed', () => {
       seedGitignore(DEFAULT);
       initRepo();
-      git('add', '.codegraph/.gitignore');
+      git('add', '.graphcall/.gitignore');
       git('commit', '-qm', 'share the rule');
 
       expect(makeGitignoreLocalOnly(dir)).toBe('tracked');
@@ -692,87 +692,87 @@ describe('local-only .codegraph/.gitignore', () => {
     });
   });
 
-  describe('codegraph init', () => {
+  describe('graphcall init', () => {
     it('leaves nothing in git status with --local-only', () => {
       initRepo();
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code).toBe(0);
-      expect(output).toContain('.codegraph/.gitignore now ignores itself');
+      expect(output).toContain('.graphcall/.gitignore now ignores itself');
       expect(fs.readFileSync(gitignore, 'utf-8')).toBe(LOCAL_ONLY);
       expect(git('status', '--porcelain')).toBe('');
     });
 
     it('still builds the index', () => {
-      codegraph('init', '-y', '--local-only');
+      graphcall('init', '-y', '--local-only');
 
-      expect(fs.existsSync(path.join(dir, '.codegraph', 'codegraph.db'))).toBe(true);
-      expect(codegraph('status').output).toContain('typescript');
+      expect(fs.existsSync(path.join(dir, '.graphcall', 'graphcall.db'))).toBe(true);
+      expect(graphcall('status').output).toContain('typescript');
     });
 
     it('keeps its default without the flag', () => {
       initRepo();
 
-      const { code, output } = codegraph('init', '-y');
+      const { code, output } = graphcall('init', '-y');
 
       expect(code).toBe(0);
       expect(output).not.toContain('ignores itself');
       expect(fs.readFileSync(gitignore, 'utf-8')).toBe(DEFAULT);
-      expect(git('status', '--porcelain')).toContain('.codegraph/');
+      expect(git('status', '--porcelain')).toContain('.graphcall/');
     });
 
     it('converts an initialized project, without indexing it again', () => {
       initRepo();
-      codegraph('init', '-y');
-      const db = path.join(dir, '.codegraph', 'codegraph.db');
+      graphcall('init', '-y');
+      const db = path.join(dir, '.graphcall', 'graphcall.db');
       const indexed = fs.statSync(db).mtimeMs;
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code).toBe(0);
       expect(output).toContain('Already initialized');
-      expect(output).toContain('.codegraph/.gitignore now ignores itself');
+      expect(output).toContain('.graphcall/.gitignore now ignores itself');
       expect(fs.statSync(db).mtimeMs).toBe(indexed);
       expect(git('status', '--porcelain')).toBe('');
     });
 
     it('says so when there is nothing to convert', () => {
-      codegraph('init', '-y', '--local-only');
+      graphcall('init', '-y', '--local-only');
 
-      expect(codegraph('init', '-y', '--local-only').output).toContain('.codegraph/.gitignore already ignores itself');
+      expect(graphcall('init', '-y', '--local-only').output).toContain('.graphcall/.gitignore already ignores itself');
     });
 
     it('survives everything that opens the index afterwards', () => {
-      codegraph('init', '-y', '--local-only');
+      graphcall('init', '-y', '--local-only');
 
-      expect(codegraph('sync').code).toBe(0);
-      expect(codegraph('status').code).toBe(0);
-      expect(codegraph('index', '--quiet').code).toBe(0);
-      expect(codegraph('init', '-y').code).toBe(0);
+      expect(graphcall('sync').code).toBe(0);
+      expect(graphcall('status').code).toBe(0);
+      expect(graphcall('index', '--quiet').code).toBe(0);
+      expect(graphcall('init', '-y').code).toBe(0);
       expect(fs.readFileSync(gitignore, 'utf-8')).toBe(LOCAL_ONLY);
     });
 
     it('says why it left a file with the user\'s own rules', () => {
-      seedGitignore('codegraph.db\n');
+      seedGitignore('graphcall.db\n');
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code).toBe(0);
-      expect(output).toContain('Left .codegraph/.gitignore as it is because it has your own rules');
-      expect(fs.readFileSync(gitignore, 'utf-8')).toBe('codegraph.db\n');
+      expect(output).toContain('Left .graphcall/.gitignore as it is because it has your own rules');
+      expect(fs.readFileSync(gitignore, 'utf-8')).toBe('graphcall.db\n');
     });
 
     it('says why it left a committed file, and shows no change in git', () => {
       seedGitignore(DEFAULT);
       initRepo();
-      git('add', '.codegraph/.gitignore');
+      git('add', '.graphcall/.gitignore');
       git('commit', '-qm', 'share the rule');
 
-      const { code, output } = codegraph('init', '-y', '--local-only');
+      const { code, output } = graphcall('init', '-y', '--local-only');
 
       expect(code).toBe(0);
-      expect(output).toContain('Left .codegraph/.gitignore as it is because it is committed');
+      expect(output).toContain('Left .graphcall/.gitignore as it is because it is committed');
       expect(git('status', '--porcelain')).toBe('');
     });
 
@@ -780,15 +780,15 @@ describe('local-only .codegraph/.gitignore', () => {
       const home = spawnSync(process.execPath, [BIN, 'init', '-y', '--local-only'], {
         cwd: os.homedir(),
         encoding: 'utf-8',
-        env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', NO_COLOR: '1' },
+        env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', NO_COLOR: '1' },
       });
 
       expect(home.status).toBe(1);
-      expect(fs.existsSync(path.join(os.homedir(), '.codegraph', '.gitignore'))).toBe(false);
+      expect(fs.existsSync(path.join(os.homedir(), '.graphcall', '.gitignore'))).toBe(false);
     });
 
     it('offers the flag in --help', () => {
-      expect(codegraph('init', '--help').output).toContain('--local-only');
+      expect(graphcall('init', '--help').output).toContain('--local-only');
     });
   });
 });

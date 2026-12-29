@@ -33,7 +33,7 @@ import {
 import {
   backupJsonFile,
   ConfigNotEditableError,
-  getCodeGraphPermissions,
+  getGraphCallPermissions,
   getMcpServerConfig,
   isJsonObject,
   isPromptHookCommand,
@@ -45,16 +45,16 @@ import {
   writeJsonFile,
   upsertInstructionsEntry,
 } from './shared';
-import { hasCodegraphServer, preflightStrictServerRemoval, removeStrictCodegraphServer, upsertStrictCodegraphServer } from './json-config';
+import { hasGraphcallServer, preflightStrictServerRemoval, removeStrictGraphcallServer, upsertStrictGraphcallServer } from './json-config';
 import {
-  CODEGRAPH_SECTION_END,
-  CODEGRAPH_SECTION_START,
+  GRAPHCALL_SECTION_END,
+  GRAPHCALL_SECTION_START,
 } from '../instructions-template';
 
 /**
  * The shared stdio entry plus `alwaysLoad: true`, Claude Code's exemption from
  * tool-search deferral (https://code.claude.com/docs/en/mcp#exempt-a-server-from-deferral).
- * `codegraph_explore` carries the same flag in its `_meta`, which covers an
+ * `graphcall_explore` carries the same flag in its `_meta`, which covers an
  * entry written before this key; the entry-level key additionally makes
  * Claude Code wait for this server's tools at startup, so they are in the
  * first prompt rather than listed after the server connects in the background.
@@ -92,7 +92,7 @@ function mcpJsonPath(loc: Location): string {
 /**
  * Where pre-#207 installers wrote the local MCP entry. Claude Code
  * never reads a project-level `./.claude.json`, so we migrate the
- * codegraph entry out of it on install and strip it on uninstall.
+ * graphcall entry out of it on install and strip it on uninstall.
  * Only the project-local path is legacy — global `~/.claude.json` is
  * the correct user-scope location and is left untouched.
  */
@@ -118,7 +118,7 @@ class ClaudeCodeTarget implements AgentTarget {
 
   detect(loc: Location): DetectionResult {
     const mcpPath = mcpJsonPath(loc);
-    const alreadyConfigured = hasCodegraphServer(mcpPath, true);
+    const alreadyConfigured = hasGraphcallServer(mcpPath, true);
     // For "installed" we infer from the existence of either the dir
     // (global) or the project marker file (local). Cheap and avoids
     // shelling out to `claude --version`.
@@ -146,10 +146,10 @@ class ClaudeCodeTarget implements AgentTarget {
       // 2. Permissions and hooks share a settings file and are written together.
       files.push(...installSettings(loc, opts));
 
-      // 3. CLAUDE.md instructions — the short marker-fenced CodeGraph
+      // 3. CLAUDE.md instructions — the short marker-fenced GraphCall
       // block (#704). The MCP initialize instructions reach only the main
       // agent; CLAUDE.md is what Task-tool subagents (and non-MCP
-      // harnesses) actually see, so the block carries the codegraph
+      // harnesses) actually see, so the block carries the graphcall
       // pointers there. Upsert self-heals a stale pre-#529 long block.
       files.push(upsertInstructionsEntry(instructionsPath(loc)));
     } catch (err) {
@@ -172,9 +172,9 @@ class ClaudeCodeTarget implements AgentTarget {
     const mcpPath = mcpJsonPath(loc);
     const sweepLegacy = loc === 'local' && !sameConfigDestination(mcpPath, legacyLocalMcpPath());
     if (sweepLegacy) preflightStrictServerRemoval(legacyLocalMcpPath());
-    files.push(removeStrictCodegraphServer(mcpPath));
+    files.push(removeStrictGraphcallServer(mcpPath));
 
-    // 1b. Also strip the codegraph entry from a legacy ./.claude.json
+    // 1b. Also strip the graphcall entry from a legacy ./.claude.json
     // so uninstall fully reverses a pre-#207 local install.
     // Recheck after replacement. Two names for the same file can now
     // point at different files, with the old server still in the second.
@@ -189,7 +189,7 @@ class ClaudeCodeTarget implements AgentTarget {
     if (Array.isArray(settings.permissions?.allow)) {
       const before = settings.permissions.allow.length;
       settings.permissions.allow = settings.permissions.allow.filter(
-        (p: string) => !p.startsWith('mcp__codegraph__'),
+        (p: string) => !p.startsWith('mcp__graphcall__'),
       );
       if (settings.permissions.allow.length !== before) {
         if (settings.permissions.allow.length === 0) {
@@ -219,7 +219,7 @@ class ClaudeCodeTarget implements AgentTarget {
     const promptHookCleanup = removePromptHookEntry(loc);
     if (promptHookCleanup.action === 'removed') files.push(promptHookCleanup);
 
-    // 3. Instructions — strip the legacy CodeGraph block if present.
+    // 3. Instructions — strip the legacy GraphCall block if present.
     files.push(removeInstructionsEntry(loc));
 
     return { files };
@@ -227,7 +227,7 @@ class ClaudeCodeTarget implements AgentTarget {
 
   printConfig(loc: Location): string {
     const target = mcpJsonPath(loc);
-    const snippet = JSON.stringify({ mcpServers: { codegraph: getClaudeMcpServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: getClaudeMcpServerConfig() } }, null, 2);
     return `# Add to ${target}\n\n${snippet}\n`;
   }
 
@@ -245,13 +245,13 @@ class ClaudeCodeTarget implements AgentTarget {
  */
 export function writeMcpEntry(loc: Location, legacyFile?: string): WriteResult['files'][number] {
   const file = mcpJsonPath(loc);
-  return upsertStrictCodegraphServer(file, getClaudeMcpServerConfig(), undefined, legacyFile);
+  return upsertStrictGraphcallServer(file, getClaudeMcpServerConfig(), undefined, legacyFile);
 }
 
 /**
- * Strip the codegraph entry from a legacy project-local
+ * Strip the graphcall entry from a legacy project-local
  * `./.claude.json` (written by pre-#207 installers, which Claude Code
- * never read). Surgical: only our `codegraph` key is removed; sibling
+ * never read). Surgical: only our `graphcall` key is removed; sibling
  * MCP servers and any unrelated keys are preserved, and the file is
  * deleted only when removal leaves it completely empty. Returns the
  * file action for reporting, or `null` when there's nothing to migrate.
@@ -259,41 +259,41 @@ export function writeMcpEntry(loc: Location, legacyFile?: string): WriteResult['
 function cleanupLegacyLocalMcp(): WriteResult['files'][number] | null {
   const legacy = legacyLocalMcpPath();
   if (sameConfigDestination(mcpJsonPath('local'), legacy)) return null;
-  const result = removeStrictCodegraphServer(legacy, true);
+  const result = removeStrictGraphcallServer(legacy, true);
   return result.action === 'removed' ? result : null;
 }
 
 /**
  * True when a Claude Code hook `command` is one of the auto-sync hooks
  * a pre-0.8 install wrote. Those installers added
- * `PostToolUse(Edit|Write) → codegraph mark-dirty` and
- * `Stop → codegraph sync-if-dirty` (local builds used the
- * `npx @colbymchenry/codegraph …` form, which still contains the
- * `codegraph <subcommand>` substring). Both subcommands were later
+ * `PostToolUse(Edit|Write) → graphcall mark-dirty` and
+ * `Stop → graphcall sync-if-dirty` (local builds used the
+ * `npx graphcall …` form, which still contains the
+ * `graphcall <subcommand>` substring). Both subcommands were later
  * removed from the CLI, so the Stop hook fails every turn with
- * "unknown command 'sync-if-dirty'". Matching on the codegraph-scoped
+ * "unknown command 'sync-if-dirty'". Matching on the graphcall-scoped
  * subcommand keeps unrelated user hooks (e.g. GitKraken's
  * `gk ai hook run`) untouched.
  */
-function isLegacyCodegraphHookCommand(command: unknown): boolean {
+function isLegacyGraphcallHookCommand(command: unknown): boolean {
   if (typeof command !== 'string') return false;
   return (
-    command.includes('codegraph mark-dirty') ||
-    command.includes('codegraph sync-if-dirty')
+    command.includes('graphcall mark-dirty') ||
+    command.includes('graphcall sync-if-dirty')
   );
 }
 
 /**
  * The front-load prompt-hook command the installer writes into Claude's
  * `UserPromptSubmit` (see writePromptHookEntry). On Windows the launcher on
- * PATH is `codegraph.cmd`, and Claude Code executes hooks through Git Bash,
- * which — unlike cmd.exe — applies no PATHEXT: a bare `codegraph` is
+ * PATH is `graphcall.cmd`, and Claude Code executes hooks through Git Bash,
+ * which — unlike cmd.exe — applies no PATHEXT: a bare `graphcall` is
  * "command not found", exit 127 (#1466). Write the extension there; the
  * `.cmd` spelling also resolves fine under cmd.exe and PowerShell.
  */
 const PROMPT_HOOK_COMMAND = process.platform === 'win32'
-  ? 'codegraph.cmd prompt-hook'
-  : 'codegraph prompt-hook';
+  ? 'graphcall.cmd prompt-hook'
+  : 'graphcall prompt-hook';
 
 /**
  * Remove matching commands from Claude settings.
@@ -356,12 +356,12 @@ function removeHookCommandsMatching(
 }
 
 /**
- * Remove stale codegraph auto-sync hooks (`mark-dirty` / `sync-if-dirty`) that a
+ * Remove stale graphcall auto-sync hooks (`mark-dirty` / `sync-if-dirty`) that a
  * pre-0.8 install wrote. Exported for direct unit-testing; reused by both
  * `install` (an upgrade self-heals) and `uninstall`.
  */
 export function cleanupLegacyHooks(loc: Location): WriteResult['files'][number] {
-  return removeHookCommandsMatching(loc, isLegacyCodegraphHookCommand);
+  return removeHookCommandsMatching(loc, isLegacyGraphcallHookCommand);
 }
 
 /**
@@ -416,7 +416,7 @@ function installSettings(loc: Location, opts: InstallOptions): WriteResult['file
     const changed = addPermissions(settings);
     actions.push(!existed ? 'created' : changed ? 'updated' : 'unchanged');
   }
-  if (pruneHookCommands(settings, isLegacyCodegraphHookCommand)) actions.push('removed');
+  if (pruneHookCommands(settings, isLegacyGraphcallHookCommand)) actions.push('removed');
   if (opts.promptHook === true) {
     const changed = addPromptHook(settings);
     const action = existed || opts.autoAllow ? 'updated' : 'created';
@@ -445,7 +445,7 @@ function addPermissions(settings: Record<string, any>): boolean {
   if (!Array.isArray(settings.permissions.allow)) settings.permissions.allow = [];
 
   const before = settings.permissions.allow.length;
-  for (const perm of getCodeGraphPermissions()) {
+  for (const perm of getGraphCallPermissions()) {
     if (!settings.permissions.allow.includes(perm)) {
       settings.permissions.allow.push(perm);
     }
@@ -455,8 +455,8 @@ function addPermissions(settings: Record<string, any>): boolean {
 
 /**
  * Write the front-load `UserPromptSubmit` hook into Claude `settings.json` —
- * a `command` hook that runs `codegraph prompt-hook`, which injects
- * codegraph_explore context for structural prompts so the agent reliably uses
+ * a `command` hook that runs `graphcall prompt-hook`, which injects
+ * graphcall_explore context for structural prompts so the agent reliably uses
  * the graph. Idempotent: if our command is already wired under UserPromptSubmit
  * the file is left byte-for-byte untouched and reported `unchanged`. Sibling
  * hooks (the user's own, or other events) are preserved. Opt-in — the installer
@@ -480,7 +480,7 @@ function addPromptHook(settings: Record<string, any>): boolean {
   if (!Array.isArray(settings.hooks.UserPromptSubmit)) settings.hooks.UserPromptSubmit = [];
 
   // Self-heal (#1466): a pre-fix install on Windows wrote the bare
-  // `codegraph prompt-hook`, which Git Bash resolves to nothing; a
+  // `graphcall prompt-hook`, which Git Bash resolves to nothing; a
   // settings.json carried across platforms can hold the other spelling too.
   // Rewrite an installer-written command to this platform's form in place.
   // Only the exact installer spellings migrate — an `npx …` or hand-edited
@@ -508,8 +508,8 @@ function addPromptHook(settings: Record<string, any>): boolean {
 }
 
 /**
- * Strip the marker-delimited CodeGraph block from CLAUDE.md if a prior
- * install wrote one. Codegraph no longer maintains an instructions file
+ * Strip the marker-delimited GraphCall block from CLAUDE.md if a prior
+ * install wrote one. Graphcall no longer maintains an instructions file
  * (issue #529) — the MCP server's `initialize` instructions are the
  * single source of truth — so both install (self-heal on upgrade) and
  * uninstall call this. `removeMarkedSection` returns `not-found`/`kept`
@@ -518,7 +518,7 @@ function addPromptHook(settings: Record<string, any>): boolean {
  */
 export function removeInstructionsEntry(loc: Location): WriteResult['files'][number] {
   const file = instructionsPath(loc);
-  const action = removeMarkedSection(file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+  const action = removeMarkedSection(file, GRAPHCALL_SECTION_START, GRAPHCALL_SECTION_END);
   return { path: file, action };
 }
 

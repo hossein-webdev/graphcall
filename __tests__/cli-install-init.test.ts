@@ -1,5 +1,5 @@
 /**
- * `codegraph install --init` and `codegraph init --yes` (#1578): the one-shot,
+ * `graphcall install --init` and `graphcall init --yes` (#1578): the one-shot,
  * non-interactive "wire agents + build this project's index" bootstrap a fresh
  * container / CI job needs.
  *
@@ -7,7 +7,7 @@
  * `runInit` flow, the flag plumbing, exit codes) is what's covered. Every run
  * uses `--target none`, so the installer touches no agent config on the
  * machine running the suite; the only side effect is the temp project's
- * `.codegraph/`.
+ * `.graphcall/`.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 interface RunResult {
   status: number;
@@ -25,15 +25,15 @@ interface RunResult {
 }
 
 /** Run the CLI with stdin closed — a prompt that blocks would hang / fail here. */
-function runCodegraph(args: string[], cwd: string): RunResult {
+function runGraphcall(args: string[], cwd: string): RunResult {
   try {
     const stdout = execFileSync(process.execPath, [BIN, ...args], {
       cwd,
       encoding: 'utf-8',
       env: {
         ...process.env,
-        CODEGRAPH_NO_DAEMON: '1',
-        CODEGRAPH_TELEMETRY: '0',
+        GRAPHCALL_NO_DAEMON: '1',
+        GRAPHCALL_TELEMETRY: '0',
         DO_NOT_TRACK: '1',
         NO_COLOR: '1',
       },
@@ -51,11 +51,11 @@ function runCodegraph(args: string[], cwd: string): RunResult {
   }
 }
 
-describe('codegraph install --init / init --yes (#1578)', () => {
+describe('graphcall install --init / init --yes (#1578)', () => {
   let tempDir: string;
 
   beforeEach(() => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-install-init-'));
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-install-init-'));
     fs.writeFileSync(
       path.join(tempDir, 'a.ts'),
       `export function greet(name: string) { return hello(name); }\n` +
@@ -68,18 +68,18 @@ describe('codegraph install --init / init --yes (#1578)', () => {
   });
 
   it('install --yes --target none --init builds the current project\'s index in one command', () => {
-    const r = runCodegraph(['install', '--yes', '--target', 'none', '--init'], tempDir);
+    const r = runGraphcall(['install', '--yes', '--target', 'none', '--init'], tempDir);
     expect(r.status, r.stdout + r.stderr).toBe(0);
     // The installer ran (and had nothing to wire) …
     expect(r.stdout).toContain('No agent targets selected');
     // … and the init ran afterwards, in cwd.
     expect(r.stdout).toContain(`Initialized in ${fs.realpathSync(tempDir)}`);
-    expect(fs.existsSync(path.join(tempDir, '.codegraph', 'codegraph.db'))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, '.graphcall', 'graphcall.db'))).toBe(true);
   });
 
   it('install --init on an already-initialized project reports that and still exits 0', () => {
-    expect(runCodegraph(['init', '--yes'], tempDir).status).toBe(0);
-    const r = runCodegraph(['install', '--yes', '--target', 'none', '--init'], tempDir);
+    expect(runGraphcall(['init', '--yes'], tempDir).status).toBe(0);
+    const r = runGraphcall(['install', '--yes', '--target', 'none', '--init'], tempDir);
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain('Already initialized');
   });
@@ -88,40 +88,40 @@ describe('codegraph install --init / init --yes (#1578)', () => {
     // `/` (or the drive root on Windows) is the canonical unsafe root: the
     // refusal fires before anything is created, so nothing is written there.
     const root = path.parse(process.cwd()).root;
-    const r = runCodegraph(['install', '--yes', '--target', 'none', '--init'], root);
+    const r = runGraphcall(['install', '--yes', '--target', 'none', '--init'], root);
     expect(r.status).toBe(1);
     expect(r.stdout).toContain('Refusing to initialize');
-    expect(fs.existsSync(path.join(root, '.codegraph'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '.graphcall'))).toBe(false);
   });
 
   it('init --yes runs non-interactively with stdin closed and builds the index', () => {
-    const r = runCodegraph(['init', '--yes'], tempDir);
+    const r = runGraphcall(['init', '--yes'], tempDir);
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain('Initialized in');
-    expect(fs.existsSync(path.join(tempDir, '.codegraph', 'codegraph.db'))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, '.graphcall', 'graphcall.db'))).toBe(true);
   });
 
   it('documents the new flags in --help', () => {
-    expect(runCodegraph(['init', '--help'], tempDir).stdout).toMatch(/-y, --yes\b/);
-    expect(runCodegraph(['install', '--help'], tempDir).stdout).toMatch(/-i, --init\b/);
+    expect(runGraphcall(['init', '--help'], tempDir).stdout).toMatch(/-y, --yes\b/);
+    expect(runGraphcall(['install', '--help'], tempDir).stdout).toMatch(/-i, --init\b/);
   });
 });
 
 /**
  * A first index that stops partway (killed, out of memory, an error while
- * resolving) leaves `.codegraph/` behind, so a second `init` used to answer
+ * resolving) leaves `.graphcall/` behind, so a second `init` used to answer
  * "Already initialized" and point at `sync`, as if the setup worked (#3228).
  * It now says how the last run ended, with the words `status` uses, and tells
  * an interrupted run from one another process is running right now.
  */
-describe('codegraph init on an index whose last run did not finish (#3228)', () => {
+describe('graphcall init on an index whose last run did not finish (#3228)', () => {
   let tempDir: string;
-  const USUAL_HINT = 'Use "codegraph index" to re-index or "codegraph sync" to update';
+  const USUAL_HINT = 'Use "graphcall index" to re-index or "graphcall sync" to update';
 
   beforeEach(() => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-init-unfinished-'));
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-init-unfinished-'));
     fs.writeFileSync(path.join(tempDir, 'a.ts'), 'export function a() { return b(); }\nexport function b() { return 1; }\n');
-    expect(runCodegraph(['init', '--yes'], tempDir).status).toBe(0);
+    expect(runGraphcall(['init', '--yes'], tempDir).status).toBe(0);
   });
 
   afterEach(() => {
@@ -132,7 +132,7 @@ describe('codegraph init on an index whose last run did not finish (#3228)', () 
   function setIndexState(state: string): void {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(path.join(tempDir, '.codegraph', 'codegraph.db'));
+    const db = new DatabaseSync(path.join(tempDir, '.graphcall', 'graphcall.db'));
     try {
       db.prepare(
         "INSERT INTO project_metadata (key, value, updated_at) VALUES ('index_state', ?, 0) " +
@@ -150,18 +150,18 @@ describe('codegraph init on an index whose last run did not finish (#3228)', () 
   ])('says an index left %s is incomplete, and how to rebuild it', (state, words) => {
     setIndexState(state);
     for (const args of [['init', '--yes'], ['install', '--yes', '--target', 'none', '--init']]) {
-      const r = runCodegraph(args, tempDir);
+      const r = runGraphcall(args, tempDir);
       expect(r.status, r.stdout + r.stderr).toBe(0);
       expect(r.stdout).toContain('its index is incomplete');
       expect(r.stdout).toContain(words);
-      expect(r.stdout).toContain('Re-run "codegraph index"');
+      expect(r.stdout).toContain('Re-run "graphcall index"');
       expect(r.stdout).not.toContain('Already initialized');
       expect(r.stdout).not.toContain(USUAL_HINT);
     }
   });
 
   it('keeps the usual answer for a complete index', () => {
-    const r = runCodegraph(['init', '--yes'], tempDir);
+    const r = runGraphcall(['init', '--yes'], tempDir);
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain('Already initialized');
     expect(r.stdout).toContain(USUAL_HINT);
@@ -169,20 +169,20 @@ describe('codegraph init on an index whose last run did not finish (#3228)', () 
   });
 
   it('tells a rebuild running in another process from a run that died', () => {
-    // What `codegraph index` holds while it rebuilds: its `indexing` marker and
+    // What `graphcall index` holds while it rebuilds: its `indexing` marker and
     // the rebuild lock, here naming this (live) test process.
     setIndexState('indexing');
     const lock = JSON.stringify({ pid: process.pid, mode: 'rebuild', startedAt: Date.now(), ready: false });
-    fs.writeFileSync(path.join(tempDir, '.codegraph', 'rebuild.pid'), lock);
-    const r = runCodegraph(['init', '--yes'], tempDir);
+    fs.writeFileSync(path.join(tempDir, '.graphcall', 'rebuild.pid'), lock);
+    const r = runGraphcall(['init', '--yes'], tempDir);
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toContain('Already initialized');
-    expect(r.stdout).toContain('An index rebuild ("codegraph index") is running in another process');
+    expect(r.stdout).toContain('An index rebuild ("graphcall index") is running in another process');
     expect(r.stdout).not.toContain('never finished');
 
     // The same lock left by a process that is gone is no rebuild.
-    fs.writeFileSync(path.join(tempDir, '.codegraph', 'rebuild.pid'), JSON.stringify({ pid: 2_147_483_000, mode: 'rebuild', startedAt: 0, ready: false }));
-    const dead = runCodegraph(['init', '--yes'], tempDir);
+    fs.writeFileSync(path.join(tempDir, '.graphcall', 'rebuild.pid'), JSON.stringify({ pid: 2_147_483_000, mode: 'rebuild', startedAt: 0, ready: false }));
+    const dead = runGraphcall(['init', '--yes'], tempDir);
     expect(dead.stdout).toContain('The last index run never finished');
   });
 });

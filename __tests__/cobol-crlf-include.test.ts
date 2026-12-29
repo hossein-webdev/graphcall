@@ -18,7 +18,7 @@ import { getKernel, resetKernelForTests } from '../src/extraction/kernel';
 import { cobolExtractor } from '../src/extraction/languages/cobol';
 
 const KERNEL_BUILT = fs.existsSync(
-  path.join(__dirname, '..', 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node'),
+  path.join(__dirname, '..', 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node'),
 );
 const FIXTURES = path.join(__dirname, 'fixtures', 'kernel-parity');
 const text = (...lines: string[]): string => [...lines, ''].join('\n');
@@ -114,14 +114,14 @@ describe.each([
 ])('COBOL with CRLF line endings, %s', (_label, kernel) => {
   let saved: string | undefined;
   beforeEach(() => {
-    saved = process.env.CODEGRAPH_KERNEL;
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    saved = process.env.GRAPHCALL_KERNEL;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
     resetKernelForTests();
   });
   afterEach(() => {
-    if (saved === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = saved;
+    if (saved === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = saved;
     resetKernelForTests();
   });
 

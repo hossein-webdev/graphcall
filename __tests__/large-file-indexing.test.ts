@@ -25,7 +25,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { LONGEST_NAME_RUN, MAX_SOURCE_FILE_SIZE_BYTES, withoutLongRuns } from '../src/file-limits';
 import { cExtractor, cppExtractor } from '../src/extraction/languages/c-cpp';
 import { cobolExtractor } from '../src/extraction/languages/cobol';
@@ -54,10 +54,10 @@ function fill(bytes: number, unit: (i: number) => string, head = '', tail = ''):
 
 describe('a large file indexes in the time its size asks for', () => {
   let dir: string;
-  let cg: CodeGraph | null = null;
+  let cg: GraphCall | null = null;
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-large-file-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-large-file-'));
   });
 
   afterEach(() => {
@@ -73,7 +73,7 @@ describe('a large file indexes in the time its size asks for', () => {
       fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, content);
     }
-    cg = await CodeGraph.init(dir);
+    cg = await GraphCall.init(dir);
     const started = Date.now();
     await cg.indexAll();
     return Date.now() - started;

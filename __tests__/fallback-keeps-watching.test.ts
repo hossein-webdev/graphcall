@@ -10,11 +10,11 @@ import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { WASM_RUNTIME_FLAGS } from '../src/extraction/wasm-runtime-flags';
 
 const PROXY = path.resolve(__dirname, '../dist/mcp/proxy.js');
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const REFUSE_DAEMON_SPAWNS = path.resolve(__dirname, 'fixtures/refuse-detached-spawns.cjs');
 const LOSE_THE_CLAIM = path.resolve(__dirname, 'fixtures/claim-writer-slot-first.cjs');
 
@@ -42,8 +42,8 @@ class Session {
     this.child = spawn(process.execPath, args, {
       env: {
         ...process.env,
-        CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', CODEGRAPH_NO_PROMPT_HOOK: '1',
-        CODEGRAPH_NO_WATCHDOG: '1', CODEGRAPH_PPID_POLL_MS: '0', CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS: '0',
+        GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', GRAPHCALL_NO_PROMPT_HOOK: '1',
+        GRAPHCALL_NO_WATCHDOG: '1', GRAPHCALL_PPID_POLL_MS: '0', GRAPHCALL_STARTUP_HANDSHAKE_TIMEOUT_MS: '0',
         ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -59,7 +59,7 @@ class Session {
   }
 
   /** Call a tool; resolves the answer's text. */
-  async ask(name = 'codegraph_status', args: object = {}): Promise<string> {
+  async ask(name = 'graphcall_status', args: object = {}): Promise<string> {
     const id = ++this.lastId;
     this.child.stdin!.write(line({ id, method: 'tools/call', params: { name, arguments: args } }));
     let answer: { result?: { content: Array<{ text: string }> } } | undefined;
@@ -119,18 +119,18 @@ function stubSession(engine = '', make = '', env: Record<string, string> = {}, c
         };
       },
     });
-  `], { CODEGRAPH_DAEMON_RETRY_MS: '100', CODEGRAPH_DAEMON_RETRY_MAX_MS: '100', ...env });
+  `], { GRAPHCALL_DAEMON_RETRY_MS: '100', GRAPHCALL_DAEMON_RETRY_MAX_MS: '100', ...env });
 }
 
 function writerSlotHeld(root: string): boolean {
-  return fs.existsSync(path.join(root, '.codegraph', 'writer.pid'));
+  return fs.existsSync(path.join(root, '.graphcall', 'writer.pid'));
 }
 
 async function makeProject(): Promise<string> {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-fallback-watch-')));
   dirs.push(root);
   fs.writeFileSync(path.join(root, 'a.ts'), 'export function first() { return 1; }\n');
-  (await CodeGraph.init(root, { index: true })).close();
+  (await GraphCall.init(root, { index: true })).close();
   return root;
 }
 
@@ -138,13 +138,13 @@ async function makeProject(): Promise<string> {
 function realSession(root: string, env: Record<string, string>, preload: string[] = []): Session {
   const preloads = [REFUSE_DAEMON_SPAWNS, ...preload].flatMap((file) => ['--require', file]);
   return new Session([...WASM_RUNTIME_FLAGS, ...preloads, BIN, 'serve', '--mcp', '--path', root], {
-    CODEGRAPH_WATCH_DEBOUNCE_MS: '200', ...env,
+    GRAPHCALL_WATCH_DEBOUNCE_MS: '200', ...env,
   });
 }
 
 /** A first retry soon, the next one 8 seconds after it has failed. */
-const EARLY_RETRY = { CODEGRAPH_DAEMON_RETRY_MS: '4000', CODEGRAPH_DAEMON_RETRY_MAX_MS: '600000' };
-const NO_RETRY = { CODEGRAPH_DAEMON_RETRY_MS: '0' };
+const EARLY_RETRY = { GRAPHCALL_DAEMON_RETRY_MS: '4000', GRAPHCALL_DAEMON_RETRY_MAX_MS: '600000' };
+const NO_RETRY = { GRAPHCALL_DAEMON_RETRY_MS: '0' };
 
 function addLaterFile(root: string): void {
   fs.writeFileSync(path.join(root, 'later.ts'), 'export function writtenLater() { return 4242; }\n');
@@ -154,7 +154,7 @@ function addLaterFile(root: string): void {
 async function editArrives(root: string, session: Session): Promise<void> {
   addLaterFile(root);
   const indexed = (): boolean => {
-    const cg = CodeGraph.openSync(root, { readOnly: true });
+    const cg = GraphCall.openSync(root, { readOnly: true });
     try { return cg.searchNodes('writtenLater').length > 0; } finally { cg.close(); }
   };
   await until(indexed, () => `the edit in the index (writer slot ${writerSlotHeld(root) ? 'held' : 'free'})\n${session.err}`, 25_000);
@@ -192,7 +192,7 @@ describe('a session serving in-process without a shared daemon', () => {
     const session = stubSession(`
       isSyncing: () => n === 1 && Date.now() - started < 3000,
       stop: async () => { while (n === 1 && Date.now() - started < 3000) await new Promise((r) => setTimeout(r, 25)); say('STOPPED ' + n); },
-    `, '', { CODEGRAPH_DAEMON_RETRY_MAX_MS: '60000' });
+    `, '', { GRAPHCALL_DAEMON_RETRY_MAX_MS: '60000' });
     await session.ask();
     await new Promise((resolve) => setTimeout(resolve, 500)); // the first retry has come due
     const asked = Date.now();
@@ -206,13 +206,13 @@ describe('a session serving in-process without a shared daemon', () => {
 
   it('retries the daemon between two syncs when one follows the other without end', async () => {
     // A file rewritten in a loop: 400 ms of sync, then the watcher's shortest debounce.
-    const session = stubSession(`isSyncing: () => (Date.now() - started) % 500 < 400,`, '', { CODEGRAPH_DAEMON_RETRY_MAX_MS: '60000' });
+    const session = stubSession(`isSyncing: () => (Date.now() - started) % 500 < 400,`, '', { GRAPHCALL_DAEMON_RETRY_MAX_MS: '60000' });
     await session.ask();
     await session.sees('DAEMON ASKED 2', 5_000);
   }, 30_000);
 
   it('waits no longer for a sync than the longest wait between retries', async () => {
-    const session = stubSession('isSyncing: () => true,', '', { CODEGRAPH_DAEMON_RETRY_MAX_MS: '1000' });
+    const session = stubSession('isSyncing: () => true,', '', { GRAPHCALL_DAEMON_RETRY_MAX_MS: '1000' });
     await session.ask();
     await session.sees('DAEMON ASKED 2', 8_000);
   }, 30_000);
@@ -235,7 +235,7 @@ describe('a session serving in-process without a shared daemon', () => {
   it('answers, reading only, when another session claims the project first', async () => {
     const root = await makeProject();
     const session = realSession(root, NO_RETRY, [LOSE_THE_CLAIM]);
-    expect(await session.ask('codegraph_explore', { query: 'first' }), session.err).toContain('return 1');
+    expect(await session.ask('graphcall_explore', { query: 'first' }), session.err).toContain('return 1');
     expect(session.err).toContain('Serving reads in-process without auto-sync');
     expect(session.out).not.toContain('"error"');
   }, 60_000);
@@ -243,7 +243,7 @@ describe('a session serving in-process without a shared daemon', () => {
 
 describe('a session serving read-only next to the process that keeps the index up to date', () => {
   const READ_ONLY = 'Serving reads in-process without auto-sync';
-  const later = (session: Session): Promise<string> => session.ask('codegraph_explore', { query: 'writtenLater' });
+  const later = (session: Session): Promise<string> => session.ask('graphcall_explore', { query: 'writtenLater' });
 
   it('takes its place once it has left', async () => {
     const root = await makeProject();

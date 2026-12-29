@@ -23,7 +23,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import type { Node } from '../src/types';
 
 const roots: string[] = [];
@@ -31,17 +31,17 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-async function indexed(files: Record<string, string>): Promise<CodeGraph> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-cpp-listed-'));
+async function indexed(files: Record<string, string>): Promise<GraphCall> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-cpp-listed-'));
   roots.push(root);
   for (const [rel, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), content);
   }
-  return CodeGraph.init(root, { index: true });
+  return GraphCall.init(root, { index: true });
 }
 
-function callable(cg: CodeGraph, qualifiedName: string): Node {
+function callable(cg: GraphCall, qualifiedName: string): Node {
   const node = [...cg.getNodesByKind('method'), ...cg.getNodesByKind('function')].find((n) => n.qualifiedName === qualifiedName);
   if (!node) throw new Error(`no function or method ${qualifiedName}`);
   return node;
@@ -53,7 +53,7 @@ function callable(cg: CodeGraph, qualifiedName: string): Node {
  * method by elimination, so the confidence shows how the edge was made: 0.9
  * is the declared type's.
  */
-function calls(cg: CodeGraph, caller: string): string[] {
+function calls(cg: GraphCall, caller: string): string[] {
   return cg
     .getCallees(callable(cg, caller).id)
     .filter((r) => r.edge.kind === 'calls')

@@ -1,5 +1,5 @@
 /**
- * `mcpServers.codegraph` in an agent's JSON config, for the targets whose file
+ * `mcpServers.graphcall` in an agent's JSON config, for the targets whose file
  * has that shape.
  *
  * The file is edited in place with `jsonc-parser`, not rewritten: it keeps its
@@ -10,7 +10,7 @@
  * An entry already in the file is the user's. Agents write into it themselves:
  * a disabled switch, an `alwaysAllow` list, Pi's `exposure`. Users pin a
  * `command` or a `cwd` there. So a re-install or the `install --refresh` that
- * `codegraph upgrade` runs only fills in a key that is missing, and never
+ * `graphcall upgrade` runs only fills in a key that is missing, and never
  * changes one that is set.
  */
 
@@ -23,7 +23,7 @@ import { atomicWriteFileSync, backupUnparseableJson, ConfigNotEditableError, jso
 type FileResult = WriteResult['files'][number];
 type Edit = (text: string) => string;
 
-const SERVER_PATH = ['mcpServers', 'codegraph'];
+const SERVER_PATH = ['mcpServers', 'graphcall'];
 const noEdit: Edit = (text) => text;
 
 function isObject(value: unknown): value is Record<string, any> {
@@ -61,10 +61,10 @@ export function editJson(
 }
 
 /**
- * Whether `file` defines CodeGraph's server. Read-only and quiet: `detect()`
+ * Whether `file` defines GraphCall's server. Read-only and quiet: `detect()`
  * runs this for every agent on every install (#1870).
  */
-export function hasCodegraphServer(file: string, strict = false): boolean {
+export function hasGraphcallServer(file: string, strict = false): boolean {
   try {
     const text = fs.readFileSync(file, 'utf-8');
     return (strict ? isStrictObject(text) : parseConfig(text).valid) && containsServerPath(text, SERVER_PATH);
@@ -74,11 +74,11 @@ export function hasCodegraphServer(file: string, strict = false): boolean {
 }
 
 /**
- * Add CodeGraph's server to `file`, or the keys of `entry` an existing one is
+ * Add GraphCall's server to `file`, or the keys of `entry` an existing one is
  * missing. `alsoEdit` runs on the same text, for a target with more to write in
  * this file, so the file is written once and reported once.
  */
-export function upsertCodegraphServer(
+export function upsertGraphcallServer(
   file: string,
   entry: Record<string, unknown>,
   alsoEdit: Edit = noEdit,
@@ -90,14 +90,14 @@ export function upsertCodegraphServer(
   const servers: unknown = config.mcpServers;
   if (servers !== undefined && !isObject(servers)) {
     throw new Error(
-      `${file} sets mcpServers to something other than an object, so CodeGraph can't add its server. ` +
+      `${file} sets mcpServers to something other than an object, so GraphCall can't add its server. ` +
       'Nothing was changed: make mcpServers an object, then run this again.',
     );
   }
   if (!valid) backupUnparseableJson(file);
 
   let text = valid && before.trim() !== '' ? before : '{\n}\n';
-  text = fillServerDefaults(file, text, SERVER_PATH, servers?.codegraph, entry);
+  text = fillServerDefaults(file, text, SERVER_PATH, servers?.graphcall, entry);
   text = alsoEdit(text);
 
   if (text === before) return { path: file, action: 'unchanged' };
@@ -106,13 +106,13 @@ export function upsertCodegraphServer(
 }
 
 /**
- * Inverse of `upsertCodegraphServer`: take out CodeGraph's server, its
+ * Inverse of `upsertGraphcallServer`: take out GraphCall's server, its
  * `mcpServers` wrapper when that held nothing else, and whatever `alsoEdit`
  * takes out. A file with nothing left in it is deleted, so uninstall reverses a
  * from-scratch install. A symbolic link is the user's, so it is kept, with `{}`
  * written through it (#2721).
  */
-export function removeCodegraphServer(file: string, alsoEdit: Edit = noEdit): FileResult {
+export function removeGraphcallServer(file: string, alsoEdit: Edit = noEdit): FileResult {
   if (!fs.existsSync(file)) return { path: file, action: 'not-found' };
   const before = fs.readFileSync(file, 'utf-8');
   const { config, valid } = parseConfig(before);
@@ -121,7 +121,7 @@ export function removeCodegraphServer(file: string, alsoEdit: Edit = noEdit): Fi
   assertUniquePath(file, before, SERVER_PATH, true);
   let text = before;
   const servers: unknown = config.mcpServers;
-  if (isObject(servers) && Object.hasOwn(servers, 'codegraph')) {
+  if (isObject(servers) && Object.hasOwn(servers, 'graphcall')) {
     text = removeEmptyObject(removeInPlace(text, SERVER_PATH), ['mcpServers']);
   }
   text = alsoEdit(text);
@@ -133,7 +133,7 @@ export function removeCodegraphServer(file: string, alsoEdit: Edit = noEdit): Fi
 }
 
 /** The older JSON clients back up malformed configs or server lists before repairing them. */
-export function upsertStrictCodegraphServer(
+export function upsertStrictGraphcallServer(
   file: string,
   entry: Record<string, unknown>,
   knownDefaults: (current: Record<string, unknown>) => Record<string, unknown> = () => ({}),
@@ -144,19 +144,19 @@ export function upsertStrictCodegraphServer(
   let text = before ?? '{}\n';
   assertUniquePath(file, text, SERVER_PATH);
   const servers: unknown = data.mcpServers;
-  const current: unknown = isObject(servers) ? servers.codegraph : undefined;
+  const current: unknown = isObject(servers) ? servers.graphcall : undefined;
   const legacy = legacyFile && !sameConfigDestination(file, legacyFile) && readLegacyServer(legacyFile);
   if (legacy) {
     const remote = hasRemoteTransport(legacy);
     if (isObject(current) && Object.keys(current).length > 0) {
       if (hasRemoteTransport(current) !== remote) {
-        throw new ConfigNotEditableError(file, 'has incompatible transports in its old and current CodeGraph servers');
+        throw new ConfigNotEditableError(file, 'has incompatible transports in its old and current GraphCall servers');
       }
       for (const [key, value] of Object.entries(legacy)) {
         assertUniquePath(file, text, [...SERVER_PATH, key]);
         const present = Object.hasOwn(current, key);
         if (present ? !jsonDeepEqual(current[key], value) : remote) {
-          throw new ConfigNotEditableError(file, `has conflicting "${key}" settings in its old and current CodeGraph servers`);
+          throw new ConfigNotEditableError(file, `has conflicting "${key}" settings in its old and current GraphCall servers`);
         }
       }
     }
@@ -168,7 +168,7 @@ export function upsertStrictCodegraphServer(
   }
   if (servers !== undefined && !isObject(servers)) {
     mcpServersForWrite(data, file);
-    text = setInPlace(text, ['mcpServers'], { codegraph: entry });
+    text = setInPlace(text, ['mcpServers'], { graphcall: entry });
   } else {
     text = fillServerDefaults(file, text, SERVER_PATH, current, entry, isObject(current) ? knownDefaults(current) : {});
   }
@@ -182,9 +182,9 @@ function readLegacyServer(file: string): Record<string, unknown> | undefined {
   if (!bytes) return undefined;
   const text = bytes.toString('utf-8');
   assertUniquePath(file, text, SERVER_PATH);
-  const legacy: unknown = data.mcpServers?.codegraph;
+  const legacy: unknown = data.mcpServers?.graphcall;
   if (legacy === undefined) return undefined;
-  if (!isObject(legacy)) throw new ConfigNotEditableError(file, 'has an old CodeGraph server that is not an object');
+  if (!isObject(legacy)) throw new ConfigNotEditableError(file, 'has an old GraphCall server that is not an object');
   assertUniqueServerSettings(file, text, SERVER_PATH);
   return legacy;
 }
@@ -195,7 +195,7 @@ export function preflightStrictServerRemoval(file: string): void {
   if (bytes) assertUniquePath(file, bytes.toString('utf-8'), SERVER_PATH, true);
 }
 
-export function removeStrictCodegraphServer(file: string, deleteEmptyFile = false): FileResult {
+export function removeStrictGraphcallServer(file: string, deleteEmptyFile = false): FileResult {
   let before: string;
   try { before = fs.readFileSync(file, 'utf-8'); }
   catch { return { path: file, action: 'not-found' }; }

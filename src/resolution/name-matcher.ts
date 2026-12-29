@@ -49,11 +49,11 @@ import { nodesAroundLine, nodesNamed, nodesNamedIn, nodesAroundLineIn } from './
  * resolution all still run and resolve a ubiquitous name when the context names
  * its exact target. Real repos top out near ~40 same-named methods, so a normal
  * codebase never reaches this; only bulk-vendored code does. Tune via
- * `CODEGRAPH_AMBIGUOUS_NAME_CEILING`.
+ * `GRAPHCALL_AMBIGUOUS_NAME_CEILING`.
  */
 const DEFAULT_AMBIGUOUS_NAME_CEILING = 500;
 function resolveAmbiguousNameCeiling(): number {
-  const raw = process.env.CODEGRAPH_AMBIGUOUS_NAME_CEILING;
+  const raw = process.env.GRAPHCALL_AMBIGUOUS_NAME_CEILING;
   if (!raw) return DEFAULT_AMBIGUOUS_NAME_CEILING;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AMBIGUOUS_NAME_CEILING;
@@ -3845,7 +3845,7 @@ export function goTypePositionTargetReference(result: ResolvedRef, ref: Unresolv
 
 /**
  * `goTypePositionTargetReference`, answered by the native kernel's port where it has one
- * (codegraph-kernel/src/resolve/go_type_positions.rs; the gate form of kernel-route.ts). The
+ * (graphcall-kernel/src/resolve/go_type_positions.rs; the gate form of kernel-route.ts). The
  * gate is open for every reference: the reference's own first refusal reads the target's language,
  * which the gate form cannot see, and the seam calls it for Go references only.
  */
@@ -39225,14 +39225,14 @@ export function matchFuzzy(
 const ARKUI_ATTRIBUTE_DECORATORS = new Set(['Extend', 'Styles', 'AnimatableExtend', 'Builder']);
 
 /**
- * CODEGRAPH_RESOLVE_PROFILE=2 sub-stage attribution for matchReference's
+ * GRAPHCALL_RESOLVE_PROFILE=2 sub-stage attribution for matchReference's
  * strategy pipeline (`nm:<stage>|<refKind>|hit/miss`). Module-global because
  * the matcher is a free function; each thread (main + every pool worker) has
  * its own module instance, and dumpNameMatcherProfile is invoked from
  * ReferenceResolver.dumpResolveProfile so worker tables surface too.
  */
 const NM_PROFILE: Map<string, { n: number; ns: bigint }> | null =
-  process.env.CODEGRAPH_RESOLVE_PROFILE === '2' ? new Map() : null;
+  process.env.GRAPHCALL_RESOLVE_PROFILE === '2' ? new Map() : null;
 
 function nmTimedT<T>(stage: string, ref: UnresolvedRef, fn: () => T): T {
   if (!NM_PROFILE) return fn();

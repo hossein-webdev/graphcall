@@ -33,7 +33,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 const TYPES = `interface Prefs {
     fun method(): Int
@@ -46,31 +46,31 @@ interface Other {
 
 describe.each(['default', 'wasm'])('Kotlin aliases through a property (%s)', (backend) => {
   const roots: string[] = [];
-  const graphs: CodeGraph[] = [];
+  const graphs: GraphCall[] = [];
   let kernel: string | undefined;
 
   beforeAll(() => {
-    kernel = process.env.CODEGRAPH_KERNEL;
-    if (backend === 'wasm') process.env.CODEGRAPH_KERNEL = '0';
-    else delete process.env.CODEGRAPH_KERNEL;
+    kernel = process.env.GRAPHCALL_KERNEL;
+    if (backend === 'wasm') process.env.GRAPHCALL_KERNEL = '0';
+    else delete process.env.GRAPHCALL_KERNEL;
   });
 
   afterAll(() => {
     for (const cg of graphs) cg.close();
     for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
   });
 
   /** A project of `Types.kt` and the given files, indexed. Throws if indexing does. */
-  async function project(files: Record<string, string>): Promise<CodeGraph> {
+  async function project(files: Record<string, string>): Promise<GraphCall> {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-kotlin-alias-cycle-'));
     roots.push(root);
     for (const [rel, content] of Object.entries({ 'Types.kt': TYPES, ...files })) {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), content);
     }
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     graphs.push(cg);
     return cg;
   }
@@ -79,7 +79,7 @@ describe.each(['default', 'wasm'])('Kotlin aliases through a property (%s)', (ba
    * The methods that `name` calls, sorted: a function or a method, or, for
    * code outside any function, the property or the class it belongs to.
    */
-  function calls(cg: CodeGraph, name: string): string[] {
+  function calls(cg: GraphCall, name: string): string[] {
     const from = (['function', 'method', 'constant', 'field', 'variable', 'class'] as const)
       .flatMap((kind) => cg.getNodesByKind(kind))
       .find((n) => n.name === name);

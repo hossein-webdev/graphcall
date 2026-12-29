@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const SKIP = new Set(['.codegraph', 'node_modules', '.git']);
+const SKIP = new Set(['.graphcall', 'node_modules', '.git']);
 
 function rng(seed) {
   let x = seed >>> 0 || 1;
@@ -34,8 +34,8 @@ function rng(seed) {
 }
 
 export async function callProject(root, { perFunction = 5000, seed = 1 } = {}) {
-  Object.assign(process.env, { CODEGRAPH_KERNEL_RESOLVE: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1', CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1' });
-  const { CodeGraph } = require('../dist/index.js');
+  Object.assign(process.env, { GRAPHCALL_KERNEL_RESOLVE: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1', GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1' });
+  const { GraphCall } = require('../dist/index.js');
   const ir = require('../dist/resolution/import-resolver.js');
   const route = require('../dist/resolution/kernel-route.js');
   const { ambientModuleDeclarations } = require('../dist/resolution/ambient-modules.js');
@@ -46,10 +46,10 @@ export async function callProject(root, { perFunction = 5000, seed = 1 } = {}) {
   let cg;
   const errors = [];
   try {
-    cg = await CodeGraph.init(copy, { index: true });
+    cg = await GraphCall.init(copy, { index: true });
     const resolver = cg.resolver;
     const ctx = resolver.context;
-    process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+    process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
     route.resetKernelRouteCounts();
     const tryCall = (f) => {
       try {

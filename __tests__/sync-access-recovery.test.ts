@@ -3,12 +3,12 @@ import * as fs from 'fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
 
 const canDenyAccess = process.platform !== 'win32' && process.getuid?.() !== 0;
-type SyncResult = Awaited<ReturnType<CodeGraph['sync']>>;
+type SyncResult = Awaited<ReturnType<GraphCall['sync']>>;
 
 function deniedPaths(result: SyncResult): string[] {
   return result.permissionDeniedPaths ?? [];
@@ -16,7 +16,7 @@ function deniedPaths(result: SyncResult): string[] {
 
 describe('sync with incomplete filesystem access', () => {
   let root: string;
-  let graph: CodeGraph | undefined;
+  let graph: GraphCall | undefined;
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-access-sync-')));
@@ -35,14 +35,14 @@ describe('sync with incomplete filesystem access', () => {
     fs.writeFileSync(fullPath, source);
   }
 
-  async function index(): Promise<CodeGraph> {
-    const indexed = CodeGraph.initSync(root);
+  async function index(): Promise<GraphCall> {
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     return indexed;
   }
 
-  function definitionState(indexed: CodeGraph, file: string) {
+  function definitionState(indexed: GraphCall, file: string) {
     const symbol = indexed.getNodesInFile(file).find((node) => node.kind === 'function' && node.name === 'readValue');
     return {
       file: indexed.getFile(file)?.path,
@@ -140,7 +140,7 @@ describe('sync with incomplete filesystem access', () => {
       fs.chmodSync(dir, 0o755);
     }
 
-    indexed = CodeGraph.openSync(root);
+    indexed = GraphCall.openSync(root);
     graph = indexed;
     await indexed.sync(paths ? { paths: [caller] } : {});
     expect(callTargets()).toEqual(['zz.ts']);
@@ -206,7 +206,7 @@ describe('sync with incomplete filesystem access', () => {
   }
 
   it('reports a root listing denial and reconciles deletions, replacements and override changes', async () => {
-    write('codegraph.json', JSON.stringify({ extensions: { '.custom': 'typescript' } }));
+    write('graphcall.json', JSON.stringify({ extensions: { '.custom': 'typescript' } }));
     write('sub/keep.ts', 'export const keep = 1;');
     write('sub/drop.custom', 'export const drop = 1;');
     write('sub/replaced.ts', 'export const replaced = 1;');
@@ -217,7 +217,7 @@ describe('sync with incomplete filesystem access', () => {
       expect(indexed.getFile(file)).toBeTruthy();
     }
 
-    write('codegraph.json', '{}');
+    write('graphcall.json', '{}');
     fs.unlinkSync(path.join(root, 'sub/replaced.ts'));
     fs.mkdirSync(path.join(root, 'sub/replaced.ts'));
     fs.unlinkSync(path.join(root, 'sub/gone.ts'));
@@ -249,7 +249,7 @@ describe('sync with incomplete filesystem access', () => {
   });
 
   it('reports new-only directory denials once across ordinary and forced discovery', async () => {
-    write('codegraph.json', JSON.stringify({ include: ['visible/**', 'ignored/**', 'excluded/**'], exclude: ['excluded/'] }));
+    write('graphcall.json', JSON.stringify({ include: ['visible/**', 'ignored/**', 'excluded/**'], exclude: ['excluded/'] }));
     write('.gitignore', 'ignored/\n');
     const indexed = await index();
 
@@ -270,7 +270,7 @@ describe('sync with incomplete filesystem access', () => {
 
   it('uses the current force-include and exclusion rules under a denied ignored directory', async () => {
     const config = (include: string[], exclude: string[] = []) =>
-      write('codegraph.json', JSON.stringify({ include, exclude }));
+      write('graphcall.json', JSON.stringify({ include, exclude }));
     write('.gitignore', 'ignored/\n');
     config(['ignored/**']);
     for (const file of ['keep.ts', 'excluded.ts', 'no-longer-included.ts', 'deleted.ts']) {
@@ -302,7 +302,7 @@ describe('sync with incomplete filesystem access', () => {
       const rules = 'ignored.ts\nforced.ts\nkept.ts\n!kept.ts\n!outer.ts\nnested/\n';
       write(ignoreFile, rules);
       write('lib/.gitignore', 'core/outer.ts\n');
-      write('codegraph.json', JSON.stringify({ include: [prefix + 'forced.ts'] }));
+      write('graphcall.json', JSON.stringify({ include: [prefix + 'forced.ts'] }));
       fs.unlinkSync(path.join(root, prefix + 'removed.ts'));
       // The ordinary walk cannot list lib. Deny the include walk's direct
       // listing too, so a forced path must use its own eligibility evidence.
@@ -386,7 +386,7 @@ describe('sync with incomplete filesystem access', () => {
       expect(indexed.getFile(file)).toBeTruthy();
     }
 
-    write('codegraph.json', JSON.stringify({ exclude: ['excluded.ts'] }));
+    write('graphcall.json', JSON.stringify({ exclude: ['excluded.ts'] }));
     write('new.ts', 'export const newSource = 1;');
     for (const file of ['removed.ts', 'replaced.ts', 'untouched.ts']) fs.unlinkSync(path.join(root, file));
     fs.mkdirSync(path.join(root, 'replaced.ts'));
@@ -416,7 +416,7 @@ describe('sync with incomplete filesystem access', () => {
     fs.symlinkSync(path.join(root, 'targets/target.txt'), path.join(root, 'folder-link.ts'));
     fs.symlinkSync(path.join(root, 'targets/dir'), path.join(root, 'file-link.ts'));
     // Avoid the directory walk's realpath visit guard choosing the target alias.
-    write('codegraph.json', JSON.stringify({ exclude: ['targets/'] }));
+    write('graphcall.json', JSON.stringify({ exclude: ['targets/'] }));
     const indexed = await index();
     expect(indexed.getFile('muted.ts')).toBeTruthy();
     expect(indexed.getFile('folder-link.ts')).toBeTruthy();
@@ -455,7 +455,7 @@ describe('sync with incomplete filesystem access', () => {
     write(marker, '{{ content_for_layout }}');
     write(template, source);
     write(section, source);
-    write('codegraph.json', JSON.stringify({ exclude: ['layout/', section] }));
+    write('graphcall.json', JSON.stringify({ exclude: ['layout/', section] }));
     const indexed = await index();
     expect(indexed.getFile(template)?.language).toBe('liquid');
     expect(indexed.getFile(section)).toBeFalsy();
@@ -482,7 +482,7 @@ describe('sync with incomplete filesystem access', () => {
     const dir = path.join(root, 'hidden');
     fs.chmodSync(dir, 0o111);
     try {
-      const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+      const bin = path.resolve(__dirname, '../dist/bin/graphcall.js');
       const sync = (...args: string[]) => spawnSync(process.execPath, [bin, 'sync', root, ...args], {
         encoding: 'utf8',
         windowsHide: true,

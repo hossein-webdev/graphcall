@@ -1,5 +1,5 @@
 // The head-reading branches of declaredSupertypes (src/resolution/name-matcher.ts) held to their
-// port in the native kernel (codegraph-kernel/src/resolve/head_supertypes.rs), question for
+// port in the native kernel (graphcall-kernel/src/resolve/head_supertypes.rs), question for
 // question: the names a class's own head gives for the eleven head languages (Pascal, Ruby, PHP,
 // the TypeScript family, Python, Java, C# and Kotlin). Dart, Swift, Objective-C and Scala are
 // answered by name in the port and are not asked of the reference.

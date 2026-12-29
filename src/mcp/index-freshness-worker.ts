@@ -8,7 +8,7 @@ if (parentPort) {
   const port = parentPort;
   let counts: PendingChangeCounts | null = null;
   try {
-    const CodeGraph = (require('../index') as typeof import('../index')).default;
+    const GraphCall = (require('../index') as typeof import('../index')).default;
     // Loaded: from here on the owner may terminate this worker. Ending it while
     // it loads those modules can crash the process on Windows (worker-teardown.ts).
     port.postMessage({ type: 'loaded' });
@@ -16,7 +16,7 @@ if (parentPort) {
     if (!rebuildBlocksFreshness(root)) {
       // A rebuild can start after the lease check. Leave SQLite and the index
       // directory alone even in that window.
-      const cg = CodeGraph.openSync(root, { readOnly: true, deferIndexRecovery: true, repairGitignore: false });
+      const cg = GraphCall.openSync(root, { readOnly: true, deferIndexRecovery: true, repairGitignore: false });
       try {
         const changes = cg.getChangedFiles();
         counts = {

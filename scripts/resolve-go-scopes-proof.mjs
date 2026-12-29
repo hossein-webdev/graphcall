@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // name-matcher.ts's Go scope functions (blankGoCode, the scope index, goScopesOf, goLocalDecl,
 // goRedeclared, and the text part of goRefQualification) held to their port in the native kernel
-// (codegraph-kernel/src/resolve/go_scopes.rs) on real Go projects and on random texts, and timed as a
+// (graphcall-kernel/src/resolve/go_scopes.rs) on real Go projects and on random texts, and timed as a
 // file grows (docs/design/kernel-resolution.md, "Go's scopes and qualification").
 //
 //   node scripts/resolve-go-scopes-proof.mjs projects [--out <file.json>] <project…>
@@ -33,7 +33,7 @@
 //       With --smoke: the two smaller sizes of each shape, compared with the reference, and no timing.
 //
 // Options: --dist <dist> (default ./dist; the kernel's loader is read from there). The reference is
-// src/resolution/name-matcher.ts, or the file CODEGRAPH_GO_SCOPE_REFERENCE names. Exits 1 on any
+// src/resolution/name-matcher.ts, or the file GRAPHCALL_GO_SCOPE_REFERENCE names. Exits 1 on any
 // difference or error.
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
@@ -79,7 +79,7 @@ for (let i = 0; i < args.length; i++) {
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
-const REFERENCE_SOURCE = process.env.CODEGRAPH_GO_SCOPE_REFERENCE ?? join(repo, 'src', 'resolution', 'name-matcher.ts');
+const REFERENCE_SOURCE = process.env.GRAPHCALL_GO_SCOPE_REFERENCE ?? join(repo, 'src', 'resolution', 'name-matcher.ts');
 const R = referenceFromSource(readFileSync(REFERENCE_SOURCE, 'utf8'), ts);
 const loader = join(dist, 'extraction', 'kernel', 'loader.js');
 if (!existsSync(loader)) {

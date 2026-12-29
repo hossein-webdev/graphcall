@@ -10,14 +10,14 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { describeSynthesizedHop } from '../src/graph/synthesized-hop';
 import { hasSynthesisPattern } from '../src/resolution/callback-synthesizer';
 import { CPP_TEMPLATE_ARGUMENT_CAP, CPP_TEMPLATE_SITE_CAP, cppNamespaceBlocks } from '../src/resolution/cpp-template-instantiations';
 import type { Edge } from '../src/types';
 
 const roots: string[] = [];
-const open: CodeGraph[] = [];
+const open: GraphCall[] = [];
 afterEach(() => {
   for (const cg of open.splice(0)) cg.close();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
@@ -26,7 +26,7 @@ afterEach(() => {
 const lines = (...l: string[]): string => [...l, ''].join('\n');
 
 function project(files: Record<string, string>): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-cpp-template-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-cpp-template-'));
   roots.push(root);
   write(root, files);
   return root;
@@ -39,13 +39,13 @@ function write(root: string, files: Record<string, string>): void {
   }
 }
 
-async function opened(root: string): Promise<CodeGraph> {
-  const cg = await CodeGraph.init(root, { index: true });
+async function opened(root: string): Promise<GraphCall> {
+  const cg = await GraphCall.init(root, { index: true });
   open.push(cg);
   return cg;
 }
 
-const indexed = (files: Record<string, string>): Promise<CodeGraph> => opened(project(files));
+const indexed = (files: Record<string, string>): Promise<GraphCall> => opened(project(files));
 
 interface Row {
   source: string;
@@ -61,7 +61,7 @@ interface Row {
 }
 
 /** Every edge the pass made, as text, in insertion order. */
-function templateEdges(cg: CodeGraph): Row[] {
+function templateEdges(cg: GraphCall): Row[] {
   const db = (cg as unknown as { db: { db: { prepare(sql: string): { all(): Row[] } } } }).db.db;
   return db.prepare(
     `SELECT s.qualified_name source, t.qualified_name target, t.kind targetKind, e.kind kind, e.line line, e.provenance provenance,
@@ -73,7 +73,7 @@ function templateEdges(cg: CodeGraph): Row[] {
 }
 
 /** The targets the pass linked from `source`, sorted. */
-function reached(cg: CodeGraph, source: string): string[] {
+function reached(cg: GraphCall, source: string): string[] {
   return templateEdges(cg).filter((e) => e.source === source).map((e) => e.target).sort();
 }
 
@@ -111,7 +111,7 @@ const MIXIN = lines(
 const PUT_PLAIN = 'PlainTxn::Put';
 
 describe('the forms of a written instantiation', () => {
-  const uses = async (use: string): Promise<CodeGraph> => indexed({
+  const uses = async (use: string): Promise<GraphCall> => indexed({
     'txn.h': TXN,
     'mixin.h': MIXIN,
     'use.cc': lines('#include "mixin.h"', use),
@@ -417,7 +417,7 @@ describe('a call on a value of the parameter\'s type', () => {
 });
 
 describe('a deduced argument', () => {
-  const deduced = (use: string): Promise<CodeGraph> => indexed({
+  const deduced = (use: string): Promise<GraphCall> => indexed({
     'txn.h': TXN,
     'run.cc': lines(
       '#include "txn.h"',
@@ -1240,7 +1240,7 @@ describe('a namespace head', () => {
 });
 
 /** The template edges as text, for comparing two graphs. */
-const asText = (cg: CodeGraph): string[] => templateEdges(cg).map((e) => JSON.stringify(e)).sort();
+const asText = (cg: GraphCall): string[] => templateEdges(cg).map((e) => JSON.stringify(e)).sort();
 
 describe('sync matches a fresh index', () => {
   const BASE = {
@@ -1331,17 +1331,17 @@ describe('determinism', () => {
   };
 
   it('gives the same edges, in the same order, with the resolver pool and without', async () => {
-    const before = process.env.CODEGRAPH_PARALLEL_RESOLVE_MIN;
+    const before = process.env.GRAPHCALL_PARALLEL_RESOLVE_MIN;
     try {
-      process.env.CODEGRAPH_PARALLEL_RESOLVE_MIN = '999999999';
+      process.env.GRAPHCALL_PARALLEL_RESOLVE_MIN = '999999999';
       const sequential = (await indexed(FILES));
-      process.env.CODEGRAPH_PARALLEL_RESOLVE_MIN = '0';
+      process.env.GRAPHCALL_PARALLEL_RESOLVE_MIN = '0';
       const pooled = (await indexed(FILES));
       expect(templateEdges(pooled)).toEqual(templateEdges(sequential));
       expect(templateEdges(sequential).length).toBeGreaterThan(0);
     } finally {
-      if (before === undefined) delete process.env.CODEGRAPH_PARALLEL_RESOLVE_MIN;
-      else process.env.CODEGRAPH_PARALLEL_RESOLVE_MIN = before;
+      if (before === undefined) delete process.env.GRAPHCALL_PARALLEL_RESOLVE_MIN;
+      else process.env.GRAPHCALL_PARALLEL_RESOLVE_MIN = before;
     }
   });
 
@@ -1368,7 +1368,7 @@ describe('how a hop reads', () => {
     });
     const { ToolHandler } = await import('../src/mcp/tools');
     const handler = new ToolHandler(cg);
-    const result = await handler.execute('codegraph_explore', { query: 'Start Mixin::Add PlainTxn::Put' });
+    const result = await handler.execute('graphcall_explore', { query: 'Start Mixin::Add PlainTxn::Put' });
     const text = result.content.map((c) => ('text' in c ? c.text : '')).join('\n');
     expect(text).toContain('template argument `PlainTxn` for `Txn`');
     expect(text).toContain('use.cc:2');

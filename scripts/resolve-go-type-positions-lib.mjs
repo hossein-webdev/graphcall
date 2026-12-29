@@ -1,5 +1,5 @@
 // goTypePositionTarget (name-matcher.ts) held to its port in the native kernel
-// (codegraph-kernel/src/resolve/go_type_positions.rs), the gate form of the route (routedGate).
+// (graphcall-kernel/src/resolve/go_type_positions.rs), the gate form of the route (routedGate).
 //
 // Shared by __tests__/kernel-resolve-go-type-positions.test.ts and any proof script. The reference is
 // the compiled name-matcher module of the build (dist/resolution/name-matcher.js): its exported

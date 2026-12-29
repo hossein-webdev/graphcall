@@ -79,7 +79,7 @@ function realTexts(root) {
   const lines = [];
   const walk = (dir, rel) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (['.git', 'node_modules', '.codegraph'].includes(e.name)) continue;
+      if (['.git', 'node_modules', '.graphcall'].includes(e.name)) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
       else {

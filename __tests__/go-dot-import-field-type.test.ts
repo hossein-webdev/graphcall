@@ -27,7 +27,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 /**
  * The module the tests index. `aaa` declares a namesake of every type and
@@ -226,27 +226,27 @@ func Attached(v any) {
 
 describe.each(['default', 'wasm'])('Go types written bare are read in the packages the file dot-imports too (%s)', (backend) => {
   let root = '';
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
   let kernel: string | undefined;
 
   beforeAll(async () => {
-    kernel = process.env.CODEGRAPH_KERNEL;
-    if (backend === 'wasm') process.env.CODEGRAPH_KERNEL = '0';
-    else delete process.env.CODEGRAPH_KERNEL;
+    kernel = process.env.GRAPHCALL_KERNEL;
+    if (backend === 'wasm') process.env.GRAPHCALL_KERNEL = '0';
+    else delete process.env.GRAPHCALL_KERNEL;
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-go-dot-import-'));
     for (const [rel, content] of Object.entries(FILES)) {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       // One file with a Windows checkout's line endings.
       fs.writeFileSync(path.join(root, rel), rel === 'own/own.go' ? content.replace(/\n/g, '\r\n') : content);
     }
-    cg = await CodeGraph.init(root, { index: true });
+    cg = await GraphCall.init(root, { index: true });
   }, 60_000);
 
   afterAll(() => {
     cg?.close();
     if (root) fs.rmSync(root, { recursive: true, force: true });
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
   });
 
   /** The node `qualifiedName` in `file`. */

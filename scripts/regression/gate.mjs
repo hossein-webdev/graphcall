@@ -25,7 +25,7 @@
 //            given with --against by more than a third.
 //   GROWTH   a generated file four times the size takes about four times as long. A pass that
 //            takes sixteen times as long has work in it that grows with the square of the file.
-//   ANSWERS  codegraph_explore still shows every definition it showed for each kept question,
+//   ANSWERS  graphcall_explore still shows every definition it showed for each kept question,
 //            answers none of them "No relevant code found", and no answer is much longer.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -52,7 +52,7 @@ const repo = resolve(here, '..', '..');
 const expectedPath = join(here, 'expected.json');
 const expected = existsSync(expectedPath) ? JSON.parse(readFileSync(expectedPath, 'utf8')) : { projects: {}, growth: {} };
 // Node's notice that node:sqlite is experimental, once a process, is not a result.
-const env = { ...process.env, CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', NODE_NO_WARNINGS: '1' };
+const env = { ...process.env, GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', NODE_NO_WARNINGS: '1' };
 Object.assign(process.env, env);
 const node = process.execPath;
 
@@ -180,7 +180,7 @@ function engineProject() {
 
 /** Each real file's project, fetched once and kept in a cache. Null when it cannot be had. */
 async function realFileProjects() {
-  const cache = process.env.CODEGRAPH_REGRESSION_CACHE ?? join(homedir(), '.cache', 'codegraph-regression');
+  const cache = process.env.GRAPHCALL_REGRESSION_CACHE ?? join(homedir(), '.cache', 'graphcall-regression');
   mkdirSync(cache, { recursive: true });
   const projects = [];
   for (const real of REAL_FILES) {
@@ -237,11 +237,11 @@ async function realFileProjects() {
 // ---------------------------------------------------------------------------------------------
 
 const INDEX = `
-const { CodeGraph } = require(require('node:path').join(process.argv[1], 'index.js'));
-(async () => { const cg = await CodeGraph.init(process.argv[2], { index: true }); cg.close(); })()
+const { GraphCall } = require(require('node:path').join(process.argv[1], 'index.js'));
+(async () => { const cg = await GraphCall.init(process.argv[2], { index: true }); cg.close(); })()
   .catch((error) => { console.error(error); process.exit(1); });
 `;
-const SKIPPED = /[\\/](?:\.codegraph|node_modules|\.git)(?:[\\/]|$)/;
+const SKIPPED = /[\\/](?:\.graphcall|node_modules|\.git)(?:[\\/]|$)/;
 
 /** A project that did not finish indexing in the time it is given. */
 class Stopped extends Error {}
@@ -283,14 +283,14 @@ function budgetFor(seconds, kept) {
 // ---------------------------------------------------------------------------------------------
 
 const require = createRequire(import.meta.url);
-const { CodeGraph } = require(join(dist, 'index.js'));
+const { GraphCall } = require(join(dist, 'index.js'));
 const { ToolHandler } = require(join(dist, 'mcp', 'tools.js'));
 /** The engine's own test of a word written like code (src/mcp/explore-one-symbol.ts). */
 const WRITTEN_AS_CODE = /[\p{Lu}\p{N}_$]|\.|::/u;
 
 /** Questions about a project, from the names its own index holds: two names, three in a sentence, eight. */
 function chooseQuestions(dir, sets) {
-  const db = new DatabaseSync(join(dir, '.codegraph', 'codegraph.db'), { readOnly: true });
+  const db = new DatabaseSync(join(dir, '.graphcall', 'graphcall.db'), { readOnly: true });
   const rows = db
     .prepare("SELECT name, file_path AS file, start_line AS line, end_line AS last FROM nodes WHERE kind NOT IN ('file','import','export','parameter') ORDER BY file_path, start_line, name")
     .all();
@@ -322,7 +322,7 @@ function chooseQuestions(dir, sets) {
 
 /** Ask each question; for each, which named definitions the answer shows and how long it is. */
 async function answersTo(dir, questions) {
-  const cg = CodeGraph.openSync(dir);
+  const cg = GraphCall.openSync(dir);
   const firstLine = (file, line) => {
     try {
       return (readFileSync(join(dir, file), 'utf8').split('\n')[line - 1] ?? '').trim();
@@ -334,7 +334,7 @@ async function answersTo(dir, questions) {
   try {
     for (const [kind, question] of Object.entries(questions)) {
       // A handler of its own for each: the engine leaves out what a session was already sent.
-      const result = await new ToolHandler(cg).execute('codegraph_explore', { query: question.query });
+      const result = await new ToolHandler(cg).execute('graphcall_explore', { query: question.query });
       const text = result?.content?.[0]?.text ?? '';
       answers[kind] = {
         ...question,

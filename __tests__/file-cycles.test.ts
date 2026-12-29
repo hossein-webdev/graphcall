@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { findFileCycles } from '../src/graph/file-cycles';
 
 const pairs = (...edges: string[]) =>
@@ -53,21 +53,21 @@ describe('findFileCycles', () => {
 
 describe('findCircularDependencies', () => {
   let dir: string;
-  let cg: CodeGraph | null = null;
+  let cg: GraphCall | null = null;
 
-  async function index(files: Record<string, string>): Promise<CodeGraph> {
+  async function index(files: Record<string, string>): Promise<GraphCall> {
     for (const [rel, content] of Object.entries(files)) {
       const abs = path.join(dir, rel);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, content);
     }
-    cg = CodeGraph.initSync(dir);
+    cg = GraphCall.initSync(dir);
     await cg.indexAll();
     return cg;
   }
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-file-cycles-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-file-cycles-'));
   });
   afterEach(() => {
     cg?.close();

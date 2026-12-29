@@ -1,18 +1,18 @@
 {
-  "name": "@colbymchenry/codegraph-ui",
+  "name": "graphcall-ui",
   "private": true,
   "version": "1.6.7",
   "type": "module",
-  "description": "The CodeGraph reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
+  "description": "The GraphCall reader as Svelte components: Symbol view, Flow strip and architecture Map behind one data adapter.",
   "keywords": [
-    "codegraph",
+    "graphcall",
     "svelte",
     "code-intelligence",
     "knowledge-graph"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/colbymchenry/codegraph.git",
+    "url": "git+https://github.com/hossein-webdev/graphcall.git",
     "directory": "ui"
   },
   "license": "MIT",

@@ -6,7 +6,7 @@
 //   node scripts/resolve-seam-gates-harness.mjs projects <fixture.json> [--crlf] [--dist <dist>]
 //     Each project of the fixture (`{"projects": [{"name", "files": {path: text}}]}`)
 //     is written to a temporary folder (with every line end `\r\n` under
-//     --crlf) and indexed with CODEGRAPH_KERNEL_RESOLVE=check: every call of a
+//     --crlf) and indexed with GRAPHCALL_KERNEL_RESOLVE=check: every call of a
 //     routed function runs both engines and is compared
 //     (src/resolution/kernel-route.ts). The override pass's filter is run by
 //     both engines too, call by call (below). Prints one JSON line: per
@@ -14,7 +14,7 @@
 //     kernel answered by, and the override calls.
 //
 //   node scripts/resolve-seam-gates-harness.mjs override <project…> [--dist <dist>] [--check]
-//     Each project is copied (without .codegraph, node_modules, .git) and
+//     Each project is copied (without .graphcall, node_modules, .git) and
 //     indexed (the route on, or in check mode with --check); every call of
 //     the override pass's filter (`overrideFilter(ctx)(base, methods)`) is
 //     answered by the reference and by the kernel's port of it on the same
@@ -41,15 +41,15 @@ for (let i = 0; i < args.length; i++) {
   else rest.push(args[i]);
 }
 // The route is opt-in: `override` without --check indexes with the route on (=1), not in check mode.
-process.env.CODEGRAPH_KERNEL_RESOLVE = mode === 'projects' || check ? 'check' : '1';
-process.env.CODEGRAPH_NO_DAEMON = '1';
-process.env.CODEGRAPH_TELEMETRY = '0';
+process.env.GRAPHCALL_KERNEL_RESOLVE = mode === 'projects' || check ? 'check' : '1';
+process.env.GRAPHCALL_NO_DAEMON = '1';
+process.env.GRAPHCALL_TELEMETRY = '0';
 process.env.DO_NOT_TRACK = '1';
-process.env.CODEGRAPH_NO_UPDATE_CHECK = '1';
-process.env.CODEGRAPH_NO_PARALLEL_RESOLVE = '1';
+process.env.GRAPHCALL_NO_UPDATE_CHECK = '1';
+process.env.GRAPHCALL_NO_PARALLEL_RESOLVE = '1';
 
 const require = createRequire(import.meta.url);
-const { CodeGraph } = require(join(dist, 'index.js'));
+const { GraphCall } = require(join(dist, 'index.js'));
 const route = require(join(dist, 'resolution', 'kernel-route.js'));
 const overrides = require(join(dist, 'resolution', 'override-parameters.js'));
 const { getKernel } = require(join(dist, 'extraction', 'kernel', 'loader.js'));
@@ -96,7 +96,7 @@ async function index(root) {
   const differences = [];
   const t0 = Date.now();
   try {
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     cg.close();
   } catch (e) {
     error = String(e?.stack ?? e);
@@ -120,7 +120,7 @@ function add(into, counts) {
 }
 
 const out = { projects: [], all: {}, branches: {}, override: { calls: 0, drops: 0, differences: 0, filters: 0 }, bad: false };
-const SKIP = new Set(['.codegraph', 'node_modules', '.git']);
+const SKIP = new Set(['.graphcall', 'node_modules', '.git']);
 const list = mode === 'projects' ? JSON.parse(readFileSync(rest[0], 'utf8')).projects : rest.map((p) => ({ name: basename(p), dir: resolve(p) }));
 for (const p of list) {
   const work = mkdtempSync(join(tmpdir(), 'cg-seam-gates-'));

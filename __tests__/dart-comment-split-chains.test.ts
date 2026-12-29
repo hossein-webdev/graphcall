@@ -26,7 +26,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import type { Node } from '../src/types';
 
 const FILES: Record<string, string> = {
@@ -91,7 +91,7 @@ int widen(Box box) {
 
 describe('Dart member chains split by a comment', () => {
   let root = '';
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
   let kernel: string | undefined;
 
   beforeEach(() => {
@@ -100,21 +100,21 @@ describe('Dart member chains split by a comment', () => {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
       fs.writeFileSync(path.join(root, rel), content);
     }
-    kernel = process.env.CODEGRAPH_KERNEL;
+    kernel = process.env.GRAPHCALL_KERNEL;
   });
 
   afterEach(() => {
     cg?.close();
     cg = undefined;
     fs.rmSync(root, { recursive: true, force: true });
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
   });
 
   it.each(['default', 'wasm'])('extract each part past the comment (%s)', async (backend) => {
-    if (backend === 'wasm') process.env.CODEGRAPH_KERNEL = '0';
-    else delete process.env.CODEGRAPH_KERNEL;
-    cg = await CodeGraph.init(root, { index: true });
+    if (backend === 'wasm') process.env.GRAPHCALL_KERNEL = '0';
+    else delete process.env.GRAPHCALL_KERNEL;
+    cg = await GraphCall.init(root, { index: true });
     const graph = cg;
     const node = (qualifiedName: string): Node => {
       const found = graph.getNodesInFile('test/scope_test.dart').find((n) => n.qualifiedName === qualifiedName);

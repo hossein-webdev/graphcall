@@ -66,8 +66,8 @@ const SWIFT_TYPE = new Set(['class', 'struct', 'enum', 'interface']);
 const totals = { projects: 0, calls: 0, differences: 0, perLanguage: Object.fromEntries(LANGS.map((l) => [l, { projects: 0, calls: 0, differences: 0 }])) };
 const rows = [];
 let shown = 0;
-const SKIP = new Set(['.codegraph', 'node_modules', '.git']);
-const ENV = { CODEGRAPH_KERNEL_RESOLVE: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1', CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1' };
+const SKIP = new Set(['.graphcall', 'node_modules', '.git']);
+const ENV = { GRAPHCALL_KERNEL_RESOLVE: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1', GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1' };
 
 function writeOut() {
   if (!out) return;
@@ -96,13 +96,13 @@ function report(project, variant, d) {
 async function modelOf(root) {
   const saved = Object.fromEntries(Object.keys(ENV).map((k) => [k, process.env[k]]));
   Object.assign(process.env, ENV);
-  const { CodeGraph } = require(join(dist, 'index.js'));
+  const { GraphCall } = require(join(dist, 'index.js'));
   const work = mkdtempSync(join(tmpdir(), 'cg-named-supertypes-'));
   const copy = join(work, basename(root));
   let cg = null;
   try {
     cpSync(root, copy, { recursive: true, filter: (src) => !SKIP.has(basename(src)) });
-    cg = await CodeGraph.init(copy, { index: true });
+    cg = await GraphCall.init(copy, { index: true });
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];

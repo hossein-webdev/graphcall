@@ -14,10 +14,10 @@ import { fileURLToPath } from 'node:url';
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const req = createRequire(join(dist, 'index.js'));
-process.env.CODEGRAPH_NO_PARALLEL_RESOLVE = '1';
-process.env.CODEGRAPH_NO_DAEMON = '1';
-process.env.CODEGRAPH_TELEMETRY = '0';
-const { CodeGraph } = req(join(dist, 'index.js'));
+process.env.GRAPHCALL_NO_PARALLEL_RESOLVE = '1';
+process.env.GRAPHCALL_NO_DAEMON = '1';
+process.env.GRAPHCALL_TELEMETRY = '0';
+const { GraphCall } = req(join(dist, 'index.js'));
 const { DatabaseConnection } = req(join(dist, 'db/index.js'));
 const { QueryBuilder } = req(join(dist, 'db/queries.js'));
 const { createResolver } = req(join(dist, 'resolution/index.js'));
@@ -170,9 +170,9 @@ async function project(files) {
     gateInputs.push([{ ...result }, { ...ref }]);
     return gate(result, ref, context);
   };
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
   try {
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     cg.close();
   } finally {
     ps.gatePascalCall = gate;
@@ -183,7 +183,7 @@ async function project(files) {
 }
 
 function resolver(root) {
-  const db = DatabaseConnection.open(join(root, '.codegraph', 'codegraph.db'));
+  const db = DatabaseConnection.open(join(root, '.graphcall', 'graphcall.db'));
   const r = createResolver(root, new QueryBuilder(db.getDb()));
   r.warmCaches();
   return { r, db };
@@ -193,7 +193,7 @@ function resolver(root) {
 function timeOnce(root, refs, gateInputs, engine) {
   const { r, db } = resolver(root);
   const ctx = r.getResolutionContext();
-  process.env.CODEGRAPH_KERNEL_RESOLVE = engine === 'port' ? 'on' : '0';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = engine === 'port' ? 'on' : '0';
   const t0 = performance.now();
   const per = {};
   for (const fn of FUNCTIONS) {

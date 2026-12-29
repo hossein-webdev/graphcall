@@ -1,13 +1,13 @@
 /**
- * A schema-less `codegraph.db` does not make a project initialized (#1895).
+ * A schema-less `graphcall.db` does not make a project initialized (#1895).
  *
- * `isInitialized()` used to accept any existing `.codegraph/codegraph.db`, so
+ * `isInitialized()` used to accept any existing `.graphcall/graphcall.db`, so
  * an empty or table-less file in an ANCESTOR directory (an interrupted `init`,
- * a stray `touch`, a never-populated `$HOME/.codegraph/`) captured the upward
+ * a stray `touch`, a never-populated `$HOME/.graphcall/`) captured the upward
  * resolution of every project beneath it: the CLI and the MCP server operated
  * on the broken file instead of the project's own index, or instead of the
  * "not initialized" guidance. An initialized project is now one whose db
- * carries the codegraph schema.
+ * carries the graphcall schema.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawnSync } from 'child_process';
@@ -15,16 +15,16 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { DatabaseSync } from 'node:sqlite';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { removeDatabaseFiles } from '../src/db';
-import { isInitialized, findNearestCodeGraphRoot, resolveServerRoot, planFrontload, hasSchemalessDb, hasForeignDbFile, getCodeGraphDir } from '../src/directory';
+import { isInitialized, findNearestGraphCallRoot, resolveServerRoot, planFrontload, hasSchemalessDb, hasForeignDbFile, getGraphCallDir } from '../src/directory';
 import { WASM_RUNTIME_FLAGS } from '../src/extraction/wasm-runtime-flags';
 import { ToolHandler } from '../src/mcp/tools';
 
 // A configurable `fs`, so a test can watch which files the probe opens.
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 function run(cwd: string, args: string[]) {
   const r = spawnSync(process.execPath, [...WASM_RUNTIME_FLAGS, BIN, ...args], {
@@ -35,21 +35,21 @@ function run(cwd: string, args: string[]) {
     windowsHide: true,
     env: {
       ...process.env,
-      CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_QUERY_POOL_SIZE: '0',
-      CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1', CODEGRAPH_NO_WATCHDOG: '1', NO_COLOR: '1',
-      CODEGRAPH_PARALLEL_RESOLVE_MIN: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1',
+      GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_QUERY_POOL_SIZE: '0',
+      GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1', GRAPHCALL_NO_WATCHDOG: '1', NO_COLOR: '1',
+      GRAPHCALL_PARALLEL_RESOLVE_MIN: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1',
     },
   });
   if (r.error) throw r.error;
-  if (r.signal) throw new Error(`CodeGraph exited with ${r.signal}\n${r.stdout ?? ''}${r.stderr ?? ''}`);
+  if (r.signal) throw new Error(`GraphCall exited with ${r.signal}\n${r.stdout ?? ''}${r.stderr ?? ''}`);
   return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
 }
 
-/** A `.codegraph/codegraph.db` that exists but is not a codegraph index. */
+/** A `.graphcall/graphcall.db` that exists but is not a graphcall index. */
 function plantBrokenDb(dir: string, kind: 'empty' | 'no-tables' | 'garbage'): string {
-  const cgDir = path.join(dir, '.codegraph');
+  const cgDir = path.join(dir, '.graphcall');
   fs.mkdirSync(cgDir, { recursive: true });
-  const dbPath = path.join(cgDir, 'codegraph.db');
+  const dbPath = path.join(cgDir, 'graphcall.db');
   if (kind === 'empty') {
     fs.writeFileSync(dbPath, '');
   } else if (kind === 'garbage') {
@@ -66,7 +66,7 @@ function plantBrokenDb(dir: string, kind: 'empty' | 'no-tables' | 'garbage'): st
 async function indexProject(dir: string): Promise<void> {
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'a.py'), 'def alpha(x):\n    return beta(x) + 1\n\ndef beta(x):\n    return x * 2\n');
-  const cg = CodeGraph.initSync(dir);
+  const cg = GraphCall.initSync(dir);
   try {
     await cg.indexAll();
   } finally {
@@ -74,7 +74,7 @@ async function indexProject(dir: string): Promise<void> {
   }
 }
 
-describe('a schema-less codegraph.db is not an initialized project (#1895)', () => {
+describe('a schema-less graphcall.db is not an initialized project (#1895)', () => {
   let tmp: string;
   let parent: string;
   let child: string;
@@ -89,10 +89,10 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it.each(['empty', 'no-tables', 'garbage'] as const)('isInitialized() rejects a %s codegraph.db', (kind) => {
+  it.each(['empty', 'no-tables', 'garbage'] as const)('isInitialized() rejects a %s graphcall.db', (kind) => {
     plantBrokenDb(parent, kind);
     expect(isInitialized(parent)).toBe(false);
-    expect(findNearestCodeGraphRoot(child)).toBeNull();
+    expect(findNearestGraphCallRoot(child)).toBeNull();
     expect(resolveServerRoot(child).root).toBeNull();
     expect(planFrontload(child, 'how does alpha call beta').exploreRoot).toBeNull();
   });
@@ -104,15 +104,15 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
     // non-writable the read-only open throws. That is a database we cannot
     // inspect, not a schema-less one — it must keep resolving (#1913 review).
     await indexProject(parent);
-    const src = path.join(parent, '.codegraph', 'codegraph.db');
+    const src = path.join(parent, '.graphcall', 'graphcall.db');
     const other = path.join(tmp, 'other');
-    fs.mkdirSync(path.join(other, '.codegraph'), { recursive: true });
-    fs.copyFileSync(src, path.join(other, '.codegraph', 'codegraph.db'));
-    const dir = path.join(other, '.codegraph');
+    fs.mkdirSync(path.join(other, '.graphcall'), { recursive: true });
+    fs.copyFileSync(src, path.join(other, '.graphcall', 'graphcall.db'));
+    const dir = path.join(other, '.graphcall');
     fs.chmodSync(dir, 0o555);
     try {
       expect(isInitialized(other)).toBe(true);
-      expect(findNearestCodeGraphRoot(path.join(other, 'sub'))).toBe(other);
+      expect(findNearestGraphCallRoot(path.join(other, 'sub'))).toBe(other);
     } finally {
       fs.chmodSync(dir, 0o755);
     }
@@ -123,7 +123,7 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
     // process holds on it, including an open connection's (the MCP server
     // resolves projects through isInitialized on every call, as the writer).
     await indexProject(parent);
-    const live = await CodeGraph.open(parent);
+    const live = await GraphCall.open(parent);
     const opened: string[] = [];
     const real = fs.openSync;
     const spy = vi.spyOn(fs, 'openSync').mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
@@ -139,13 +139,13 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
       spy.mockRestore();
       live.close();
     }
-    expect(opened.filter((f) => path.basename(f).startsWith('codegraph.db'))).toEqual([]);
+    expect(opened.filter((f) => path.basename(f).startsWith('graphcall.db'))).toEqual([]);
   });
 
   it('a real index still resolves upward from a subdirectory', async () => {
     await indexProject(parent);
     expect(isInitialized(parent)).toBe(true);
-    expect(findNearestCodeGraphRoot(child)).toBe(parent);
+    expect(findNearestGraphCallRoot(child)).toBe(parent);
     const r = run(child, ['status']);
     expect(r.status).toBe(0);
     expect(r.out).toContain(parent);
@@ -161,7 +161,7 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
   it('(a) an empty db in the parent does not hijack the initialized child', async () => {
     plantBrokenDb(parent, 'empty');
     await indexProject(child);
-    expect(findNearestCodeGraphRoot(child)).toBe(child);
+    expect(findNearestGraphCallRoot(child)).toBe(child);
     expect(resolveServerRoot(child).root).toBe(child);
 
     const status = run(child, ['status']);
@@ -192,26 +192,26 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
     plantBrokenDb(parent, 'no-tables');
     const r = run(child, ['status']);
     expect(r.out).toMatch(/not initialized/i);
-    expect(r.out).toContain('codegraph init');
+    expect(r.out).toContain('graphcall init');
     expect(r.out).not.toMatch(/SQLITE_|not a database|no such table/i);
   });
 
   it('(b) MCP: the handler returns success-shaped not-indexed guidance for the child', async () => {
     plantBrokenDb(parent, 'no-tables');
     const handler = new ToolHandler(null);
-    const res = await handler.execute('codegraph_explore', { query: 'alpha', projectPath: child });
+    const res = await handler.execute('graphcall_explore', { query: 'alpha', projectPath: child });
     expect(res.isError).toBeUndefined();
     const text = res.content.map((c: any) => c.text ?? '').join('\n');
-    expect(text).toMatch(/isn't indexed|codegraph init/i);
+    expect(text).toMatch(/isn't indexed|graphcall init/i);
     expect(text).not.toMatch(/SQLITE_|not a database|no such table/i);
   });
 
-  it('(d) codegraph init in the directory with the broken file repairs it', () => {
+  it('(d) graphcall init in the directory with the broken file repairs it', () => {
     const dbPath = plantBrokenDb(parent, 'no-tables');
     fs.writeFileSync(path.join(parent, 'a.py'), 'def alpha():\n    return 1\n');
     const r = run(parent, ['init', '--yes']);
     expect(r.status).toBe(0);
-    expect(r.out).toContain('without the codegraph schema');
+    expect(r.out).toContain('without the graphcall schema');
     expect(r.out).not.toContain('Already initialized');
     expect(isInitialized(parent)).toBe(true);
     const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -271,7 +271,7 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
       return exec.call(this, sql);
     });
     try {
-      expect(() => CodeGraph.initSync(parent)).toThrow(/database is locked/i);
+      expect(() => GraphCall.initSync(parent)).toThrow(/database is locked/i);
     } finally {
       spy.mockRestore();
       reader?.close();
@@ -311,15 +311,15 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
     fs.writeFileSync(path.join(parent, 'a.py'), 'def alpha():\n    return 1\n');
     const empty = run(parent, ['init', '--yes']);
     expect(empty.status).toBe(0);
-    expect(empty.out).toContain('without the codegraph schema');
+    expect(empty.out).toContain('without the graphcall schema');
     expect(isInitialized(parent)).toBe(true);
 
     for (const bytes of ['x'.repeat(4096), 'hello']) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-1895-foreign-'));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-1895-foreign-'));
       try {
-        const cgDir = path.join(dir, '.codegraph');
+        const cgDir = path.join(dir, '.graphcall');
         fs.mkdirSync(cgDir);
-        const dbPath = path.join(cgDir, 'codegraph.db');
+        const dbPath = path.join(cgDir, 'graphcall.db');
         fs.writeFileSync(dbPath, bytes);
         fs.writeFileSync(path.join(dir, 'a.py'), 'def alpha():\n    return 1\n');
         const r = run(dir, ['init', '--yes']);
@@ -336,7 +336,7 @@ describe('a schema-less codegraph.db is not an initialized project (#1895)', () 
   });
 });
 
-describe('codegraph index with an explicit project path', () => {
+describe('graphcall index with an explicit project path', () => {
   const timeout = 60_000;
   const graphNames = 'SELECT name FROM nodes WHERE kind = \'function\' ORDER BY name';
   const originalGraph = [{ name: 'alpha' }, { name: 'beta' }];
@@ -348,8 +348,8 @@ describe('codegraph index with an explicit project path', () => {
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-index-inspection-')));
     project = path.join(root, process.platform === 'win32' ? 'project % #' : 'project % # ?');
-    indexDir = getCodeGraphDir(project);
-    dbPath = path.join(indexDir, 'codegraph.db');
+    indexDir = getGraphCallDir(project);
+    dbPath = path.join(indexDir, 'graphcall.db');
     fs.mkdirSync(project);
   });
 
@@ -375,7 +375,7 @@ describe('codegraph index with an explicit project path', () => {
   }
 
   function expectReleasedLocks() {
-    expect.soft(fs.readdirSync(indexDir).filter(name => /^(?:writer\.pid|rebuild\.pid|codegraph\.lock)(?:\.|$)/i.test(name))).toEqual([]);
+    expect.soft(fs.readdirSync(indexDir).filter(name => /^(?:writer\.pid|rebuild\.pid|graphcall\.lock)(?:\.|$)/i.test(name))).toEqual([]);
   }
 
   function expectRefusal(result: ReturnType<typeof run>, identity: ReturnType<typeof databaseIdentity>) {
@@ -383,7 +383,7 @@ describe('codegraph index with an explicit project path', () => {
     expect.soft(result.out).not.toMatch(/\bDone\b/);
     expect.soft(result.out).toMatch(/could not rebuild the index/i);
     expect.soft(result.out).toMatch(/check access and retry/i);
-    expect.soft(result.out).toMatch(/stop all writers.*move .* aside.*codegraph init/i);
+    expect.soft(result.out).toMatch(/stop all writers.*move .* aside.*graphcall init/i);
     expect.soft(result.out).toContain(indexDir);
     expect.soft(result.out).not.toMatch(/(?:delete|remove) the .*directory|--force/i);
     expect.soft(databaseIdentity()).toEqual(identity);
@@ -481,13 +481,13 @@ describe('codegraph index with an explicit project path', () => {
     const close = DatabaseSync.prototype.close;
     const probe = vi.spyOn(DatabaseSync.prototype, 'close').mockImplementation(function (this: DatabaseSync) {
       close.call(this);
-      if (changed || !fs.existsSync(path.join(indexDir, 'codegraph.lock'))) return;
+      if (changed || !fs.existsSync(path.join(indexDir, 'graphcall.lock'))) return;
       changed = true;
       fs.renameSync(dbPath, oldDb);
       if (change === 'replaced') fs.renameSync(replacementDb, dbPath);
     });
     try {
-      await expect(CodeGraph.recreate(project).then(cg => cg.close())).rejects.toThrow(/database .*changed/i);
+      await expect(GraphCall.recreate(project).then(cg => cg.close())).rejects.toThrow(/database .*changed/i);
     } finally {
       probe.mockRestore();
     }
@@ -550,7 +550,7 @@ describe('codegraph index with an explicit project path', () => {
         remove(file, options);
       });
       try {
-        await expect(CodeGraph.recreate(project).then(cg => cg.close())).rejects.toThrow(/check access and retry/i);
+        await expect(GraphCall.recreate(project).then(cg => cg.close())).rejects.toThrow(/check access and retry/i);
         expect(probe.mock.calls.map(([file]) => file)).not.toContain(dbPath + '-wal');
         expect(probe.mock.calls.map(([file]) => file)).not.toContain(dbPath + '-shm');
       } finally {

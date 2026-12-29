@@ -6,7 +6,7 @@
  *
  *   - MCP server entry to `~/.gemini/settings.json` (global) or
  *     `./.gemini/settings.json` (local) under the standard
- *     `mcpServers.codegraph` key. Same shape as Claude / Cursor.
+ *     `mcpServers.graphcall` key. Same shape as Claude / Cursor.
  *   - Instructions to `~/.gemini/GEMINI.md` (global) or `./GEMINI.md`
  *     (local — Gemini reads the project root file directly, not
  *     under `.gemini/`).
@@ -37,10 +37,10 @@ import {
   removeMarkedSection,
   upsertInstructionsEntry,
 } from './shared';
-import { hasCodegraphServer, removeStrictCodegraphServer, upsertStrictCodegraphServer } from './json-config';
+import { hasGraphcallServer, removeStrictGraphcallServer, upsertStrictGraphcallServer } from './json-config';
 import {
-  CODEGRAPH_SECTION_END,
-  CODEGRAPH_SECTION_START,
+  GRAPHCALL_SECTION_END,
+  GRAPHCALL_SECTION_START,
 } from '../instructions-template';
 
 function configDir(loc: Location): string {
@@ -71,7 +71,7 @@ class GeminiTarget implements AgentTarget {
 
   detect(loc: Location): DetectionResult {
     const file = settingsJsonPath(loc);
-    const alreadyConfigured = hasCodegraphServer(file, true);
+    const alreadyConfigured = hasGraphcallServer(file, true);
     const installed = loc === 'global'
       ? fs.existsSync(configDir('global')) || fs.existsSync(file)
       : fs.existsSync(file) || fs.existsSync(configDir('local'));
@@ -82,7 +82,7 @@ class GeminiTarget implements AgentTarget {
     const files: WriteResult['files'] = [];
     files.push(writeMcpEntry(loc));
 
-    // GEMINI.md gets the short marker-fenced CodeGraph block (#704):
+    // GEMINI.md gets the short marker-fenced GraphCall block (#704):
     // subagents and non-MCP harnesses read GEMINI.md but never the MCP
     // initialize instructions. Upsert self-heals a stale pre-#529 block.
     files.push(upsertInstructionsEntry(instructionsPath(loc)));
@@ -94,7 +94,7 @@ class GeminiTarget implements AgentTarget {
     const files: WriteResult['files'] = [];
 
     const file = settingsJsonPath(loc);
-    files.push(removeStrictCodegraphServer(file));
+    files.push(removeStrictGraphcallServer(file));
 
     files.push(removeInstructionsEntry(loc));
 
@@ -103,7 +103,7 @@ class GeminiTarget implements AgentTarget {
 
   printConfig(loc: Location): string {
     const target = settingsJsonPath(loc);
-    const snippet = JSON.stringify({ mcpServers: { codegraph: getMcpServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: getMcpServerConfig() } }, null, 2);
     return `# Add to ${target}\n\n${snippet}\n`;
   }
 
@@ -114,17 +114,17 @@ class GeminiTarget implements AgentTarget {
 
 function writeMcpEntry(loc: Location): WriteResult['files'][number] {
   const file = settingsJsonPath(loc);
-  return upsertStrictCodegraphServer(file, getMcpServerConfig());
+  return upsertStrictGraphcallServer(file, getMcpServerConfig());
 }
 
 /**
- * Strip the marker-delimited CodeGraph block from GEMINI.md if a prior
+ * Strip the marker-delimited GraphCall block from GEMINI.md if a prior
  * install wrote one. Used by both install (self-heal on upgrade) and
  * uninstall — see issue #529.
  */
 function removeInstructionsEntry(loc: Location): WriteResult['files'][number] {
   const file = instructionsPath(loc);
-  const action = removeMarkedSection(file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+  const action = removeMarkedSection(file, GRAPHCALL_SECTION_START, GRAPHCALL_SECTION_END);
   return { path: file, action };
 }
 

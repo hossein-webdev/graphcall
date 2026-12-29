@@ -4,11 +4,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { getWriterPidPath, readWriterLock } from '../src/mcp/writer-lock';
 import { WASM_RUNTIME_FLAGS } from '../src/extraction/wasm-runtime-flags';
 
-const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const bin = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const preloads = ['refuse-detached-spawns.cjs', 'writer-claim-barrier.cjs'].flatMap(
   (name) => ['--require', path.join(__dirname, 'fixtures', name)],
 );
@@ -26,12 +26,12 @@ async function until(check: () => boolean, describeWait: () => string): Promise<
 function startSession(root: string, barrier: string) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', CODEGRAPH_NO_PROMPT_HOOK: '1',
-    CODEGRAPH_NO_WATCHDOG: '1', CODEGRAPH_PPID_POLL_MS: '0', CODEGRAPH_STARTUP_HANDSHAKE_TIMEOUT_MS: '0',
-    CODEGRAPH_DAEMON_RETRY_MS: '0', CODEGRAPH_TEST_WRITER_BARRIER: barrier,
+    GRAPHCALL_TELEMETRY: '0', DO_NOT_TRACK: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', GRAPHCALL_NO_PROMPT_HOOK: '1',
+    GRAPHCALL_NO_WATCHDOG: '1', GRAPHCALL_PPID_POLL_MS: '0', GRAPHCALL_STARTUP_HANDSHAKE_TIMEOUT_MS: '0',
+    GRAPHCALL_DAEMON_RETRY_MS: '0', GRAPHCALL_TEST_WRITER_BARRIER: barrier,
   };
-  delete env.CODEGRAPH_NO_DAEMON;
-  delete env.CODEGRAPH_DAEMON_INTERNAL;
+  delete env.GRAPHCALL_NO_DAEMON;
+  delete env.GRAPHCALL_DAEMON_INTERNAL;
   const child = spawn(process.execPath, [...WASM_RUNTIME_FLAGS, ...preloads, bin, 'serve', '--mcp', '--path', root], { env });
   const closed = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   let stderr = '';
@@ -54,7 +54,7 @@ function startSession(root: string, barrier: string) {
     stderr: () => stderr,
     async explore(query: string, source: string): Promise<void> {
       const id = ++nextId;
-      send({ id, method: 'tools/call', params: { name: 'codegraph_explore', arguments: { query } } });
+      send({ id, method: 'tools/call', params: { name: 'graphcall_explore', arguments: { query } } });
       let response: Response | undefined;
       await until(() => {
         const lines = output.split('\n').slice(0, -1);
@@ -95,7 +95,7 @@ it('serves four simultaneous fallback callers and elects one new writer when the
   fs.writeFileSync(stageFile, '');
   fs.writeFileSync(path.join(root, 'first.ts'), 'export function firstRace() { return 19429; }\n');
   fs.writeFileSync(path.join(root, 'second.ts'), 'export function secondRace() { return 58137; }\n');
-  (await CodeGraph.init(root, { index: true })).close();
+  (await GraphCall.init(root, { index: true })).close();
 
   const firstCallers = Array.from({ length: 4 }, () => startSession(root, barrier));
   sessions.push(...firstCallers);

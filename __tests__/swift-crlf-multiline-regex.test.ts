@@ -17,7 +17,7 @@ import { getParser, initGrammars, loadGrammarsForLanguages } from '../src/extrac
 import { resetKernelForTests } from '../src/extraction/kernel';
 
 const KERNEL_BUILT = fs.existsSync(
-  path.join(__dirname, '..', 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node'),
+  path.join(__dirname, '..', 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node'),
 );
 const text = (...lines: string[]): string => [...lines, ''].join('\n');
 const toCrlf = (source: string): string => source.replace(/\n/g, '\r\n');
@@ -73,14 +73,14 @@ describe.each([
 ])('Swift regex literals over several lines, %s', (_label, kernel) => {
   let saved: string | undefined;
   beforeEach(() => {
-    saved = process.env.CODEGRAPH_KERNEL;
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    saved = process.env.GRAPHCALL_KERNEL;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
     resetKernelForTests();
   });
   afterEach(() => {
-    if (saved === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = saved;
+    if (saved === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = saved;
     resetKernelForTests();
   });
 

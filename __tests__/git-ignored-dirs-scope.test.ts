@@ -9,7 +9,7 @@
  * also reads a folder's name as syntax: `[draft]` as a character class, `a[b`
  * as a regex that throws on the first match, `#tmp` as a comment and `!keep`
  * as a negation. The CLI's `includeIgnored` hint wrote repo paths into
- * codegraph.json the same unanchored way.
+ * graphcall.json the same unanchored way.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import ignore from 'ignore';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import {
   buildScopeIgnore,
   findUnindexedIgnoredRepos,
@@ -28,7 +28,7 @@ import {
 import { FileWatcher } from '../src/sync/watcher';
 import { clearProjectConfigCache } from '../src/project-config';
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -67,10 +67,10 @@ function initWithHint(root: string): string {
     timeout: 120_000,
     env: {
       ...process.env,
-      CODEGRAPH_NO_DAEMON: '1',
-      CODEGRAPH_WASM_RELAUNCHED: '1',
-      CODEGRAPH_TELEMETRY: '0',
-      CODEGRAPH_NO_UPDATE_CHECK: '1',
+      GRAPHCALL_NO_DAEMON: '1',
+      GRAPHCALL_WASM_RELAUNCHED: '1',
+      GRAPHCALL_TELEMETRY: '0',
+      GRAPHCALL_NO_UPDATE_CHECK: '1',
       DO_NOT_TRACK: '1',
       NO_COLOR: '1',
     },
@@ -108,7 +108,7 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
     expect(scope.ignores('src/')).toBe(true);
     expect(scope.ignores('src/main/jib/opt/datadog/dd-java-agent.jar')).toBe(true);
 
-    const cg = CodeGraph.initSync(root);
+    const cg = GraphCall.initSync(root);
     try {
       expect((await cg.indexAll()).filesIndexed).toBe(1);
       // A scoped sync of an edit there updates the file rather than dropping it.
@@ -216,9 +216,9 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
       timeout: 120_000,
       env: {
         ...process.env,
-        CODEGRAPH_NO_DAEMON: '1',
-        CODEGRAPH_WASM_RELAUNCHED: '1',
-        CODEGRAPH_TELEMETRY: '0',
+        GRAPHCALL_NO_DAEMON: '1',
+        GRAPHCALL_WASM_RELAUNCHED: '1',
+        GRAPHCALL_TELEMETRY: '0',
         DO_NOT_TRACK: '1',
         NO_COLOR: '1',
       },
@@ -227,7 +227,7 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
     expect(snippet, out).toBeDefined();
     const { includeIgnored } = JSON.parse(snippet!) as { includeIgnored: string[] };
     expect(includeIgnored).toEqual(['/mtc-a/']);
-    fs.writeFileSync(path.join(root, 'codegraph.json'), JSON.stringify({ includeIgnored }));
+    fs.writeFileSync(path.join(root, 'graphcall.json'), JSON.stringify({ includeIgnored }));
     clearProjectConfigCache();
 
     // Later an old copy of the same repo lands in another gitignored folder.
@@ -250,14 +250,14 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
     expect(snippet, out).toBeDefined();
     const { includeIgnored } = JSON.parse(snippet!) as { includeIgnored: string[] };
     expect(includeIgnored).toHaveLength(1);
-    write(path.join(root, 'codegraph.json'), snippet!);
+    write(path.join(root, 'graphcall.json'), snippet!);
     clearProjectConfigCache();
 
     // This sibling appears only after the opt-in for the first repo was saved.
     write(path.join(root, sibling), 'export function unselectedRepo() { return 2; }\n');
     git(path.join(root, 'axb'), 'init', '-q');
 
-    const cg = CodeGraph.openSync(root);
+    const cg = GraphCall.openSync(root);
     try {
       await cg.sync();
       expect(cg.getNodesByName('selectedBefore').map((node) => node.filePath)).toEqual([selected]);
@@ -283,11 +283,11 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
 
     const out = initWithHint(root);
     const snippet = out.match(/\{ "includeIgnored": \[.*\] \}/)?.[0];
-    if (snippet) write(path.join(root, 'codegraph.json'), snippet);
+    if (snippet) write(path.join(root, 'graphcall.json'), snippet);
     clearProjectConfigCache();
     for (const dir of later) initNested(dir);
 
-    const cg = CodeGraph.openSync(root);
+    const cg = GraphCall.openSync(root);
     try {
       await cg.sync();
       expect.soft(sorted(cg.getFiles().map((file) => file.path))).toEqual(kept.map((dir) => `${dir}/index.ts`));
@@ -313,7 +313,7 @@ describe('folders git reports as ignored are scoped as literal paths (#2849)', (
       write(path.join(root, dir, 'index.ts'), 'export function example() { return 1; }\n');
       git(path.join(root, dir), 'init', '-q');
     }
-    write(path.join(root, 'codegraph.json'), JSON.stringify({ includeIgnored: [pattern] }));
+    write(path.join(root, 'graphcall.json'), JSON.stringify({ includeIgnored: [pattern] }));
 
     expect(sorted(scanDirectory(root))).toEqual(files);
   });

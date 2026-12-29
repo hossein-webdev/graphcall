@@ -1,7 +1,7 @@
 /**
  * The supertypes a type's declarations name, asked by the type's name (dartSupertypesOf with dartHeadOf,
  * swiftDeclOf with swiftHeadOf, objcSupertypesOf, scalaSupertypesOf), in the native kernel
- * (codegraph-kernel/src/resolve/named_supertypes.rs), answer for answer, through the debug step
+ * (graphcall-kernel/src/resolve/named_supertypes.rs), answer for answer, through the debug step
  * `namedSupertypes` (docs/design/kernel-resolution.md).
  *
  * - Every row of the Dart, Scala, Swift and Objective-C tables, as written models, through the reference and the port.
@@ -17,7 +17,7 @@
  * - The growth of the port on the four languages' shapes, to 128,000 lines, under the fail-fast rule (see the growth block).
  *
  * The reference is name-matcher.ts itself, cut out by name and transpiled. Skipped when no kernel is built (the
- * prebuilt kernel is missing and CODEGRAPH_KERNEL_PATH is unset); the skip does not read CODEGRAPH_KERNEL_EXPECT.
+ * prebuilt kernel is missing and GRAPHCALL_KERNEL_PATH is unset); the skip does not read GRAPHCALL_KERNEL_EXPECT.
  */
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
@@ -30,12 +30,12 @@ import {
 } from '../scripts/resolve-named-supertypes-lib.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 
-// CODEGRAPH_NAMED_SUPERTYPES_REFERENCE names another copy of the source, with one piece of the reference
+// GRAPHCALL_NAMED_SUPERTYPES_REFERENCE names another copy of the source, with one piece of the reference
 // broken on purpose, to check that this file notices the break.
-const REFERENCE_SOURCE = process.env.CODEGRAPH_NAMED_SUPERTYPES_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
+const REFERENCE_SOURCE = process.env.GRAPHCALL_NAMED_SUPERTYPES_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
 const R = loadReference(REFERENCE_SOURCE);
 
 type Json = Record<string, unknown>;

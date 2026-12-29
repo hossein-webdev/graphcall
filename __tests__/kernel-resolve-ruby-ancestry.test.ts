@@ -1,7 +1,7 @@
 /**
  * name-matcher.ts's Ruby ancestry (rubyTestSuite, isRubyDeclarationVisible, rubyRunOf, rubyNamespacesNamed,
  * rubyConstantQn, rubyMixinsOf, rubyAncestry, rubyMethodsOf, rubyClassMethodOf) in the native kernel
- * (codegraph-kernel/src/resolve/ruby_ancestry.rs), answer for answer, through the debug step `rubyAncestry`
+ * (graphcall-kernel/src/resolve/ruby_ancestry.rs), answer for answer, through the debug step `rubyAncestry`
  * (docs/design/kernel-resolution.md).
  *
  * - Written paths for the suite of a file and for the visibility of one file from another.
@@ -15,7 +15,7 @@
  *   (50, 100, 200). The debug step finds a declaration by id once per context, so a call costs the same at any size.
  *
  * The reference is name-matcher.ts itself, cut out by name and transpiled. Skipped when no kernel is built
- * (CODEGRAPH_KERNEL_EXPECT=1 makes that a failure elsewhere).
+ * (GRAPHCALL_KERNEL_EXPECT=1 makes that a failure elsewhere).
  */
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
@@ -27,12 +27,12 @@ import {
 } from '../scripts/resolve-ruby-ancestry-lib.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 
-// CODEGRAPH_RUBY_ANCESTRY_REFERENCE names another copy of the source, with one piece of the reference
+// GRAPHCALL_RUBY_ANCESTRY_REFERENCE names another copy of the source, with one piece of the reference
 // broken on purpose, to check that this file notices the break.
-const REFERENCE_SOURCE = process.env.CODEGRAPH_RUBY_ANCESTRY_REFERENCE ?? NAME_MATCHER;
+const REFERENCE_SOURCE = process.env.GRAPHCALL_RUBY_ANCESTRY_REFERENCE ?? NAME_MATCHER;
 const R = loadReference(REFERENCE_SOURCE);
 
 type Json = Record<string, unknown>;

@@ -14,7 +14,7 @@
  * - An older binary, an older route, the kill switches, check mode catching a
  *   planted difference, and a resolver worker thread resolving through it.
  *
- * Skipped when no kernel is built (CODEGRAPH_KERNEL_EXPECT=1 makes that a failure elsewhere).
+ * Skipped when no kernel is built (GRAPHCALL_KERNEL_EXPECT=1 makes that a failure elsewhere).
  */
 import { describe, it, expect, afterEach, beforeAll, beforeEach } from 'vitest';
 import * as fs from 'fs';
@@ -25,7 +25,7 @@ import { Worker } from 'worker_threads';
 import { createRequire } from 'module';
 import * as v8 from 'v8';
 import * as vm from 'vm';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { DatabaseConnection } from '../src/db';
 import { QueryBuilder } from '../src/db/queries';
 import { createResolver } from '../src/resolution';
@@ -73,7 +73,7 @@ import type { Node } from '../src/types';
 import { dataContext, outcomeJson } from '../scripts/kernel-resolve-cases.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
 const kernelBuilt = fs.existsSync(KERNEL_PATH);
 const DIST = path.join(REPO, 'dist');
 
@@ -130,7 +130,7 @@ const CASES: Case[] = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/
 
 const savedEnv = { ...process.env };
 function restoreEnv(): void {
-  for (const k of ['CODEGRAPH_KERNEL', 'CODEGRAPH_KERNEL_RESOLVE', 'CODEGRAPH_KERNEL_RESOLVE_STATS']) {
+  for (const k of ['GRAPHCALL_KERNEL', 'GRAPHCALL_KERNEL_RESOLVE', 'GRAPHCALL_KERNEL_RESOLVE_STATS']) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
@@ -158,7 +158,7 @@ function themeContext(file: Node | null, asked: { byName: number }): ResolutionC
 // The route is opt-in (unset is the reference). The tests here mean the route on, so each one sets it;
 // a test that asks for the unset or another value sets that itself. restoreEnv (below) puts it back.
 beforeEach(() => {
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
 });
 
 describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
@@ -217,7 +217,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
       expect(onData.kind).toBe('answer');
       expect(outcomeJson((onData as { value: unknown }).value)).toEqual(c.expected);
       // The port through the route, both engines compared (check mode throws on a difference).
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const ref = { ...c.ref };
       const routedAnswer = ROUTED[c.fn]!(ref, dataContext(c.context));
       expect(outcomeJson(routedAnswer)).toEqual(c.expected);
@@ -225,7 +225,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
       expect(counts.differences + counts.gateViolations + counts.failed).toBe(0);
       expect(counts.answered + counts.gated + counts.deferred).toBe(1);
       // And with the route on alone: the kernel's own answer, its `original` the caller's object.
-      process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
       const on = ROUTED[c.fn]!(ref, dataContext(c.context));
       expect(outcomeJson(on)).toEqual(c.expected);
       if (on && typeof on === 'object') expect((on as { original: unknown }).original).toBe(ref);
@@ -392,9 +392,9 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
         fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
         fs.writeFileSync(path.join(root, f), t);
       }
-      const graph = await CodeGraph.init(root, { index: true });
+      const graph = await GraphCall.init(root, { index: true });
       graph.close();
-      const db = DatabaseConnection.open(path.join(root, '.codegraph', 'codegraph.db'));
+      const db = DatabaseConnection.open(path.join(root, '.graphcall', 'graphcall.db'));
       const resolver = createResolver(root, new QueryBuilder(db.getDb()));
       resolver.warmCaches();
       const refs: UnresolvedRef[] = [];
@@ -415,7 +415,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
       const b = await project({
         'src/a.ts': '// another project\n\nexport class Other {\n  run() { return 2; }\n}\nexport class Base {}\nexport class Child extends Other {\n  run() { return super.run(); }\n}\n',
       });
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const superA = a.refs.filter((r) => r.referenceName === 'run');
       const superB = b.refs.filter((r) => r.referenceName === 'run');
       expect(superA.length).toBeGreaterThan(0);
@@ -444,14 +444,14 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
       const flag = new Int32Array(gate);
       const code = `
         const { workerData, parentPort } = require('worker_threads');
-        process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+        process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
         const path = require('path');
         const { DatabaseConnection } = require(path.join(workerData.dist, 'db/index.js'));
         const { QueryBuilder } = require(path.join(workerData.dist, 'db/queries.js'));
         const { createResolver } = require(path.join(workerData.dist, 'resolution/index.js'));
         const { matchJsSuperCall } = require(path.join(workerData.dist, 'resolution/js-super-calls.js'));
         const route = require(path.join(workerData.dist, 'resolution/kernel-route.js'));
-        const db = DatabaseConnection.open(path.join(workerData.root, '.codegraph', 'codegraph.db'), { readOnly: true });
+        const db = DatabaseConnection.open(path.join(workerData.root, '.graphcall', 'graphcall.db'), { readOnly: true });
         const resolver = createResolver(workerData.root, new QueryBuilder(db.getDb()));
         resolver.warmCaches();
         const ctx = resolver.getResolutionContext();
@@ -473,7 +473,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
         worker.once('message', resolve);
         worker.once('error', reject);
       });
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const calls = main.refs.filter((r) => r.referenceKind === 'calls');
       await new Promise((r) => setTimeout(r, 200));
       Atomics.store(flag, 0, 1);
@@ -501,18 +501,18 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     const price = n('file:snippets/price.liquid', 'file', 'price.liquid', 'snippets/price.liquid', 'snippets/price.liquid', 'liquid');
     const call = (): unknown => matchShopifyThemeFile(liquidRef('snippets/price.liquid', 'sections/main.liquid'), themeContext(price, { byName: 0 }));
 
-    it('answers from the reference by default (the route is opt-in), from the kernel with CODEGRAPH_KERNEL_RESOLVE=1, and from the reference with 0 or CODEGRAPH_KERNEL=0', () => {
-      delete process.env.CODEGRAPH_KERNEL_RESOLVE;
+    it('answers from the reference by default (the route is opt-in), from the kernel with GRAPHCALL_KERNEL_RESOLVE=1, and from the reference with 0 or GRAPHCALL_KERNEL=0', () => {
+      delete process.env.GRAPHCALL_KERNEL_RESOLVE;
       call();
       expect(kernelRouteCounts().matchShopifyThemeFile).toMatchObject({ calls: 1, answered: 0, reference: 1 });
-      process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
       call();
       expect(kernelRouteCounts().matchShopifyThemeFile).toMatchObject({ calls: 2, answered: 1, reference: 1 });
-      process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
       call();
       expect(kernelRouteCounts().matchShopifyThemeFile).toMatchObject({ calls: 3, answered: 1, reference: 2 });
-      process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
-      process.env.CODEGRAPH_KERNEL = '0';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
+      process.env.GRAPHCALL_KERNEL = '0';
       call();
       expect(kernelRouteCounts().matchShopifyThemeFile).toMatchObject({ calls: 4, answered: 1, reference: 3 });
     });
@@ -580,15 +580,15 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
         fs.writeFileSync(path.join(root, 'snippets/p.liquid'), 'p\n');
         const dump = (): string => {
           const g = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(REPO, 'scripts/dump-graph.mjs'), root], { encoding: 'utf8', maxBuffer: 1 << 26 });
-          fs.rmSync(path.join(root, '.codegraph'), { recursive: true, force: true });
+          fs.rmSync(path.join(root, '.graphcall'), { recursive: true, force: true });
           return g;
         };
-        process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
-        (await CodeGraph.init(root, { index: true })).close();
+        process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
+        (await GraphCall.init(root, { index: true })).close();
         const off = dump();
-        process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+        process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
         resetKernelRouteCounts();
-        (await CodeGraph.init(root, { index: true })).close();
+        (await GraphCall.init(root, { index: true })).close();
         const on = dump();
         expect(kernelRouteCounts().matchJsSuperCall!.answered).toBeGreaterThan(0);
         expect(kernelRouteCounts().matchCppConstructor!.answered).toBeGreaterThan(0);
@@ -603,11 +603,11 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
 
   describe('check mode', () => {
     beforeAll(() => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
     });
 
     it('throws on a planted difference: a context that answers the two engines differently', () => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const a = n('file:snippets/p.liquid', 'file', 'p.liquid', 'snippets/p.liquid', 'snippets/p.liquid', 'liquid');
       const b = { ...a, id: 'file:elsewhere' };
       let asked = 0;
@@ -618,7 +618,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     });
 
     it('throws on a gate that keeps back a reference the function answers', () => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const wrongGate = routed('matchShopifyThemeFile', () => false, matchShopifyThemeFileReference, undefined);
       const p = n('file:snippets/p.liquid', 'file', 'p.liquid', 'snippets/p.liquid', 'snippets/p.liquid', 'liquid');
       const ctx = themeContext(p, { byName: 0 });
@@ -629,7 +629,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     });
 
     it('compares what each engine writes to the reference object, and leaves the reference\'s writes', () => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       const writes = routed('isJsSuperCallSite', () => true, (ref, ctx) => {
         ref.nameTail = 'written';
         return isJsSuperCallSiteReference(ref, ctx);
@@ -640,7 +640,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     });
 
     it('the kernel sees the reference as it was before the reference function ran', () => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       // A reference function that changes the name it was asked about: put back before the kernel runs.
       const renames = routed('isJsSuperCallSite', () => true, (ref, ctx) => {
         const answer = isJsSuperCallSiteReference(ref, ctx);
@@ -852,7 +852,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
       const req = createRequire(__filename);
       for (const k of Object.keys(req.cache)) if (k.startsWith(dist)) delete req.cache[k];
       return {
-        CodeGraph: req(path.join(DIST, 'index.js')).CodeGraph,
+        GraphCall: req(path.join(DIST, 'index.js')).GraphCall,
         DatabaseConnection: req(path.join(DIST, 'db/index.js')).DatabaseConnection,
         QueryBuilder: req(path.join(DIST, 'db/queries.js')).QueryBuilder,
         createResolver: req(path.join(DIST, 'resolution/index.js')).createResolver,
@@ -870,8 +870,8 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
         fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
         fs.writeFileSync(path.join(root, f), t);
       }
-      (await M.CodeGraph.init(root, { index: true })).close();
-      const db = M.DatabaseConnection.open(path.join(root, '.codegraph', 'codegraph.db'));
+      (await M.GraphCall.init(root, { index: true })).close();
+      const db = M.DatabaseConnection.open(path.join(root, '.graphcall', 'graphcall.db'));
       const resolver = M.createResolver(root, new M.QueryBuilder(db.getDb()));
       resolver.warmCaches();
       const refs: UnresolvedRef[] = [];
@@ -890,7 +890,7 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     const target = (v: unknown): string => (v && typeof v === 'object' ? (v as { targetNodeId: string }).targetNodeId : String(v));
 
     it.each(['on', 'check'])('two instances of the compiled route in one thread, two projects of the same paths, interleaved (%s)', async (mode) => {
-      process.env.CODEGRAPH_KERNEL_RESOLVE = mode === 'check' ? 'check' : '1';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = mode === 'check' ? 'check' : '1';
       const M1 = loadRoute();
       const a = await projectIn(M1, A);
       const M2 = loadRoute();
@@ -1016,10 +1016,10 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
     it('are read once for the duration of withRouteMode, and per call outside it', () => {
       const price = n('file:snippets/p.liquid', 'file', 'p.liquid', 'snippets/p.liquid', 'snippets/p.liquid', 'liquid');
       const call = (): unknown => matchShopifyThemeFile(liquidRef('snippets/p.liquid', 'sections/x.liquid'), themeContext(price, { byName: 0 }));
-      process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+      process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
       withRouteMode(() => {
         call();
-        process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
+        process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
         call();
       });
       expect(kernelRouteCounts().matchShopifyThemeFile).toMatchObject({ calls: 2, answered: 2, reference: 0 });
@@ -1099,19 +1099,19 @@ describe.skipIf(!kernelBuilt)('resolution in the native kernel', () => {
           const base = f === 0 ? 'class Root {\n' + Array.from({ length: 30 }, (_, m) => `  m${m}(): void {}`).join('\n') + '\n}\nexport class S0 extends Root {' : `import { S${f - 1} } from './s${f - 1}';\nexport class S${f} extends S${f - 1} {`;
           fs.writeFileSync(path.join(root, 'src', `s${f}.ts`), `${base}\n${body.join('\n')}\n}\n`);
         }
-        const cli = path.join(DIST, 'bin/codegraph.js');
+        const cli = path.join(DIST, 'bin/graphcall.js');
         const index = (env: Record<string, string>): string => {
           const r = spawnSync(process.execPath, [cli, 'init', '-y', root], {
             cwd: root, encoding: 'utf8',
-            env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_NO_UPDATE_CHECK: '1', DO_NOT_TRACK: '1', ...env },
+            env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_NO_UPDATE_CHECK: '1', DO_NOT_TRACK: '1', ...env },
           });
           expect(r.status, r.stderr).toBe(0);
           const g = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(REPO, 'scripts/dump-graph.mjs'), root], { encoding: 'utf8', maxBuffer: 1 << 28 });
-          fs.rmSync(path.join(root, '.codegraph'), { recursive: true, force: true });
+          fs.rmSync(path.join(root, '.graphcall'), { recursive: true, force: true });
           return g;
         };
-        const off = index({ CODEGRAPH_KERNEL_RESOLVE: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1' });
-        const pooled = index({ CODEGRAPH_KERNEL_RESOLVE: 'check', CODEGRAPH_KERNEL_RESOLVE_STATS: stats, CODEGRAPH_PARALLEL_RESOLVE_MIN: '0', CODEGRAPH_RESOLVE_WORKERS: '2' });
+        const off = index({ GRAPHCALL_KERNEL_RESOLVE: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1' });
+        const pooled = index({ GRAPHCALL_KERNEL_RESOLVE: 'check', GRAPHCALL_KERNEL_RESOLVE_STATS: stats, GRAPHCALL_PARALLEL_RESOLVE_MIN: '0', GRAPHCALL_RESOLVE_WORKERS: '2' });
         expect(pooled === off).toBe(true);
         const lines = fs.readFileSync(stats, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { main: boolean; counts: Record<string, { answered: number; differences: number; gateViolations: number; failed: number }> });
         const workers = lines.filter((l) => !l.main);

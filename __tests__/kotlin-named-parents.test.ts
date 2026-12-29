@@ -2,14 +2,14 @@ import { expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import type { ReferenceResolver } from '../src/resolution';
 import { matchByExactName } from '../src/resolution/name-matcher';
 import type { UnresolvedRef } from '../src/resolution/types';
 
 async function checkCall(source: string, callerName: string, member: string, target: string | null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-kt-owner-'));
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
   try {
     const filePath = 'Calls.kt';
     const text = `package demo
@@ -21,7 +21,7 @@ class Other {
 ${source}
 `;
     fs.writeFileSync(path.join(dir, filePath), text);
-    cg = await CodeGraph.init(dir, { index: true });
+    cg = await GraphCall.init(dir, { index: true });
     const caller = cg.getNodesInFile(filePath).find(n => n.name === callerName)!;
     const context = (cg as unknown as { resolver: ReferenceResolver }).resolver.getResolutionContext();
     const ref: UnresolvedRef = {

@@ -41,7 +41,7 @@ import {
 import {
   getMcpServerConfig,
 } from './shared';
-import { hasCodegraphServer, removeStrictCodegraphServer, upsertStrictCodegraphServer } from './json-config';
+import { hasGraphcallServer, removeStrictGraphcallServer, upsertStrictGraphcallServer } from './json-config';
 
 function configDir(): string {
   const override = process.env.COPILOT_HOME;
@@ -96,7 +96,7 @@ function copilotOnPath(): boolean {
 /**
  * The shared stdio entry, every tool allowed, and `deferTools: 'never'`: Copilot CLI's tool
  * search (on by default from ~30 connected tools on Claude and GPT-5.4+ models) otherwise holds
- * MCP tools back until the model searches for them, so `codegraph_explore` would be a name the
+ * MCP tools back until the model searches for them, so `graphcall_explore` would be a name the
  * model has to go looking for before it can follow the "call it instead of Read" instruction.
  */
 function buildCopilotMcpConfig(): { type: string; command: string; args: string[]; tools: string[]; deferTools: 'never' } {
@@ -118,7 +118,7 @@ class CopilotCliTarget implements AgentTarget {
       return { installed: false, alreadyConfigured: false };
     }
     const file = mcpConfigPath();
-    const alreadyConfigured = hasCodegraphServer(file, true);
+    const alreadyConfigured = hasGraphcallServer(file, true);
     const installed = cliConfigDirPresent() || copilotOnPath();
     return { installed, alreadyConfigured, configPath: file };
   }
@@ -139,14 +139,14 @@ class CopilotCliTarget implements AgentTarget {
   uninstall(loc: Location): WriteResult {
     if (loc !== 'global') return { files: [] };
 
-    return { files: [removeStrictCodegraphServer(mcpConfigPath(), true)] };
+    return { files: [removeStrictGraphcallServer(mcpConfigPath(), true)] };
   }
 
   printConfig(loc: Location): string {
     if (loc !== 'global') {
       return '# Copilot CLI has no project-local config — use --location=global.\n';
     }
-    const snippet = JSON.stringify({ mcpServers: { codegraph: buildCopilotMcpConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: buildCopilotMcpConfig() } }, null, 2);
     return `# Add to ${mcpConfigPath()}\n\n${snippet}\n`;
   }
 
@@ -158,7 +158,7 @@ class CopilotCliTarget implements AgentTarget {
 
 function writeMcpEntry(): WriteResult['files'][number] {
   const file = mcpConfigPath();
-  return upsertStrictCodegraphServer(file, buildCopilotMcpConfig());
+  return upsertStrictGraphcallServer(file, buildCopilotMcpConfig());
 }
 
 export const copilotCliTarget: AgentTarget = new CopilotCliTarget();

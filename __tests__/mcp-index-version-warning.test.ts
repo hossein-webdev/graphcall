@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import {
   ToolHandler,
-  __setLoadCodeGraphForTests,
+  __setLoadGraphCallForTests,
   type ToolResult,
 } from '../src/mcp/tools';
 import { EXTRACTION_VERSION } from '../src/extraction/extraction-version';
@@ -32,7 +32,7 @@ function resultText(result: ToolResult): string {
   return first?.type === 'text' ? first.text : '';
 }
 
-function stampStale(cg: CodeGraph, version = '0.1.0'): void {
+function stampStale(cg: GraphCall, version = '0.1.0'): void {
   const writer = cg as unknown as MetadataWriter;
   writer.queries.setMetadata('indexed_with_version', version);
   writer.queries.setMetadata(
@@ -65,28 +65,28 @@ function searchCall(id: number): JsonRpcRequest {
     jsonrpc: '2.0',
     id,
     method: 'tools/call',
-    params: { name: 'codegraph_search', arguments: { query: 'alpha' } },
+    params: { name: 'graphcall_search', arguments: { query: 'alpha' } },
   };
 }
 
 describe('MCP index extraction-version warning (#1852)', () => {
   let root: string;
-  let cg: CodeGraph;
+  let cg: GraphCall;
   let handler: ToolHandler;
-  const extraGraphs: CodeGraph[] = [];
+  const extraGraphs: GraphCall[] = [];
   const extraRoots: string[] = [];
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-mcp-version-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-mcp-version-'));
     fs.writeFileSync(path.join(root, 'alpha.ts'), 'export function alpha() { return 1; }\n');
-    cg = await CodeGraph.init(root, { index: false });
+    cg = await GraphCall.init(root, { index: false });
     await cg.indexAll();
     handler = new ToolHandler(cg);
-    __setLoadCodeGraphForTests(CodeGraph);
+    __setLoadGraphCallForTests(GraphCall);
   });
 
   afterEach(() => {
-    __setLoadCodeGraphForTests(null);
+    __setLoadGraphCallForTests(null);
     try { handler.closeAll(); } catch { /* best effort */ }
     for (const graph of extraGraphs) {
       try { graph.close(); } catch { /* best effort */ }
@@ -103,13 +103,13 @@ describe('MCP index extraction-version warning (#1852)', () => {
     const state = new IndexVersionWarningState();
 
     const first = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'alpha' },
       undefined,
       state,
     );
     const second = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'alpha' },
       undefined,
       state,
@@ -119,7 +119,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     const note = resultText(first).split('\n\n')[0];
     expect(note.startsWith(INDEX_VERSION_WARNING_PREFIX)).toBe(true);
     expect(note).toMatch(/index is out of date/i);
-    expect(note).toContain('CodeGraph v0.1.0');
+    expect(note).toContain('GraphCall v0.1.0');
     expect(note).toContain(`extraction ${EXTRACTION_VERSION - 1}`);
     expect(note).toContain(`extraction ${EXTRACTION_VERSION}`);
     // Why it matters, then the ask, then the command in the named root, then
@@ -127,7 +127,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     const order = [
       'answers can miss symbols',
       'Ask the user now whether to rebuild it',
-      `run \`codegraph index\` in the project root (${cg.getProjectRoot()})`,
+      `run \`graphcall index\` in the project root (${cg.getProjectRoot()})`,
       'carry on with the task',
       "Never rebuild without the user's yes",
       'If they say no, carry on',
@@ -140,26 +140,26 @@ describe('MCP index extraction-version warning (#1852)', () => {
   });
 
   it('tells the agent to run the rebuild whoever holds the project, the answering server included', async () => {
-    // `codegraph index` stops a shared daemon, and a direct-mode server
-    // (CODEGRAPH_NO_DAEMON=1) or a launcher serving in-process steps aside for
+    // `graphcall index` stops a shared daemon, and a direct-mode server
+    // (GRAPHCALL_NO_DAEMON=1) or a launcher serving in-process steps aside for
     // it, so no mode makes the agent wait for a server to stop.
     stampStale(cg);
     for (const mode of ['direct', 'fallback', 'daemon']) {
       expect(tryAcquireWriterLock(root, mode).kind).toBe('acquired');
       try {
         const state = new IndexVersionWarningState();
-        const first = await handler.execute('codegraph_search', { query: 'alpha' }, undefined, state);
+        const first = await handler.execute('graphcall_search', { query: 'alpha' }, undefined, state);
         expect(first.isError).not.toBe(true);
         const note = resultText(first).split('\n\n')[0];
         expect(note.startsWith(INDEX_VERSION_WARNING_PREFIX)).toBe(true);
-        expect(note).toContain(`If they say yes, run \`codegraph index\` in the project root (${cg.getProjectRoot()})`);
+        expect(note).toContain(`If they say yes, run \`graphcall index\` in the project root (${cg.getProjectRoot()})`);
         expect(note).not.toMatch(/wait until|do not run the rebuild yourself|stops/);
         expect(note).toContain('If they say no, carry on');
-        const again = await handler.execute('codegraph_search', { query: 'alpha' }, undefined, state);
+        const again = await handler.execute('graphcall_search', { query: 'alpha' }, undefined, state);
         expect(resultText(again)).not.toContain(INDEX_VERSION_WARNING_PREFIX);
 
-        const status = resultText(await handler.execute('codegraph_status', {}, undefined, state));
-        expect(status).toContain('**Re-index recommended:** yes — ask the user; on a yes, run `codegraph index` in the project root');
+        const status = resultText(await handler.execute('graphcall_status', {}, undefined, state));
+        expect(status).toContain('**Re-index recommended:** yes — ask the user; on a yes, run `graphcall index` in the project root');
         expect(status).not.toContain('has to wait');
       } finally {
         releaseWriterLock(root);
@@ -169,8 +169,8 @@ describe('MCP index extraction-version warning (#1852)', () => {
 
   it('names the project root it was given in the rebuild instruction', () => {
     const note = formatIndexVersionWarning({ version: '1.2.3', extractionVersion: 1 }, 'C:\\work\\my app');
-    expect(note).toContain('run `codegraph index` in the project root (C:\\work\\my app)');
-    expect(note).toContain('CodeGraph v1.2.3 (extraction 1)');
+    expect(note).toContain('run `graphcall index` in the project root (C:\\work\\my app)');
+    expect(note).toContain('GraphCall v1.2.3 (extraction 1)');
   });
 
   it('counts two spellings of one project root as one project', () => {
@@ -185,7 +185,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     const state = new IndexVersionWarningState();
 
     const invalid = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: '' },
       undefined,
       state,
@@ -194,7 +194,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     expect(resultText(invalid)).not.toMatch(/index is out of date/i);
 
     const successful = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'alpha' },
       undefined,
       state,
@@ -204,7 +204,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
 
   it('does not warn for a current or never-indexed project', async () => {
     const current = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'alpha' },
       undefined,
       new IndexVersionWarningState(),
@@ -212,30 +212,30 @@ describe('MCP index extraction-version warning (#1852)', () => {
     expect(resultText(current)).not.toMatch(/index is out of date/i);
 
     const currentStatus = await handler.execute(
-      'codegraph_status',
+      'graphcall_status',
       {},
       undefined,
       new IndexVersionWarningState(),
     );
     expect(resultText(currentStatus)).toContain(
-      `**Index built with:** CodeGraph v`,
+      `**Index built with:** GraphCall v`,
     );
     expect(resultText(currentStatus)).toContain(
-      `**Running CodeGraph:** v`,
+      `**Running GraphCall:** v`,
     );
     expect(resultText(currentStatus)).toContain(
       `**Re-index recommended:** no`,
     );
 
-    const uninitializedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-mcp-uninitialized-'));
+    const uninitializedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-mcp-uninitialized-'));
     extraRoots.push(uninitializedRoot);
     fs.writeFileSync(path.join(uninitializedRoot, 'pending.ts'), 'export const pending = true;\n');
-    const uninitialized = await CodeGraph.init(uninitializedRoot, { index: false });
+    const uninitialized = await GraphCall.init(uninitializedRoot, { index: false });
     extraGraphs.push(uninitialized);
     expect(uninitialized.isIndexStale()).toBe(false);
 
     const uninitializedResult = await new ToolHandler(uninitialized).execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'pending' },
       undefined,
       new IndexVersionWarningState(),
@@ -243,7 +243,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     expect(resultText(uninitializedResult)).not.toMatch(/index is out of date/i);
 
     const uninitializedStatus = await new ToolHandler(uninitialized).execute(
-      'codegraph_status',
+      'graphcall_status',
       {},
       undefined,
       new IndexVersionWarningState(),
@@ -254,37 +254,37 @@ describe('MCP index extraction-version warning (#1852)', () => {
 
   it('tracks explicit projectPath projects independently by resolved root', async () => {
     stampStale(cg, '0.1.0');
-    const otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-mcp-version-other-'));
+    const otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-mcp-version-other-'));
     extraRoots.push(otherRoot);
     fs.mkdirSync(path.join(otherRoot, 'src'));
     fs.writeFileSync(path.join(otherRoot, 'src', 'bravo.ts'), 'export function bravo() { return 2; }\n');
-    const other = await CodeGraph.init(otherRoot, { index: false });
+    const other = await GraphCall.init(otherRoot, { index: false });
     extraGraphs.push(other);
     await other.indexAll();
     stampStale(other, '0.2.0');
 
     const state = new IndexVersionWarningState();
     const defaultFirst = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'alpha' },
       undefined,
       state,
     );
     const otherFirst = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'bravo', projectPath: otherRoot },
       undefined,
       state,
     );
     const otherAlias = await handler.execute(
-      'codegraph_search',
+      'graphcall_search',
       { query: 'bravo', projectPath: path.join(otherRoot, 'src') },
       undefined,
       state,
     );
 
-    expect(resultText(defaultFirst)).toContain('CodeGraph v0.1.0');
-    expect(resultText(otherFirst)).toContain('CodeGraph v0.2.0');
+    expect(resultText(defaultFirst)).toContain('GraphCall v0.1.0');
+    expect(resultText(otherFirst)).toContain('GraphCall v0.2.0');
     expect(resultText(otherAlias)).not.toMatch(/index is out of date/i);
   });
 
@@ -292,15 +292,15 @@ describe('MCP index extraction-version warning (#1852)', () => {
     stampStale(cg, '0.1.0');
     const state = new IndexVersionWarningState();
 
-    const first = await handler.execute('codegraph_status', {}, undefined, state);
-    const second = await handler.execute('codegraph_status', {}, undefined, state);
+    const first = await handler.execute('graphcall_status', {}, undefined, state);
+    const second = await handler.execute('graphcall_status', {}, undefined, state);
 
     expect(resultText(first)).toMatch(/index is out of date/i);
     for (const result of [first, second]) {
       const text = resultText(result);
-      expect(text).toContain(`**Index built with:** CodeGraph v0.1.0 (extraction ${EXTRACTION_VERSION - 1})`);
-      expect(text).toMatch(new RegExp(`\\*\\*Running CodeGraph:\\*\\* v.+ \\(extraction ${EXTRACTION_VERSION}\\)`));
-      expect(text).toContain('**Re-index recommended:** yes — ask the user; on a yes, run `codegraph index` in the project root');
+      expect(text).toContain(`**Index built with:** GraphCall v0.1.0 (extraction ${EXTRACTION_VERSION - 1})`);
+      expect(text).toMatch(new RegExp(`\\*\\*Running GraphCall:\\*\\* v.+ \\(extraction ${EXTRACTION_VERSION}\\)`));
+      expect(text).toContain('**Re-index recommended:** yes — ask the user; on a yes, run `graphcall index` in the project root');
     }
     expect(resultText(second)).not.toMatch(/index is out of date/i);
   });
@@ -309,7 +309,7 @@ describe('MCP index extraction-version warning (#1852)', () => {
     stampStale(cg);
     const engine = {
       ensureInitialized: async () => { /* already initialized */ },
-      hasDefaultCodeGraph: () => true,
+      hasDefaultGraphCall: () => true,
       getProjectPath: () => root,
       retryInitializeSync: () => { /* already initialized */ },
       getToolHandler: () => handler,

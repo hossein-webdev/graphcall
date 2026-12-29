@@ -13,17 +13,17 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
-const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.CODEGRAPH_KERNEL_EXPECT === '1';
+const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.GRAPHCALL_KERNEL_EXPECT === '1';
 
 const FILES: Record<string, string> = {
   'app/models.py': `from typing import Generic, TypeVar
@@ -155,13 +155,13 @@ def use_two():
 };
 
 const arms = [
-  { arm: 'wasm', env: { CODEGRAPH_KERNEL: '0' }, skip: false },
-  { arm: 'kernel', env: { CODEGRAPH_KERNEL_LANGS: 'python' }, skip: !kernelAvailable },
+  { arm: 'wasm', env: { GRAPHCALL_KERNEL: '0' }, skip: false },
+  { arm: 'kernel', env: { GRAPHCALL_KERNEL_LANGS: 'python' }, skip: !kernelAvailable },
 ];
 
 describe.each(arms)('a parameterized Python base names its class ($arm)', ({ env, skip }) => {
   let root = '';
-  let cg: CodeGraph;
+  let cg: GraphCall;
   const saved: Record<string, string | undefined> = {};
 
   beforeAll(async () => {
@@ -176,7 +176,7 @@ describe.each(arms)('a parameterized Python base names its class ($arm)', ({ env
       fs.writeFileSync(path.join(root, rel), content);
     }
     fs.writeFileSync(path.join(root, 'app/__init__.py'), '');
-    cg = await CodeGraph.init(root, { index: true });
+    cg = await GraphCall.init(root, { index: true });
   });
 
   afterAll(() => {

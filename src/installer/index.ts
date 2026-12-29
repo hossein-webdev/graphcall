@@ -1,5 +1,5 @@
 /**
- * CodeGraph Interactive Installer
+ * GraphCall Interactive Installer
  *
  * Multi-target: writes MCP server config + instructions for the
  * agents the user picks (Claude Code, Cursor, Codex CLI, opencode,
@@ -31,7 +31,7 @@ import { AmbiguousConfigPathError, ConfigNotEditableError } from './targets/in-p
 // installer must stay importable even when native modules can't load).
 import { watchDisabledReason } from '../sync/watch-policy';
 import { isGitRepo, isSyncHookInstalled, installGitSyncHook } from '../sync/git-hooks';
-import { getCodeGraphDir, unsafeIndexRootReason } from '../directory';
+import { getGraphCallDir, unsafeIndexRootReason } from '../directory';
 import { getTelemetry, TELEMETRY_DOCS } from '../telemetry';
 import { maybeOfferBetaSignup } from './beta-signup';
 
@@ -83,7 +83,7 @@ export interface InstallOutcome {
 }
 
 /**
- * Interactive entry point — preserves the historical UX (`codegraph
+ * Interactive entry point — preserves the historical UX (`graphcall
  * install` with no args goes through the prompts), but now starts
  * the targets multi-select pre-populated with detected agents.
  */
@@ -94,7 +94,7 @@ export async function runInstaller(): Promise<InstallOutcome> {
 export async function runInstallerWithOptions(opts: RunInstallerOptions): Promise<InstallOutcome> {
   const clack = await importESM('@clack/prompts');
 
-  clack.intro(`CodeGraph v${getVersion()}`);
+  clack.intro(`GraphCall v${getVersion()}`);
 
   // --yes implies all defaults; explicit flags still win.
   const useDefaults = opts.yes === true;
@@ -110,11 +110,11 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
     return { notInstalled: [] };
   }
 
-  // Step 2: install the codegraph npm package on PATH (always offered;
+  // Step 2: install the graphcall npm package on PATH (always offered;
   // matches existing behavior). Skipped when --yes (assume present).
   if (!useDefaults) {
     const shouldInstallGlobally = await clack.confirm({
-      message: 'Install the codegraph CLI on your PATH? (Required so agents can launch the MCP server)',
+      message: 'Install the graphcall CLI on your PATH? (Required so agents can launch the MCP server)',
       initialValue: true,
     });
     if (clack.isCancel(shouldInstallGlobally)) {
@@ -123,15 +123,15 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
     }
     if (shouldInstallGlobally) {
       const s = clack.spinner();
-      s.start('Installing codegraph CLI...');
+      s.start('Installing graphcall CLI...');
       try {
         // Generous bound (slow networks / cold npm cache) — but bounded, so a
         // wedged npm can't hang the interactive installer forever (#1139).
-        execSync('npm install -g @colbymchenry/codegraph', { stdio: 'pipe', windowsHide: true, timeout: 120_000 });
-        s.stop('Installed codegraph CLI on PATH');
+        execSync('npm install -g graphcall', { stdio: 'pipe', windowsHide: true, timeout: 120_000 });
+        s.stop('Installed graphcall CLI on PATH');
       } catch {
         s.stop('Could not install (permission denied)');
-        clack.log.warn('Try: sudo npm install -g @colbymchenry/codegraph');
+        clack.log.warn('Try: sudo npm install -g graphcall');
       }
     } else {
       clack.log.info('Skipped CLI install — agents will not be able to launch the MCP server without it');
@@ -179,7 +179,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
     autoAllow = true;
   } else if (autoAllowAgents.length > 0) {
     const ans = await clack.confirm({
-      message: `Auto-allow CodeGraph commands? (Skips permission prompts in ${autoAllowAgents.join(' and ')})`,
+      message: `Auto-allow GraphCall commands? (Skips permission prompts in ${autoAllowAgents.join(' and ')})`,
       initialValue: true,
     });
     if (clack.isCancel(ans)) {
@@ -192,7 +192,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
   }
 
   // Step 4½: anonymous usage telemetry — a visible default-on toggle, asked
-  // exactly once. Skipped when an env var (DO_NOT_TRACK / CODEGRAPH_TELEMETRY)
+  // exactly once. Skipped when an env var (DO_NOT_TRACK / GRAPHCALL_TELEMETRY)
   // already decides, or when a previous run stored a choice — re-runs and
   // upgrades never re-ask.
   if (!useDefaults && getTelemetry().getStatus().decidedBy === 'default' && !getTelemetry().hasStoredChoice()) {
@@ -203,7 +203,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
     if (clack.isCancel(share)) {
       // Don't kill the install over the telemetry question — leave it
       // undecided (the documented default + first-run notice applies later).
-      clack.log.info('Skipped — manage anytime with `codegraph telemetry on|off`.');
+      clack.log.info('Skipped — manage anytime with `graphcall telemetry on|off`.');
     } else {
       getTelemetry().setEnabled(share, 'installer');
       clack.log.info(
@@ -215,7 +215,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
   }
 
   // Step 4¾: front-load prompt hook. A UserPromptSubmit hook that runs
-  // `codegraph prompt-hook` — it injects codegraph_explore context on
+  // `graphcall prompt-hook` — it injects graphcall_explore context on
   // structural ("how / where / trace / impact") prompts so the agent reliably
   // reaches for the graph instead of grepping. Opt-in, default-yes. Offered
   // only when a chosen target has such a hook (Claude Code, Codex CLI: #3335);
@@ -304,9 +304,9 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
     });
   }
 
-  // Step 5½: CodeGraph Pro beta opt-in — the same waitlist as the
-  // getcodegraph.com homepage form, offered once per machine at the end of a
-  // successful install (and after `codegraph upgrade` — the shared gate in
+  // Step 5½: GraphCall Pro beta opt-in — the same waitlist as the
+  // getgraphcall.com homepage form, offered once per machine at the end of a
+  // successful install (and after `graphcall upgrade` — the shared gate in
   // maybeOfferBetaSignup means whichever asks first is the ONLY ask ever).
   // Strictly opt-in (user answers yes AND types an email), never shown under
   // --yes, and any yes/no answer is stored so nothing re-asks. Cancel or a
@@ -316,15 +316,15 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
   }
 
   // Step 6: install wires up agents only — it deliberately does NOT index.
-  // Building the per-project graph is the user's explicit `codegraph init`
+  // Building the per-project graph is the user's explicit `graphcall init`
   // (or `index`), so they choose what gets indexed and when, and we never
   // index a surprise directory (e.g. a shell sitting in $HOME). Same next step
   // regardless of global/local scope.
   clack.note(
     (location === 'local'
-      ? 'codegraph init        # build this project’s graph (one time; auto-syncs after)'
-      : 'cd <your-project>\ncodegraph init        # build a project’s graph (one time; auto-syncs after)') +
-      '\n# (codegraph install --init does both steps in one command)',
+      ? 'graphcall init        # build this project’s graph (one time; auto-syncs after)'
+      : 'cd <your-project>\ngraphcall init        # build a project’s graph (one time; auto-syncs after)') +
+      '\n# (graphcall install --init does both steps in one command)',
     'Next: index a project',
   );
 
@@ -335,7 +335,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
   if (notInstalled.length > 0) {
     const summary: string[] = [];
     if (installed.length > 0) {
-      summary.push(`Installed for ${installed.join(', ')}. Restart ${installed.length > 1 ? 'them' : 'it'} to use CodeGraph.`);
+      summary.push(`Installed for ${installed.join(', ')}. Restart ${installed.length > 1 ? 'them' : 'it'} to use GraphCall.`);
     } else if (partiallyInstalled.length === 0) {
       summary.push('No agent was set up.');
     }
@@ -346,7 +346,7 @@ export async function runInstallerWithOptions(opts: RunInstallerOptions): Promis
   }
 
   const finalNote = targets.length > 0
-    ? `Done! Restart your agent${targets.length > 1 ? 's' : ''} to use CodeGraph.`
+    ? `Done! Restart your agent${targets.length > 1 ? 's' : ''} to use GraphCall.`
     : 'Done!';
   clack.outro(finalNote);
   return { notInstalled };
@@ -367,7 +367,7 @@ export interface RunUninstallerOptions {
   /** Remove agent configs only — leave the CLI binary installed. */
   keepCli?: boolean;
   /**
-   * `__filename` of the CLI entry (dist/bin/codegraph.js) — install-method
+   * `__filename` of the CLI entry (dist/bin/graphcall.js) — install-method
    * detection is keyed off the running binary's real location.
    */
   cliFilename?: string;
@@ -377,7 +377,7 @@ export type UninstallStatus = 'removed' | 'not-configured' | 'unsupported';
 
 /**
  * Per-target outcome of an uninstall sweep. `removed` means we deleted
- * at least one thing; `not-configured` means the agent had no codegraph
+ * at least one thing; `not-configured` means the agent had no graphcall
  * config at this location (nothing to do); `unsupported` means the
  * agent has no config concept for this location (e.g. the Copilot CLI
  * is global-only, so a `local` uninstall skips it).
@@ -464,7 +464,7 @@ export function promptHookQuestion(targets: readonly AgentTarget[]): string | nu
   const names = targets.filter((t) => t.supportsPromptHook).map((t) => t.displayName);
   if (names.length === 0) return null;
   const where = names.length === 1 ? `${names[0]} only` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `Front-load CodeGraph on “how / where / trace” prompts? Auto-injects structural context so answers need fewer steps (adds a moment to those prompts; ${where}).`;
+  return `Front-load GraphCall on “how / where / trace” prompts? Auto-injects structural context so answers need fewer steps (adds a moment to those prompts; ${where}).`;
 }
 
 /**
@@ -493,7 +493,7 @@ export function refreshTargets(
   targets: readonly AgentTarget[],
   location: Location,
 ): RefreshReport[] {
-  // A local install belongs to the project the command runs in. `codegraph
+  // A local install belongs to the project the command runs in. `graphcall
   // upgrade` sweeps both locations from wherever the terminal is, and a new
   // terminal opens in the home folder, where an agent's project file and its
   // user-wide one are the same file (`./.cursor/mcp.json` is
@@ -515,7 +515,7 @@ export function refreshTargets(
       result = target.install(location, { autoAllow: false, promptHook: undefined });
     } catch (err) {
       // An agent's file that can't be read or written must not stop the
-      // rest of the sweep `codegraph upgrade` runs.
+      // rest of the sweep `graphcall upgrade` runs.
       const error = err instanceof Error ? err.message : String(err);
       return { ...base, status: 'failed' as const, changedPaths: [], error };
     }
@@ -537,13 +537,13 @@ export function refreshTargets(
  * one block per agent so the user sees exactly which providers it hit.
  *
  * Removes only what install wrote (MCP server entry, instructions
- * block, permissions) — never the `.codegraph/` index, which `codegraph
+ * block, permissions) — never the `.graphcall/` index, which `graphcall
  * uninit` owns.
  */
 export async function runUninstaller(opts: RunUninstallerOptions): Promise<void> {
   const clack = await importESM('@clack/prompts');
 
-  clack.intro(`CodeGraph v${getVersion()} — uninstall`);
+  clack.intro(`GraphCall v${getVersion()} — uninstall`);
 
   const useDefaults = opts.yes === true;
 
@@ -557,7 +557,7 @@ export async function runUninstaller(opts: RunUninstallerOptions): Promise<void>
     location = 'global';
   } else {
     const sel = await clack.select({
-      message: 'Remove CodeGraph from all your projects, or just this one?',
+      message: 'Remove GraphCall from all your projects, or just this one?',
       options: [
         { value: 'global' as const, label: 'All projects (global)', hint: '~/.claude, ~/.cursor, ~/.codex, ~/.config/opencode, ~/.hermes, ~/.gemini, ~/.kiro, ~/.copilot, ~/.config/github-copilot, ~/.bob, ~/.factory, ~/.codeium/windsurf, ~/.qwen, ~/.dsh, ~/.grok, ~/.kimi-code, ~/.qoder, ~/.pi' },
         { value: 'local'  as const, label: 'Just this project (local)', hint: './.claude, ./.cursor, ./.vscode, ./opencode.jsonc, ./.gemini, ./.kiro, ./.bob, ./.factory, ./.qwen, ./.grok, ./.kimi-code, ./.qoder, ./.pi' },
@@ -608,15 +608,15 @@ export async function runUninstaller(opts: RunUninstallerOptions): Promise<void>
 
   // Step 4: for local uninstall, the index dir is separate — point at
   // `uninit` so the user knows it's still there (and how to remove it).
-  const indexDir = location === 'local' ? getCodeGraphDir(process.cwd()) : null;
+  const indexDir = location === 'local' ? getGraphCallDir(process.cwd()) : null;
   if (indexDir && fs.existsSync(indexDir)) {
-    clack.log.info(`The ${path.basename(indexDir)}/ index for this project is still here. Run \`codegraph uninit\` to delete it.`);
+    clack.log.info(`The ${path.basename(indexDir)}/ index for this project is still here. Run \`graphcall uninit\` to delete it.`);
   }
 
   // Step 4b: the CLI binary itself (global uninstall only — a project-scoped
   // uninstall must not touch the machine-wide install). Before this step,
-  // `codegraph uninstall` removed agent configs but left every installed
-  // binary — bundle AND npm global — so `codegraph` still resolved afterward
+  // `graphcall uninstall` removed agent configs but left every installed
+  // binary — bundle AND npm global — so `graphcall` still resolved afterward
   // (the #1071 shadow, uninstall edition). Plan every install present on the
   // machine, confirm, then remove them all. Skippable with --keep-cli.
   let cliRemoved = false;
@@ -632,7 +632,7 @@ export async function runUninstaller(opts: RunUninstallerOptions): Promise<void>
       let removeBinaries = useDefaults;
       if (!useDefaults) {
         const sel = await clack.confirm({
-          message: `Also remove the CodeGraph CLI from this machine?\n${plan.summary.map((s) => `     - ${s}`).join('\n')}`,
+          message: `Also remove the GraphCall CLI from this machine?\n${plan.summary.map((s) => `     - ${s}`).join('\n')}`,
           initialValue: true,
         });
         if (clack.isCancel(sel)) {
@@ -647,17 +647,17 @@ export async function runUninstaller(opts: RunUninstallerOptions): Promise<void>
         if (result.npm === 'removed') {
           clack.log.success('Removed the npm global package (npm uninstall -g).');
         } else if (result.npm === 'failed') {
-          clack.log.warn('npm uninstall failed — run `npm uninstall -g @colbymchenry/codegraph` yourself (EACCES usually means it needs sudo).');
+          clack.log.warn('npm uninstall failed — run `npm uninstall -g graphcall` yourself (EACCES usually means it needs sudo).');
         }
         for (const p of result.leftovers) {
           clack.log.warn(`Could not remove ${tildify(p)} — delete it manually${process.platform === 'win32' ? ' after this window closes' : ''}.`);
         }
         cliRemoved = result.removed.length > 0 || result.npm === 'removed';
         if (cliRemoved && process.platform === 'win32') {
-          clack.log.info('If your PATH still lists a codegraph bin directory, remove that entry from your user PATH.');
+          clack.log.info('If your PATH still lists a graphcall bin directory, remove that entry from your user PATH.');
         }
       } else {
-        clack.log.info('Kept the CLI. Remove it later with `codegraph uninstall` or `npm uninstall -g @colbymchenry/codegraph`.');
+        clack.log.info('Kept the CLI. Remove it later with `graphcall uninstall` or `npm uninstall -g graphcall`.');
       }
     }
   }
@@ -675,7 +675,7 @@ export async function runUninstaller(opts: RunUninstallerOptions): Promise<void>
 
 /**
  * The closing line of an uninstall. An agent with a note is one whose config
- * still has CodeGraph's server in it: the target couldn't take it out, and the
+ * still has GraphCall's server in it: the target couldn't take it out, and the
  * note, printed above, says how to. So it doesn't count as removed, whatever
  * else of its was (opencode's AGENTS.md block, say).
  */
@@ -692,12 +692,12 @@ export function uninstallSummary(
   const said: string[] = [];
   if (done.length > 0) {
     const [s, them] = done.length > 1 ? ['s', 'them'] : ['', 'it'];
-    said.push(`Removed CodeGraph from ${done.length} agent${s}: ${names(done)}. Restart ${them} to apply.`);
+    said.push(`Removed GraphCall from ${done.length} agent${s}: ${names(done)}. Restart ${them} to apply.`);
   }
-  if (left.length > 0) said.push(`CodeGraph is still in the config of ${names(left)}, see above.`);
+  if (left.length > 0) said.push(`GraphCall is still in the config of ${names(left)}, see above.`);
   if (said.length > 0) return said.join(' ') + cliNote;
-  if (cliRemoved) return `No ${location} agent had CodeGraph configured.${cliNote}`;
-  return `CodeGraph was not configured in any ${location} agent — nothing to remove.`;
+  if (cliRemoved) return `No ${location} agent had GraphCall configured.${cliNote}`;
+  return `GraphCall was not configured in any ${location} agent — nothing to remove.`;
 }
 
 /**
@@ -736,7 +736,7 @@ async function resolveTargets(
   const initial = initialValues.length > 0 ? initialValues : ['claude'];
 
   const choice = await clack.multiselect<string>({
-    message: 'Which agents should CodeGraph configure?',
+    message: 'Which agents should GraphCall configure?',
     options: ALL_TARGETS.map((t) => {
       const det = detected.find(({ target }) => target.id === t.id)!.detection;
       const flag = det.installed ? '(detected)' : '(not found)';
@@ -763,9 +763,9 @@ async function resolveTargets(
 
 /**
  * When the live file watcher will be disabled for this project (e.g. WSL2
- * /mnt drives, or CODEGRAPH_NO_WATCH), the index would silently go stale.
+ * /mnt drives, or GRAPHCALL_NO_WATCH), the index would silently go stale.
  * Explain that, and offer to keep it fresh automatically via git hooks
- * (commit / pull / checkout) instead of manual `codegraph sync`.
+ * (commit / pull / checkout) instead of manual `graphcall sync`.
  *
  * No-op on environments where the watcher runs normally, so it's safe to
  * call unconditionally after init.
@@ -779,11 +779,11 @@ export async function offerWatchFallback(
   if (!reason) return; // Watcher runs normally — nothing to set up.
 
   clack.log.warn(`Live file watching is disabled here — ${reason}.`);
-  clack.log.info('Until you re-sync, the CodeGraph index stays frozen — it will not pick up edits on its own.');
+  clack.log.info('Until you re-sync, the GraphCall index stays frozen — it will not pick up edits on its own.');
 
   // No git repo → the commit-hook path doesn't apply; point at manual sync.
   if (!isGitRepo(projectPath)) {
-    clack.log.info('Run `codegraph sync` after changing files to refresh the index.');
+    clack.log.info('Run `graphcall sync` after changing files to refresh the index.');
     return;
   }
 
@@ -798,22 +798,22 @@ export async function offerWatchFallback(
     choice = 'hook';
   } else {
     const sel = await clack.select({
-      message: 'How should CodeGraph keep its index fresh?',
+      message: 'How should GraphCall keep its index fresh?',
       options: [
         { value: 'hook' as const, label: 'Sync on git commit / pull / checkout', hint: 'installs git hooks (recommended)' },
-        { value: 'manual' as const, label: 'I\'ll run `codegraph sync` myself', hint: 'fully manual' },
+        { value: 'manual' as const, label: 'I\'ll run `graphcall sync` myself', hint: 'fully manual' },
       ],
       initialValue: 'hook' as const,
     });
     if (clack.isCancel(sel)) {
-      clack.log.info('Skipped — run `codegraph sync` after changes to refresh the index.');
+      clack.log.info('Skipped — run `graphcall sync` after changes to refresh the index.');
       return;
     }
     choice = sel;
   }
 
   if (choice === 'manual') {
-    clack.log.info('Run `codegraph sync` after changing files to refresh the index.');
+    clack.log.info('Run `graphcall sync` after changing files to refresh the index.');
     return;
   }
 
@@ -823,18 +823,18 @@ export async function offerWatchFallback(
       `Installed git ${result.installed.join(', ')} hook${result.installed.length > 1 ? 's' : ''} — ` +
       'the index refreshes in the background after each.',
     );
-    clack.log.info('Run `codegraph sync` anytime to refresh immediately.');
+    clack.log.info('Run `graphcall sync` anytime to refresh immediately.');
   } else {
     clack.log.warn(
       `Could not install git hooks${result.skipped ? ` (${result.skipped})` : ''}. ` +
-      'Run `codegraph sync` after changes instead.',
+      'Run `graphcall sync` after changes instead.',
     );
   }
   if (result.unsupported && result.unsupported.length > 0) {
     clack.log.warn(
       `Left your ${result.unsupported.join(', ')} hook${result.unsupported.length > 1 ? 's' : ''} unchanged — ` +
       `${result.unsupported.length > 1 ? 'they are' : 'it is'} not a shell script. ` +
-      `Add \`codegraph sync ${projectPath}\` to ${result.unsupported.length > 1 ? 'them' : 'it'} to refresh the index there too.`,
+      `Add \`graphcall sync ${projectPath}\` to ${result.unsupported.length > 1 ? 'them' : 'it'} to refresh the index there too.`,
     );
   }
 }

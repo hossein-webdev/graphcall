@@ -8,7 +8,7 @@
 // (`createRequire(__filename)(<path>)`), that copy. It is evaluated afresh with
 // one line appended that hands out its inner functions, so a reader the module
 // does not export is called as it is written. The port's side is
-// `debugResolveStep('json:<step>', …)` (codegraph-kernel/src/resolve/*.rs).
+// `debugResolveStep('json:<step>', …)` (graphcall-kernel/src/resolve/*.rs).
 import { createRequire, Module } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

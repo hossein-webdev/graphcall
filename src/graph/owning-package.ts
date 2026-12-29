@@ -14,7 +14,7 @@
  * dependency's name; a listing that says "no owning package" is the honest
  * answer until then.
  *
- * Two surfaces render this (`codegraph files` and `codegraph_files`), so the
+ * Two surfaces render this (`graphcall files` and `graphcall_files`), so the
  * grouping and its wording both live here.
  */
 

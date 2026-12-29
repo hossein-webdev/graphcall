@@ -9,7 +9,7 @@ describe('deep function bodies in the fallback extractor', () => {
     await loadGrammarsForLanguages(['typescript', 'kotlin']);
   });
 
-  beforeEach(() => vi.stubEnv('CODEGRAPH_KERNEL', '0'));
+  beforeEach(() => vi.stubEnv('GRAPHCALL_KERNEL', '0'));
   afterEach(() => vi.unstubAllEnvs());
 
   function assertExtraction(filePath: string, language: 'typescript' | 'kotlin', source: string, column: number): void {

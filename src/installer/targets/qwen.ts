@@ -6,8 +6,8 @@
  *     stdio entry as `{ command, args }`.
  *   - Instructions to `QWEN.md`: in `$QWEN_HOME` when global, at the project
  *     root when local.
- *   - With `autoAllow`, `permissions.allow` gains `mcp__codegraph`, Qwen's rule
- *     for every tool of one server. It is not Claude's `mcp__codegraph__*`.
+ *   - With `autoAllow`, `permissions.allow` gains `mcp__graphcall`, Qwen's rule
+ *     for every tool of one server. It is not Claude's `mcp__graphcall__*`.
  *
  * Qwen reads `settings.json` with comments allowed and keeps them when it saves
  * the file, so this target's edits keep them too (see `./json-config.ts`).
@@ -23,10 +23,10 @@ import * as path from 'path';
 import { AgentTarget, DetectionResult, InstallOptions, Location, WriteResult } from './types';
 import {
   editJson,
-  hasCodegraphServer,
+  hasGraphcallServer,
   parseJsonConfig,
-  removeCodegraphServer,
-  upsertCodegraphServer,
+  removeGraphcallServer,
+  upsertGraphcallServer,
 } from './json-config';
 import {
   configDirFromEnv,
@@ -35,7 +35,7 @@ import {
   upsertInstructionsEntry,
 } from './shared';
 
-const ALLOW_RULE = 'mcp__codegraph';
+const ALLOW_RULE = 'mcp__graphcall';
 
 function configDir(loc: Location): string {
   return loc === 'global'
@@ -84,13 +84,13 @@ class QwenTarget implements AgentTarget {
     const file = settingsJsonPath(loc);
     return {
       installed: fs.existsSync(configDir(loc)),
-      alreadyConfigured: hasCodegraphServer(file),
+      alreadyConfigured: hasGraphcallServer(file),
       configPath: file,
     };
   }
 
   install(loc: Location, opts: InstallOptions): WriteResult {
-    const settings = upsertCodegraphServer(
+    const settings = upsertGraphcallServer(
       settingsJsonPath(loc),
       getStdioServerConfig(),
       opts.autoAllow ? addAllowRule : undefined,
@@ -104,14 +104,14 @@ class QwenTarget implements AgentTarget {
   uninstall(loc: Location): WriteResult {
     return {
       files: [
-        removeCodegraphServer(settingsJsonPath(loc), removeAllowRule),
+        removeGraphcallServer(settingsJsonPath(loc), removeAllowRule),
         removeInstructionsEntry(instructionsPath(loc)),
       ],
     };
   }
 
   printConfig(loc: Location): string {
-    const snippet = JSON.stringify({ mcpServers: { codegraph: getStdioServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: getStdioServerConfig() } }, null, 2);
     return `# Add to ${settingsJsonPath(loc)}\n\n${snippet}\n`;
   }
 

@@ -1,6 +1,6 @@
 // The supertypes a type's declarations name, asked by the type's name, for Dart, Scala, Swift and Objective-C
 // (name-matcher.ts: dartSupertypesOf, dartHeadOf, scalaSupertypesOf, swiftDeclOf, swiftHeadOf, objcSupertypesOf)
-// held to their port in the native kernel (codegraph-kernel/src/resolve/named_supertypes.rs), answer for answer,
+// held to their port in the native kernel (graphcall-kernel/src/resolve/named_supertypes.rs), answer for answer,
 // through the debug step `namedSupertypes`
 // (docs/design/kernel-resolution.md).
 //

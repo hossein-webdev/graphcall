@@ -64,7 +64,7 @@ export class AmbiguousConfigPathError extends ConfigNotEditableError {}
 
 function duplicateSetting(file: string, problem: string, removing: boolean): never {
   if (removing) {
-    throw new AmbiguousConfigPathError(`${file} ${problem}, so CodeGraph left it as it is. Remove the CodeGraph server from that file yourself.`);
+    throw new AmbiguousConfigPathError(`${file} ${problem}, so GraphCall left it as it is. Remove the GraphCall server from that file yourself.`);
   }
   throw new ConfigNotEditableError(file, problem);
 }
@@ -259,29 +259,29 @@ export function withoutStrayComma(before: string, after: string): string {
 
 /**
  * What uninstall tells the user about a file with a syntax error that still
- * has CodeGraph's server in it. No notes for any other file. `list` is the key
+ * has GraphCall's server in it. No notes for any other file. `list` is the key
  * the agent keeps its servers under.
  */
 export function leftInPlaceNotes(file: string, text: string, list: string): string[] {
   const problem = syntaxProblem(text);
-  if (problem === null || !namesCodegraphServer(text, list)) return [];
-  return [`${file} ${problem}, so CodeGraph did not change it. Remove "codegraph" from there yourself.`];
+  if (problem === null || !namesGraphcallServer(text, list)) return [];
+  return [`${file} ${problem}, so GraphCall did not change it. Remove "graphcall" from there yourself.`];
 }
 
 /**
- * Whether a text with a syntax error has a `codegraph` key that is CodeGraph's
+ * Whether a text with a syntax error has a `graphcall` key that is GraphCall's
  * server. The parser reads on past an error, and says where most keys are: ours
  * is one anywhere below `list` (a missing brace nests it deeper than it was
  * written) or at the top. A key with that name elsewhere is the user's. One the
  * parser never reached is taken for ours. Comments hold no keys.
  */
-function namesCodegraphServer(text: string, list: string): boolean {
+function namesGraphcallServer(text: string, list: string): boolean {
   const body = splitBom(text)[1];
   let placed = 0;
   let ours = false;
   visit(body, {
     onObjectProperty: (name, _offset, _length, _line, _character, parents) => {
-      if (name !== 'codegraph') return;
+      if (name !== 'graphcall') return;
       placed++;
       const above = parents();
       if (above.length === 0 || above.includes(list)) ours = true;
@@ -295,7 +295,7 @@ function namesCodegraphServer(text: string, list: string): boolean {
   while (scanner.getPosition() < body.length) {
     scanner.scan();
     const colon = body[scanner.getTokenOffset()] === ':';
-    if (colon && (previous === 'codegraph' || previous === "'codegraph'")) keys++;
+    if (colon && (previous === 'graphcall' || previous === "'graphcall'")) keys++;
     previous = colon ? '' : scanner.getTokenValue();
   }
   return keys > placed;

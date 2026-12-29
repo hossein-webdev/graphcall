@@ -52,8 +52,8 @@ npm-debug.log*
 # public engine repo (see the IP boundary in CLAUDE.md)
 docs/business/
 
-# CodeGraph data directories (in test projects)
-.codegraph/
+# GraphCall data directories (in test projects)
+.graphcall/
 
 test_frameworks
 

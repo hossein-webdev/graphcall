@@ -1,6 +1,6 @@
 /**
  * name-matcher.ts's Go source functions (`blankGoCode` and `goClosing`) in the native kernel
- * (codegraph-kernel/src/resolve/go_scopes.rs), function for function, through
+ * (graphcall-kernel/src/resolve/go_scopes.rs), function for function, through
  * `debugResolveLookup('goBlank' | 'goClosing' | 'time:…', …)` (docs/design/kernel-resolution.md).
  *
  * - `blankGoCode`: every written Go text and its CRLF form, 3,000 random texts of one to forty
@@ -12,7 +12,7 @@
  *   blanked in under two seconds. The reference is not run on either of them.
  *
  * The reference is the TypeScript source transpiled as the build compiles it
- * (scripts/resolve-go-scopes-lib.mjs). Skipped when no kernel is built (CODEGRAPH_KERNEL_EXPECT=1
+ * (scripts/resolve-go-scopes-lib.mjs). Skipped when no kernel is built (GRAPHCALL_KERNEL_EXPECT=1
  * makes that a failure elsewhere).
  */
 import { describe, it, expect } from 'vitest';
@@ -31,12 +31,12 @@ import {
 } from '../scripts/resolve-go-scopes-lib.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 
-// CODEGRAPH_GO_SCOPE_REFERENCE names another copy of the source, with one piece of the reference
+// GRAPHCALL_GO_SCOPE_REFERENCE names another copy of the source, with one piece of the reference
 // broken on purpose, to check that this file notices the break.
-const REFERENCE_SOURCE = process.env.CODEGRAPH_GO_SCOPE_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
+const REFERENCE_SOURCE = process.env.GRAPHCALL_GO_SCOPE_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
 const R = referenceFromSource(fs.readFileSync(REFERENCE_SOURCE, 'utf8'), ts);
 
 const BATCH = 200;

@@ -34,7 +34,7 @@ describe('writer lock (#1740)', () => {
 
   function makeProject(): string {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg1740-lock-'));
-    fs.mkdirSync(path.join(dir, '.codegraph'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.graphcall'), { recursive: true });
     return dir;
   }
 
@@ -82,10 +82,10 @@ describe('writer lock (#1740)', () => {
       expect(r.existing?.pid).toBe(holder.pid);
       const msg = writerLockHeldMessage(r.existing, r.pidPath);
       expect(msg).toMatch(/writer lock held/i);
-      expect(msg).toMatch(/CODEGRAPH_NO_DAEMON/);
-      // `codegraph daemon` is the picker that stops the shared daemon; the CLI
-      // rejects `codegraph daemon stop` (#2770).
-      expect(msg).toContain('pick it in `codegraph daemon`');
+      expect(msg).toMatch(/GRAPHCALL_NO_DAEMON/);
+      // `graphcall daemon` is the picker that stops the shared daemon; the CLI
+      // rejects `graphcall daemon stop` (#2770).
+      expect(msg).toContain('pick it in `graphcall daemon`');
       expect(msg).not.toMatch(/daemon stop/);
     }
   });
@@ -115,7 +115,7 @@ describe('writer lock (#1740)', () => {
     expect(readWriterLock(root)).toEqual({ ...before, ready: true });
   });
 
-  /** Entries of the project's `.codegraph/` that are temporary files. */
+  /** Entries of the project's `.graphcall/` that are temporary files. */
   function tempFiles(root: string): string[] {
     return fs.readdirSync(path.dirname(getWriterPidPath(root))).filter((name) => name.endsWith('.tmp'));
   }

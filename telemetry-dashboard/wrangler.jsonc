@@ -1,16 +1,16 @@
-// codegraph telemetry dashboard — see README.md.
+// graphcall telemetry dashboard — see README.md.
 // Secrets are NOT configured here: ADMIN_PASSWORD and SESSION_SECRET are set
 // via `wrangler secret put`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "codegraph-telemetry-dashboard",
+  "name": "graphcall-telemetry-dashboard",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-28",
 
   // Private admin surface. Same pattern as the ingest worker: a custom domain
-  // that auto-provisions DNS + cert from the getcodegraph.com zone, with
+  // that auto-provisions DNS + cert from the getgraphcall.com zone, with
   // workers.dev off so there is no second, undocumented way in.
-  "routes": [{ "pattern": "stats.getcodegraph.com", "custom_domain": true }],
+  "routes": [{ "pattern": "stats.getgraphcall.com", "custom_domain": true }],
   "workers_dev": false,
 
   "observability": { "enabled": true, "head_sampling_rate": 1 },
@@ -39,7 +39,7 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "codegraph-telemetry",
+      "database_name": "graphcall-telemetry",
       "database_id": "5ed36dfb-d2d7-4e35-9e63-a1b99d0b1ed3"
     }
   ],

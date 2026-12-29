@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { extractFromSource } from '../src/extraction';
 import { initGrammars, loadGrammarsForLanguages } from '../src/extraction/grammars';
 import { tryKernelExtract, resetKernelForTests } from '../src/extraction/kernel';
@@ -20,14 +20,14 @@ import type { ExtractionResult } from '../src/types';
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
-const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.CODEGRAPH_KERNEL_EXPECT === '1';
+const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.GRAPHCALL_KERNEL_EXPECT === '1';
 
-const ENV_KEYS = ['CODEGRAPH_KERNEL', 'CODEGRAPH_KERNEL_LANGS'] as const;
+const ENV_KEYS = ['GRAPHCALL_KERNEL', 'GRAPHCALL_KERNEL_LANGS'] as const;
 
 const CONSUMER = `public class Mailer
 {
@@ -82,11 +82,11 @@ describe('C# null-conditional receivers are recorded with plain dots (#2906)', (
 
   function extract(backend: 'kernel' | 'wasm', source: string): ExtractionResult {
     if (backend === 'wasm') {
-      process.env.CODEGRAPH_KERNEL = '0';
+      process.env.GRAPHCALL_KERNEL = '0';
       return extractFromSource('Consumer.cs', source, 'csharp');
     }
-    delete process.env.CODEGRAPH_KERNEL;
-    process.env.CODEGRAPH_KERNEL_LANGS = 'all';
+    delete process.env.GRAPHCALL_KERNEL;
+    process.env.GRAPHCALL_KERNEL_LANGS = 'all';
     const result = tryKernelExtract('Consumer.cs', source, 'csharp');
     expect(result, 'kernel extraction').not.toBeNull();
     return result!;
@@ -113,27 +113,27 @@ describe('C# null-conditional receivers are recorded with plain dots (#2906)', (
 
 describe.each(['default', 'wasm'])('C# null-conditional calls link the receiver type\'s method (%s)', (backend) => {
   let root = '';
-  let cg: CodeGraph | undefined;
+  let cg: GraphCall | undefined;
   let kernel: string | undefined;
 
   beforeAll(async () => {
-    kernel = process.env.CODEGRAPH_KERNEL;
-    if (backend === 'wasm') process.env.CODEGRAPH_KERNEL = '0';
-    else delete process.env.CODEGRAPH_KERNEL;
+    kernel = process.env.GRAPHCALL_KERNEL;
+    if (backend === 'wasm') process.env.GRAPHCALL_KERNEL = '0';
+    else delete process.env.GRAPHCALL_KERNEL;
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-cs-nullcond-'));
     fs.writeFileSync(
       path.join(root, 'App.csproj'),
       '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>\n',
     );
     fs.writeFileSync(path.join(root, 'Consumer.cs'), CONSUMER);
-    cg = await CodeGraph.init(root, { index: true });
+    cg = await GraphCall.init(root, { index: true });
   }, 60_000);
 
   afterAll(() => {
     cg?.close();
     if (root) fs.rmSync(root, { recursive: true, force: true });
-    if (kernel === undefined) delete process.env.CODEGRAPH_KERNEL;
-    else process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel === undefined) delete process.env.GRAPHCALL_KERNEL;
+    else process.env.GRAPHCALL_KERNEL = kernel;
   });
 
   /** `<caller> -> <callee>` for every call edge into a `Send`. */

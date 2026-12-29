@@ -1,6 +1,6 @@
 // pascal-scope.ts' readers of a text and its patterns, both engines: the
 // reference's own function or pattern (the compiled module, dist/) and the
-// kernel's step (codegraph-kernel/src/resolve/pascal_steps.rs,
+// kernel's step (graphcall-kernel/src/resolve/pascal_steps.rs,
 // `debugResolveLookup('pascal:<reader>')`), each answer written as the same
 // JSON. Used by scripts/resolve-pascal-readers-proof.mjs and
 // __tests__/kernel-resolve-pascal-scope.test.ts.
@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-export const DIST = process.env.CODEGRAPH_PASCAL_DIST ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+export const DIST = process.env.GRAPHCALL_PASCAL_DIST ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
 /** The compiled module `rel` loaded afresh, with `names` (its own top-level bindings) handed out. */
 export function reach(rel, names) {

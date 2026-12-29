@@ -1,6 +1,6 @@
 // Ruby's ancestry (name-matcher.ts: rubyTestSuite, isRubyDeclarationVisible, rubyRunOf,
 // rubyNamespacesNamed, rubyConstantQn, rubyMixinsOf, rubyAncestry, rubyMethodsOf, rubyClassMethodOf)
-// held to its port in the native kernel (codegraph-kernel/src/resolve/ruby_ancestry.rs), answer for
+// held to its port in the native kernel (graphcall-kernel/src/resolve/ruby_ancestry.rs), answer for
 // answer, through the debug step `rubyAncestry` (docs/design/kernel-resolution.md).
 //
 // Shared by __tests__/kernel-resolve-ruby-ancestry.test.ts and the one-off proofs.

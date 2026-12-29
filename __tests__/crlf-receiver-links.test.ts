@@ -19,7 +19,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 const text = (...lines: string[]): string => [...lines, ''].join('\n');
 
@@ -166,7 +166,7 @@ describe.each(Object.keys(PROJECTS))('%s', (shape) => {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       fs.writeFileSync(path.join(root, file), content.replace(/\n/g, eol));
     }
-    const cg = await CodeGraph.init(root, { index: true });
+    const cg = await GraphCall.init(root, { index: true });
     try {
       const route = [...cg.getNodesByKind('method'), ...cg.getNodesByKind('function')].filter((n) => n.name === 'route');
       expect(route).toHaveLength(1);

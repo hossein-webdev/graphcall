@@ -1,8 +1,8 @@
 {
-  "name": "codegraph-telemetry-dashboard",
+  "name": "graphcall-telemetry-dashboard",
   "private": true,
   "type": "module",
-  "description": "Password-gated admin dashboard over the codegraph telemetry D1 database (stats.getcodegraph.com)",
+  "description": "Password-gated admin dashboard over the graphcall telemetry D1 database (stats.getgraphcall.com)",
   "scripts": {
     "vendor": "node scripts/vendor-assets.mjs",
     "dev": "npm run vendor && wrangler dev",

@@ -1,10 +1,10 @@
 # Resolution in the native kernel
 
-The native kernel (`codegraph-kernel/`) extracts every supported language and template format with
+The native kernel (`graphcall-kernel/`) extracts every supported language and template format with
 the TypeScript reference's result. The next layer is **resolution** (`src/resolution/`): turning
 the names a file mentions into edges. It moves into the kernel the way extraction did, piece by
 piece: each TypeScript function stays as the **reference** (the definition of correct, quirks
-included) and the **fallback**, and its port in `codegraph-kernel/src/resolve/` answers for it
+included) and the **fallback**, and its port in `graphcall-kernel/src/resolve/` answers for it
 only where it gives the reference's answer.
 
 This page is the base every later package stands on: the seam (how a Rust function reads the
@@ -18,7 +18,7 @@ for adding a function. Three small functions prove the seam end to end: `js-supe
 Every resolution strategy reads the graph through one interface, `ResolutionContext`
 (`src/resolution/types.ts`, 42 members), answered by the resolver's `createContext()` from its
 caches, the database and the disk. A Rust function takes what its reference takes: the reference
-(`UnresolvedRef`) and a context, `trait Context` (`codegraph-kernel/src/resolve/context.rs`): the
+(`UnresolvedRef`) and a context, `trait Context` (`graphcall-kernel/src/resolve/context.rs`): the
 same 42 members, in snake case, in the order of `MEMBERS` (mirrored by `RESOLVE_MEMBERS` in
 `src/extraction/kernel/layout.ts`; the loader routes nothing to a binary whose table differs).
 A member the reference marks optional returns `Option` (`None`: the context has no such member,
@@ -92,7 +92,7 @@ byte budget:
   answered by callbacks alone, and never on a reference another instance handed over.
 - **A session ends** when its resolver says so (`ReferenceResolver.endKernelSession`: the fresh
   resolver of `refreshSynthesis` in its `finally`, a resolver worker on close or reopen, a
-  `CodeGraph` on close or when it replaces its resolver); a resolver that never says so is ended
+  `GraphCall` on close or when it replaces its resolver); a resolver that never says so is ended
   when the garbage collector collects it (a `FinalizationRegistry`), and a thread holding more than
   64 sessions drops the least recently used (its next run starts empty). An ended resolver's
   contexts are still answered, by callbacks alone.
@@ -190,24 +190,24 @@ to 18% slower than the TypeScript path while the port gave nothing back until a 
 resolves in Rust. The rule is that the route is never slower than the release. So a function is
 switched on per language later, when that language resolves wholly in the kernel. The switches:
 
-- `CODEGRAPH_KERNEL_RESOLVE=1` (or `on`): the kernel answers, the reference is the fallback.
-- `CODEGRAPH_KERNEL_RESOLVE=check`: both engines answer, and the answers are compared (below).
-- `CODEGRAPH_KERNEL_RESOLVE` unset, empty or `0`, or `CODEGRAPH_KERNEL=0`: the reference. Any other
+- `GRAPHCALL_KERNEL_RESOLVE=1` (or `on`): the kernel answers, the reference is the fallback.
+- `GRAPHCALL_KERNEL_RESOLVE=check`: both engines answer, and the answers are compared (below).
+- `GRAPHCALL_KERNEL_RESOLVE` unset, empty or `0`, or `GRAPHCALL_KERNEL=0`: the reference. Any other
   value is the reference too, with one warning per process.
 
 A call:
 
-1. **Off** (unset, `0`, the kill switch `CODEGRAPH_KERNEL=0`, no binary, a binary that does not
+1. **Off** (unset, `0`, the kill switch `GRAPHCALL_KERNEL=0`, no binary, a binary that does not
    list the name in `contractInfo().resolve`, or one whose `resolveMembers` differ): the reference.
 2. **The gate** false: `notMine` (`undefined`, `null` or `false`, the reference's own first
    refusal) without a crossing. The gate is the cheap test of the function's first refusals (its
    language, its kind, the shape of its name), and must be exactly those: check mode proves it.
-3. **On** (`CODEGRAPH_KERNEL_RESOLVE=1`): `resolveBegin` (once per reference object), then `resolveRun(session, view,
+3. **On** (`GRAPHCALL_KERNEL_RESOLVE=1`): `resolveBegin` (once per reference object), then `resolveRun(session, view,
    epoch, generation, presence, id, host)`. A *defer* (a value the kernel cannot hold, a callback
    that threw, a session the kernel no longer holds) is answered by the reference, which meets the
    same failure itself if it is one; a kernel failure (a panic, under `extract_file`'s guards:
    `panic_guard::catch` and `stack::run_guarded`) too, with one warning per function.
-4. **Check** (`CODEGRAPH_KERNEL_RESOLVE=check`): both engines, below.
+4. **Check** (`GRAPHCALL_KERNEL_RESOLVE=check`): both engines, below.
 
 `contractInfo()` lists `resolve` (the functions, in the order `resolveRun` numbers them),
 `resolveMembers` and `resolveHelpers`. A binary built before resolution lists none of them and every
@@ -217,7 +217,7 @@ whose members are numbered otherwise is not routed to.
 Counts per function and thread (`kernelRouteCounts()`): calls, the reference's (route off), kept
 back by the gate, answered by the kernel, deferred, failed, differences, gate violations, and of
 the answers past the gate how many were a result, `null`, `true`. With
-`CODEGRAPH_KERNEL_RESOLVE_STATS=<file>` each thread appends its counts as a JSON line (the main
+`GRAPHCALL_KERNEL_RESOLVE_STATS=<file>` each thread appends its counts as a JSON line (the main
 thread as the process exits, a resolver worker as it closes).
 
 ### Check mode
@@ -431,7 +431,7 @@ the written cases and the real projects do.
    `export const foo = routed('foo', gate, fooReference, notMine)` (or `routedOnReference`). The
    gate is exactly the reference's first refusals; the reference calls other references, never the
    routed names.
-3. **Port statement for statement** in `codegraph-kernel/src/resolve/<module>.rs`, reading the graph
+3. **Port statement for statement** in `graphcall-kernel/src/resolve/<module>.rs`, reading the graph
    only through `&dyn Context`. JavaScript's semantics: offsets and columns in UTF-16 code units
    (`resolve/js.rs` for `slice`, `startsWith`, an array read with any number; `jstext.rs` for `\s`,
    `\w`, `\b`, `trim`); a regular expression written out by hand beside its JavaScript source, or
@@ -447,7 +447,7 @@ the written cases and the real projects do.
    them three ways (the reference, the port on data, the port through the route in check mode).
    Run `scripts/resolve-parity.mjs` over real projects that exercise the function (zero
    differences, zero gate violations), `scripts/benchmarks/large-files/compare-graphs.mjs` against
-   the base with both parsers (`CODEGRAPH_KERNEL_LANGS=none` reads with the wasm extractor and keeps
+   the base with both parsers (`GRAPHCALL_KERNEL_LANGS=none` reads with the wasm extractor and keeps
    the route on), the test files that name the module, and plant faults.
 6. **Document** the quirks in the module's comment and the counts in the pull request.
 
@@ -470,7 +470,7 @@ counts and no difference. Of the answers past the gate: `matchJsSuperCall` 76 re
 `matchCppConstructor` 426 results and 1,208 `null`, `matchShopifyThemeFile` 205 results.
 
 **Graphs**: identical to the base's (no route) on the six, with the kernel's extraction and with the
-wasm extractor (`CODEGRAPH_KERNEL_LANGS=none`, route on), and with the kill switch.
+wasm extractor (`GRAPHCALL_KERNEL_LANGS=none`, route on), and with the kill switch.
 
 **Planted faults**, one at a time in a copy: an answer kept past an epoch (refused by the Rust test
 of the sessions and the epoch test of the suite), one view's answer used for another (the view
@@ -491,7 +491,7 @@ mode over Chart.js, whose index stopped at the first difference).
 | `matchJsSuperCall`, TypeScript calls, lines kept | 513 ns | 1,702 ns |
 | `resolveOne` over every reference of nest (151,067), one thread | 3,330 ms | 3,602 ms (+8.2%) |
 | `resolveOne` over every reference of SFML (73,355), one thread | 1,530 ms | 1,634 ms (+6.8%) |
-| Whole index of nest (`CodeGraph.init`; the first round, before the switches were read per reference) | 7,770 ms | 7,823 ms (+0.7%) |
+| Whole index of nest (`GraphCall.init`; the first round, before the switches were read per reference) | 7,770 ms | 7,823 ms (+0.7%) |
 | Whole index of SFML (likewise) | 6,203 ms | 6,324 ms (+2.0%) |
 
 A call that crosses pays the hand-over and the run, 1.2 to 2.5 µs. That is the interim cost of one
@@ -1210,7 +1210,7 @@ members, and keep the answer under (file, language) for the epoch. The reference
 (`createContext` in `src/resolution/index.ts`) are:
 
 - `getImportMappings(filePath, language)`: an LRU (`importMappingCache`, `resolveCacheLimit()`
-  entries, 5,000 unless `CODEGRAPH_RESOLVER_CACHE_SIZE` says otherwise) keyed by the **file alone**;
+  entries, 5,000 unless `GRAPHCALL_RESOLVER_CACHE_SIZE` says otherwise) keyed by the **file alone**;
   on a miss it reads `this.context.readFile(filePath)` (the resolver's `readFileCached`: the file
   through `withoutLongRuns`, from its own content cache), answers and caches `[]` when the text is
   absent or empty, else `extractImportMappings(filePath, content, language)`. The first caller's
@@ -2093,7 +2093,7 @@ compares them (UTF-16 lengths where it counts: Lua's shared prefix, `reduce` ove
   (`--crlf`), 16 projects, 68,875 references, 0 differences, 25 deferred.
 - **The reference's own tests in check mode**: the 133 test files of the reference's import
   suites (`import-*`, `*default*`, `barrel*`, `ambient*`, `require-*`, `sync-*`, `resolution*`, the
-  Python, Go, Rust, PHP, Dart, Lua and JVM import suites…) run with `CODEGRAPH_KERNEL_RESOLVE=check`:
+  Python, Go, Rust, PHP, Dart, Lua and JVM import suites…) run with `GRAPHCALL_KERNEL_RESOLVE=check`:
   133 files, 1,612 tests passed; 33,878 calls of the function, 33,512 answered by the kernel and
   compared, 2 deferred (a receiver pattern), 364 run by the reference alone (tests that turn the
   kernel or the route off), 0 differences, 0 gate violations; every one of the thirteen helpers crossed.
@@ -2713,7 +2713,7 @@ vocabulary at one and two tokens in eight places; texts on which one rule of the
 decides an answer (a review broke the reference one rule at a time, 75 breaks, and found 16 the file
 did not notice, then two of 22 more it held back: the clauses after a `for` head's first `;`, and
 `late` read as a type; with their texts, and those of 11 of 59 further breaks it had missed, it notices
-every break that can change an answer (`CODEGRAPH_DART_SCOPE_REFERENCE` names a broken copy of
+every break that can change an answer (`GRAPHCALL_DART_SCOPE_REFERENCE` names a broken copy of
 the module for the file to hold the port to): three cannot, `=>` inside type arguments, whose `=`
 ends the scan first, a line comment's scan resuming past its line feed, and the later of two scopes
 that start together); random and damaged texts; and eighteen growth shapes at 250,000, one million and four
@@ -2935,7 +2935,7 @@ nlohmann/json 72,547 / 43,925 / 28,622, then 72,547 / 66,352 / 6,195; typelevel/
 zod, pydantic) the same counts as one thread, no difference, no violation.
 
 **The branch counts** (`seam_gates::branch`, the proof's per-branch table) are kept only when a
-thread asks (`resolveSeamBranchCounting(true)`: the route asks when `CODEGRAPH_KERNEL_RESOLVE_STATS`
+thread asks (`resolveSeamBranchCounting(true)`: the route asks when `GRAPHCALL_KERNEL_RESOLVE_STATS`
 names a counts file, the harness and the test file ask): otherwise each answer costs one test of a
 thread-local flag.
 
@@ -3231,7 +3231,7 @@ is asked of every stub below each one (the scope's table answers each once).
   over its limit is measured again with the size before it until it is not, six times more at most,
   and judged by the least of each (a pause of a loaded machine passes; a reader gone quadratic does
   not).
-- **Speed** (reported, not a gate; a whole index, `codegraph init`, route on against off, three rounds
+- **Speed** (reported, not a gate; a whole index, `graphcall init`, route on against off, three rounds
   interleaved, medians, one-core sweeps beside other jobs): typelevel/cats off 6,936 ms, on 7,642;
   colinhacks/zod off 7,154, on 6,743; the Composable Architecture off 4,492, on 5,110. The rounds spread
   over two seconds on the shared machine; the crossing per gate call is the interim price, which the
@@ -3452,7 +3452,7 @@ lowercased.
 
 ### How it was proven
 
-Check mode (`scripts/resolve-parity.mjs`, `CODEGRAPH_KERNEL_RESOLVE=check`) over thirteen Pascal
+Check mode (`scripts/resolve-parity.mjs`, `GRAPHCALL_KERNEL_RESOLVE=check`) over thirteen Pascal
 projects, Delphi and Free Pascal (counts of their Pascal and include files): forms applications
 (HeidiSQL, 44 forms; DelphiMVCFramework, 156), Lazarus projects (BGRABitmap, 142 project files;
 CudaText, 26 Lazarus forms), `{$ifdef}`- and include-heavy code (mORMot 2, 8,787 conditions and 664
@@ -3529,7 +3529,7 @@ file that ends a declaration with a comma: neither text declares a node there).
 
 A review then broke the compiled reference 549 more ways of its own choosing, none taken from the 240. The test file as it first stood saw 338 of them; it was widened with a written case for each shape it had missed, and now fails on 548. The one left changes no answer: it makes the includer's nearness count the characters two paths share instead of the folders, and a longer shared start holds every slash of a shorter one, so the two counts order paths alike; only a path that starts with a slash and shares nothing could differ, and the index holds relative paths.
 
-Planted faults of the port (each alone, the crate built apart, `CODEGRAPH_KERNEL_PATH`), the test
+Planted faults of the port (each alone, the crate built apart, `GRAPHCALL_KERNEL_PATH`), the test
 file run against each:
 
 | Fault | Tests failed |
@@ -3592,7 +3592,7 @@ units looked through one by one, last first). The port's indexes above are what 
 Per call the port costs more than the reference where the reference's answer is cheap (one crossing
 a call, a few microseconds).
 
-Speed: the two largest projects indexed whole (`codegraph init`), the route on against off, three
+Speed: the two largest projects indexed whole (`graphcall init`), the route on against off, three
 runs interleaved, under the machine's heavy lock (a timed step; this work's own test runs ran during its first
 two minutes): mORMot 2 off 14,029 / 14,095 / 12,180 ms, on 17,003 / 14,705 / 13,716 ms, medians
 14,029 and 14,705 (+4.8%); DelphiMVCFramework off 11,174 / 11,358 / 10,975 ms, on 13,700 / 11,908 /
@@ -3854,7 +3854,7 @@ gives one empty line, so its check of the count refuses the frame).
 | importBindingTail | 891,203 | 535,749 | 355,454 | 0 | 0 | 0 |
 | pythonRootFingerprint | 26 | 0 | 26 | 0 | 0 | 0 |
 
-  With the resolver workers allowed (`--pool`, `CODEGRAPH_RESOLVE_WORKERS=2`; excalidraw, pydantic,
+  With the resolver workers allowed (`--pool`, `GRAPHCALL_RESOLVE_WORKERS=2`; excalidraw, pydantic,
   laravel/framework, okio; three threads counted each): the same counts, no difference.
 - **The functions an index asks seldom or never** (`scripts/resolve-import-rest-calls.mjs`: after an index, in
   check mode through the resolver's own context: `moduleDefaultExport` of every JS-family file,
@@ -3888,7 +3888,7 @@ gives one empty line, so its check of the count refuses the frame).
   resolvePhpQualifiedClassRef 95,901, resolveTsQualifiedTypeRef 88,594, isBoundToOutOfRepoImport 83,016,
   importBindingTail 103,056, resolvePhpImportedStaticCall 53,136, resolveJvmImport 50,300, reachesAmbientModule
   2,235, moduleDefaultExport 1,838, the Python scopes 358 to 364 each.
-- **Branches** (`CODEGRAPH_KERNEL_RESOLVE_BRANCHES=1`: a counter behind a flag read once, drained into the stats
+- **Branches** (`GRAPHCALL_KERNEL_RESOLVE_BRANCHES=1`: a counter behind a flag read once, drained into the stats
   line as `branches`): every one of the port's 80 branches taken at least 50 times, counted on the real indexes of
   the check-mode table / the calls and sync scripts / the harness over 13 projects / the test file. Two are taken
   by the test file alone, from fixtures written for them (a script folder's module a script below it imports,
@@ -4066,7 +4066,7 @@ pushes each name and turns the list once: on the review's reproducer, port 4.2 /
 
 ### Speed
 
-Whole index, one core, three runs interleaved, the route on against off (`CODEGRAPH_KERNEL_RESOLVE=0`), medians:
+Whole index, one core, three runs interleaved, the route on against off (`GRAPHCALL_KERNEL_RESOLVE=0`), medians:
 laravel/framework 18,106 ms on, 17,143 off (+5.6%); excalidraw 13,312 on, 12,604 off (+5.6%). The route is
 slower: most of these functions are cheap in the reference, and a call the gate lets through pays a crossing
 (and `importBindingTail`'s pays two more, its host helpers) for work of a few microseconds. Their value comes
@@ -4078,7 +4078,7 @@ crossing.
 `src/resolution/name-matcher.ts` reads a Go text into the names its functions, blocks and statements
 declare, and answers questions about them: which declaration a name at a line and column refers to,
 whether a declaration is redeclared in its block, and through which qualifier a reference is written.
-The port is `codegraph-kernel/src/resolve/go_scopes.rs`, a leaf: nothing is routed, no file under `src/`
+The port is `graphcall-kernel/src/resolve/go_scopes.rs`, a leaf: nothing is routed, no file under `src/`
 changed, and its entries are reached through `debugResolveLookup`.
 
 ### What the port holds
@@ -4250,7 +4250,7 @@ The file took 15.5 seconds in each of three runs on the machine that measured it
 
 ## Go's type positions (`goTypePositionTarget`)
 
-The port is `codegraph-kernel/src/resolve/go_type_positions.rs`, routed in the gate form (`routedGate`,
+The port is `graphcall-kernel/src/resolve/go_type_positions.rs`, routed in the gate form (`routedGate`,
 as `gateTypeParameter` is: `gateOf` is `() => true`, see below). The reference is
 `goTypePositionTargetReference` in `src/resolution/name-matcher.ts`; `goTypePositionTarget` is the routed
 function the seam calls (`gateTargetKind` in `src/resolution/index.ts`, the branch "A Go type position").
@@ -4464,7 +4464,7 @@ head, type parameters and arguments left out), Python (the base list), and Java,
 `extends` or `implements`, or after the first `:`). Dart, Swift, Objective-C and Scala ask the project by the
 class's name; those are the supertypes a type's declarations name (a separate module), and the dispatcher joins them later.
 
-The port is `codegraph-kernel/src/resolve/head_supertypes.rs`, leaves over the kernel's `Context`: the core
+The port is `graphcall-kernel/src/resolve/head_supertypes.rs`, leaves over the kernel's `Context`: the core
 `head_supertypes_of` takes the lines directly, and `head_supertypes` is the core on the lines a context gives. The
 debug step `headSupertypes` frames a batch: the batch's reference side gets getFileLines (each file crosses as its
 lines) or only readFile (each file crosses as its text, which the port splits with the splitter `lines_of` uses).
@@ -4712,7 +4712,7 @@ their names; one lines key for every file; the spans of every node kind. Six wer
 existing tests. The `included do` search and the spans of every node kind were not, and each got a written model
 that the tests then hold (an `included do` that never closes, followed by one at another indentation that does,
 with an `extend` inside; an `include` line inside a method of the class). The test file also reads another copy
-of the reference, named by `CODEGRAPH_RUBY_ANCESTRY_REFERENCE`: with one line of that copy changed (`push` for
+of the reference, named by `GRAPHCALL_RUBY_ANCESTRY_REFERENCE`: with one line of that copy changed (`push` for
 `unshift` in `rubyMixinsOf`), 13 tests fail on an answer.
 
 ### Growth
@@ -4942,7 +4942,7 @@ Windows, under a strict heavy ticket).
 ## The name matcher's shared predicates, second half
 
 The second half of name-matcher.ts's shared core: the predicates and small matchers that every language's
-references run (`codegraph-kernel/src/resolve/nm_core_b.rs`). Nothing is routed: no TypeScript function calls
+references run (`graphcall-kernel/src/resolve/nm_core_b.rs`). Nothing is routed: no TypeScript function calls
 these yet. Later Rust code calls them, and each is proven against its reference through the debug step
 `json:nmCoreB` (`scripts/resolve-name-matcher-core-b-lib.mjs`, `scripts/resolve-name-matcher-core-b-cases.mjs`, `scripts/resolve-name-matcher-core-b-written.mjs`,
 `scripts/resolve-name-matcher-core-b-proof.mjs`, `scripts/resolve-name-matcher-core-b-projects.mjs`, `__tests__/kernel-resolve-name-matcher-core-b.test.ts`).

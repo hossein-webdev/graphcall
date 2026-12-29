@@ -1,5 +1,5 @@
 {
- "note": "The projects the reference's own Pascal suites (__tests__/pascal-*.test.ts) index, captured as written by running those suites with CodeGraph.init wrapped; held to check mode by kernel-resolve-pascal-scope.test.ts.",
+ "note": "The projects the reference's own Pascal suites (__tests__/pascal-*.test.ts) index, captured as written by running those suites with GraphCall.init wrapped; held to check mode by kernel-resolve-pascal-scope.test.ts.",
  "projects": [
   {
    "name": "project 0",
@@ -369,9 +369,9 @@
    }
   },
   {
-   "name": ".inc language detection (#2279) > index and sync > honors a codegraph.json .inc mapping through index and sync",
+   "name": ".inc language detection (#2279) > index and sync > honors a graphcall.json .inc mapping through index and sync",
    "files": {
-    "codegraph.json": "{\"extensions\":{\".inc\":\"php\"}}",
+    "graphcall.json": "{\"extensions\":{\".inc\":\"php\"}}",
     "defs.inc": "{ Compiler version switches }\n{$IFDEF VER150}\n  {$DEFINE DELPHI7}\n{$ENDIF}\n{$IFNDEF FPC}\n  {$WARN SYMBOL_PLATFORM OFF}\n{$ELSE}\n  {$MODE DELPHI}{$H+}\n{$ENDIF}\n"
    }
   },

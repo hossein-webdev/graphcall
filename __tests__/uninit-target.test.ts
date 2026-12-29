@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { installGitSyncHook } from '../src/sync/git-hooks';
 import { WASM_RUNTIME_FLAGS } from '../src/extraction/wasm-runtime-flags';
 
-const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const bin = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const preload = path.join(__dirname, 'fixtures/uninit-target-barriers.cjs');
 const barrierNames = ['before-stat', 'removed', 'missing'];
 let root: string;
@@ -18,7 +18,7 @@ let indexDir: string;
 let processes: ReturnType<typeof start>[];
 
 function db(project: string) {
-  return path.join(project, indexDir, 'codegraph.db');
+  return path.join(project, indexDir, 'graphcall.db');
 }
 
 function start(cwd: string, args: string[], options: {
@@ -32,8 +32,8 @@ function start(cwd: string, args: string[], options: {
   ], {
     cwd,
     env: {
-      ...process.env, CODEGRAPH_DIR: wsl ? undefined : indexDir, CODEGRAPH_NO_DAEMON: '1',
-      CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1', NO_COLOR: '1',
+      ...process.env, GRAPHCALL_DIR: wsl ? undefined : indexDir, GRAPHCALL_NO_DAEMON: '1',
+      GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1', NO_COLOR: '1',
       GIT_CEILING_DIRECTORIES: root,
       UNINIT_TEST_MODE: mode, UNINIT_TEST_DB: target, UNINIT_TEST_BARRIER: barriers,
       UNINIT_TEST_WSL_ROOT: wsl ? parent : undefined,
@@ -125,7 +125,7 @@ beforeEach(() => {
   child = path.join(parent, 'child');
   barriers = path.join(root, 'barriers');
   fs.mkdirSync(barriers);
-  indexDir = '.codegraph';
+  indexDir = '.graphcall';
   processes = [];
 });
 
@@ -160,7 +160,7 @@ it.each(['active', 'finished'] as const)('refuses to select the parent when a ch
     release('removed');
     const result = await finish(rebuild);
     expect(result.status, result.out).toBe(0);
-    for (const name of ['rebuild.pid', 'writer.pid', 'codegraph.lock']) {
+    for (const name of ['rebuild.pid', 'writer.pid', 'graphcall.lock']) {
       expect(fs.existsSync(path.join(child, indexDir, name))).toBe(false);
     }
   }
@@ -173,7 +173,7 @@ it.each(['active', 'finished'] as const)('refuses to select the parent when a ch
 }, 60_000);
 
 it('refuses a stale missing result without a build lease in a grandchild at an explicit path', async () => {
-  indexDir = '.codegraph-alternate';
+  indexDir = '.graphcall-alternate';
   child = path.join(child, 'grandchild');
   await init(parent, 'parentSymbol');
   await init(child, 'childSymbol');
@@ -286,7 +286,7 @@ it.each(['ordinary subdirectory', 'lessons only', 'empty database', 'unrelated S
 );
 
 it('reports no index when no candidate has an engine database', async () => {
-  indexDir = `.codegraph-${path.basename(root)}`;
+  indexDir = `.graphcall-${path.basename(root)}`;
   const index = path.join(child, indexDir);
   fs.mkdirSync(index, { recursive: true });
   const lessons = path.join(index, 'lessons.db');
@@ -320,12 +320,12 @@ it('detects the legacy WSL rebuild gap and still prefers a present WSL index', a
   const rebuilt = await finish(rebuild);
   expect(rebuilt.status, rebuilt.out).toBe(0);
 
-  indexDir = '.codegraph-wsl';
+  indexDir = '.graphcall-wsl';
   await init(child, 'wslSymbol');
   const result = await finish(start(child, ['uninit', '--force'], { wsl: true }));
   expect(result.status, result.out).toBe(0);
   expect(fs.existsSync(db(child))).toBe(false);
-  indexDir = '.codegraph';
+  indexDir = '.graphcall';
   expect(await parentSnapshot()).toEqual(before);
   expect(fs.existsSync(legacyDb)).toBe(true);
   await query(child, 'legacySymbol');

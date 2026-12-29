@@ -18,7 +18,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { AgentTarget, DetectionResult, InstallOptions, Location, WriteResult } from './types';
-import { hasCodegraphServer, removeCodegraphServer, upsertCodegraphServer } from './json-config';
+import { hasGraphcallServer, removeGraphcallServer, upsertGraphcallServer } from './json-config';
 import { getMcpServerConfig, removeInstructionsEntry, upsertInstructionsEntry } from './shared';
 
 function configDir(loc: Location): string {
@@ -46,14 +46,14 @@ class DroidTarget implements AgentTarget {
     const file = mcpJsonPath(loc);
     return {
       installed: fs.existsSync(configDir(loc)),
-      alreadyConfigured: hasCodegraphServer(file),
+      alreadyConfigured: hasGraphcallServer(file),
       configPath: file,
     };
   }
 
   install(loc: Location, _opts: InstallOptions): WriteResult {
     const files = [
-      upsertCodegraphServer(mcpJsonPath(loc), getMcpServerConfig()),
+      upsertGraphcallServer(mcpJsonPath(loc), getMcpServerConfig()),
       upsertInstructionsEntry(instructionsPath(loc)),
     ];
     if (loc === 'global') return { files };
@@ -63,14 +63,14 @@ class DroidTarget implements AgentTarget {
   uninstall(loc: Location): WriteResult {
     return {
       files: [
-        removeCodegraphServer(mcpJsonPath(loc)),
+        removeGraphcallServer(mcpJsonPath(loc)),
         removeInstructionsEntry(instructionsPath(loc)),
       ],
     };
   }
 
   printConfig(loc: Location): string {
-    const snippet = JSON.stringify({ mcpServers: { codegraph: getMcpServerConfig() } }, null, 2);
+    const snippet = JSON.stringify({ mcpServers: { graphcall: getMcpServerConfig() } }, null, 2);
     return `# Add to ${mcpJsonPath(loc)}\n\n${snippet}\n`;
   }
 

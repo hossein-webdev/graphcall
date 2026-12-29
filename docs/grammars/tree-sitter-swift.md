@@ -1,14 +1,14 @@
 # tree-sitter-swift — provenance & the patch
 
-The kernel's vendored C (`codegraph-kernel/grammars/swift/`) is the `src/` of
+The kernel's vendored C (`graphcall-kernel/grammars/swift/`) is the `src/` of
 the [alex-pinkus/tree-sitter-swift](https://github.com/alex-pinkus/tree-sitter-swift)
 (MIT) **0.7.4 crates.io tarball** — the same files
 `src/extraction/wasm/tree-sitter-swift.wasm` is built from (see
 `docs/design/swift-kernel-port-checklist.md` §Grammar prep for why the
 tarball and not the tag) — with the patch in `tree-sitter-swift.patch`
-applied: in `src/scanner.c` one change of CodeGraph's own and upstream's
+applied: in `src/scanner.c` one change of GraphCall's own and upstream's
 commit `0c5444e4`, which is in no release yet; in `src/grammar.json` two
-rules, CodeGraph's own. `src/parser.c` is generated from the patched
+rules, GraphCall's own. `src/parser.c` is generated from the patched
 `src/grammar.json`. Both the kernel's copy and the wasm are built from these
 sources.
 
@@ -40,11 +40,11 @@ call wrapper like `try` and `await`). Both engines handle them.
 
 ## What the patch fixes
 
-The patch makes two changes to `src/scanner.c`, one of CodeGraph's own and one
+The patch makes two changes to `src/scanner.c`, one of GraphCall's own and one
 that is upstream's, taken verbatim, and one to each of two rules of the grammar,
-CodeGraph's own.
+GraphCall's own.
 
-**The out-of-memory report** (CodeGraph's). 0.7.4's
+**The out-of-memory report** (GraphCall's). 0.7.4's
 `tree_sitter_swift_external_scanner_create` reports a failed `calloc` with
 `fprintf(stderr, …)` and `exit(1)`. A wasm parser has no stdio, and
 tree-sitter-cli refuses to build a scanner that imports `fwrite`, `exit` or
@@ -92,7 +92,7 @@ index `k` matched a character other than 0 at `k - 1`; `RESERVED_OPS[i][k + 1]`
 is read only when `RESERVED_OPS[i][k]` is not the terminator.
 
 **A line of a multi-line string that ends in a backslash, in a file with CRLF
-line endings** (CodeGraph's). `_escaped_identifier` is a backslash and one of `0`,
+line endings** (GraphCall's). `_escaped_identifier` is a backslash and one of `0`,
 `\`, `t`, `n`, `r`, `"`, `'` or a line feed; the line feed is what continues a
 line of a `"""` string in the next. With CRLF line endings the backslash stands
 before a carriage return, which was not in the class: the string broke there,
@@ -103,7 +103,7 @@ text, and a backslash there stays text. A file with no carriage return right
 after a backslash gets the tree it got before.
 
 **A regex literal over several lines, in a file with CRLF line endings**
-(CodeGraph's). `_multiline_regex_literal` opened with a slash and a line feed
+(GraphCall's). `_multiline_regex_literal` opened with a slash and a line feed
 (`#/` at the end of a line); it now opens with a slash and a line feed or a
 carriage return. With CRLF line endings the literal broke at its first line,
 and the type around it and the members below it could be lost. The line feed
@@ -147,18 +147,18 @@ at 128 changes with it.
 ```
 curl -sL https://crates.io/api/v1/crates/tree-sitter-swift/0.7.4/download -o ts-swift-0.7.4.crate
 tar xzf ts-swift-0.7.4.crate && cd tree-sitter-swift-0.7.4
-git apply /path/to/codegraph/docs/grammars/tree-sitter-swift.patch
+git apply /path/to/graphcall/docs/grammars/tree-sitter-swift.patch
 # The crate tarball has no tree-sitter.json (metadata only, no effect on the
 # tables; the build takes the grammar's name from src/grammar.json): write one
 # naming the grammar `swift`, version 0.7.4. Then src/parser.c, its first line kept:
 head -1 src/parser.c > first-line
 npx --package tree-sitter-cli@0.25.10 tree-sitter generate --abi 15 src/grammar.json
 { cat first-line; tail -n +2 src/parser.c; } > parser.c && mv parser.c src/parser.c
-cp src/parser.c src/scanner.c /path/to/codegraph/codegraph-kernel/grammars/swift/
-cp src/tree_sitter/*.h /path/to/codegraph/codegraph-kernel/grammars/swift/tree_sitter/
+cp src/parser.c src/scanner.c /path/to/graphcall/graphcall-kernel/grammars/swift/
+cp src/tree_sitter/*.h /path/to/graphcall/graphcall-kernel/grammars/swift/tree_sitter/
 # With emsdk 4.0.4 active (emsdk_env):
 npx --package tree-sitter-cli@0.25.10 tree-sitter build --wasm -o tree-sitter-swift.wasm .
-cp tree-sitter-swift.wasm /path/to/codegraph/src/extraction/wasm/
+cp tree-sitter-swift.wasm /path/to/graphcall/src/extraction/wasm/
 ```
 
 Then rebuild the kernel (`npm run build:kernel`) and run

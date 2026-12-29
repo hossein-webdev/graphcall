@@ -4,7 +4,7 @@
  * (`overrideFilter`), python-overloads.ts (`preferPythonImplementation`) and
  * swift-type-visibility.ts (`gateSwiftTypeTarget`, `resolveSwiftTypePathCall`,
  * `swiftExtendedConformances`, `isSwiftExtension`, `declaresExtension`),
- * ported to codegraph-kernel/src/resolve/ and held to the reference here:
+ * ported to graphcall-kernel/src/resolve/ and held to the reference here:
  *
  * - the gate form of the route (`routedGate`): what crosses, the closed set
  *   of answers (the very object, null, a spread with another target), check
@@ -31,7 +31,7 @@ import { spawnSync } from 'child_process';
 import { getKernel } from '../src/extraction/kernel/loader';
 import * as srcRoute from '../src/resolution/kernel-route';
 import type { ResolvedRef, UnresolvedRef, ResolutionContext } from '../src/resolution/types';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { compareReaders, referenceModule, referencePath, rng } from '../scripts/resolve-seam-gates-lib.mjs';
 import { BRANCHES, BRANCH_PROJECTS } from '../scripts/resolve-seam-gates-cases.mjs';
 import { READER_SUITES } from '../scripts/resolve-seam-gates-inputs.mjs';
@@ -85,14 +85,14 @@ function expectClean(c: Counts): void {
 
 /** Run `fn` with the route in `mode`, the switch put back after. */
 function withMode<T>(mode: string | undefined, fn: () => T): T {
-  const saved = process.env.CODEGRAPH_KERNEL_RESOLVE;
-  if (mode === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-  else process.env.CODEGRAPH_KERNEL_RESOLVE = mode;
+  const saved = process.env.GRAPHCALL_KERNEL_RESOLVE;
+  if (mode === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+  else process.env.GRAPHCALL_KERNEL_RESOLVE = mode;
   try {
     return fn();
   } finally {
-    if (saved === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-    else process.env.CODEGRAPH_KERNEL_RESOLVE = saved;
+    if (saved === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+    else process.env.GRAPHCALL_KERNEL_RESOLVE = saved;
   }
 }
 
@@ -128,13 +128,13 @@ const pyNodes = () => [
 
 // The route is opt-in (unset is the reference). These tests mean the route on, so each one sets it
 // (and puts the file's own value back after), unless it sets the switch itself.
-const routeSwitchBeforeFile = process.env.CODEGRAPH_KERNEL_RESOLVE;
+const routeSwitchBeforeFile = process.env.GRAPHCALL_KERNEL_RESOLVE;
 beforeEach(() => {
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '1';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '1';
 });
 afterEach(() => {
-  if (routeSwitchBeforeFile === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-  else process.env.CODEGRAPH_KERNEL_RESOLVE = routeSwitchBeforeFile;
+  if (routeSwitchBeforeFile === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+  else process.env.GRAPHCALL_KERNEL_RESOLVE = routeSwitchBeforeFile;
 });
 
 describe.skipIf(!kernelBuilt)('the seam gates in the native kernel', () => {
@@ -374,16 +374,16 @@ describe.skipIf(!kernelBuilt)('the seam gates in the native kernel', () => {
     async function indexAll(projects: { name: string; files: Record<string, string> }[], lineEnds: 'lf' | 'crlf'): Promise<Counts> {
       // Check mode for the whole of each index (the switch is read at each reference), and on this
       // thread: resolver workers would count where this file cannot read.
-      const saved = [process.env.CODEGRAPH_KERNEL_RESOLVE, process.env.CODEGRAPH_NO_PARALLEL_RESOLVE];
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
-      process.env.CODEGRAPH_NO_PARALLEL_RESOLVE = '1';
+      const saved = [process.env.GRAPHCALL_KERNEL_RESOLVE, process.env.GRAPHCALL_NO_PARALLEL_RESOLVE];
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
+      process.env.GRAPHCALL_NO_PARALLEL_RESOLVE = '1';
       try {
         return await indexAllIn(projects, lineEnds);
       } finally {
-        if (saved[0] === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = saved[0];
-        if (saved[1] === undefined) delete process.env.CODEGRAPH_NO_PARALLEL_RESOLVE;
-        else process.env.CODEGRAPH_NO_PARALLEL_RESOLVE = saved[1];
+        if (saved[0] === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = saved[0];
+        if (saved[1] === undefined) delete process.env.GRAPHCALL_NO_PARALLEL_RESOLVE;
+        else process.env.GRAPHCALL_NO_PARALLEL_RESOLVE = saved[1];
       }
     }
     async function indexAllIn(projects: { name: string; files: Record<string, string> }[], lineEnds: 'lf' | 'crlf'): Promise<Counts> {
@@ -395,7 +395,7 @@ describe.skipIf(!kernelBuilt)('the seam gates in the native kernel', () => {
           fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
           fs.writeFileSync(path.join(root, rel), lineEnds === 'crlf' ? text.replace(/\r?\n/g, '\r\n') : text);
         }
-        const cg = await CodeGraph.init(root, { index: true });
+        const cg = await GraphCall.init(root, { index: true });
         cg.close();
       }
       return counts();
@@ -474,12 +474,12 @@ describe.skipIf(!kernelBuilt)('the seam gates in the native kernel', () => {
         fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
         fs.writeFileSync(path.join(root, rel), text);
       }
-      const saved = process.env.CODEGRAPH_KERNEL_RESOLVE;
-      process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+      const saved = process.env.GRAPHCALL_KERNEL_RESOLVE;
+      process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
       let cg: { close(): void; sync(): Promise<unknown>; getNodesByName(n: string): Record<string, unknown>[]; resolver: Record<string, unknown> } | null = null;
       try {
         droute.resetKernelRouteCounts();
-        cg = await dist.CodeGraph.init(root, { index: true });
+        cg = await dist.GraphCall.init(root, { index: true });
         const resolver = cg!.resolver as unknown as { getResolutionContext(): ResolutionContext; mocklessContextFor(r: UnresolvedRef, b: ResolutionContext): ResolutionContext | null; clearCaches(): void };
         const base = resolver.getResolutionContext();
         const swiftRef = reference('Foo', 'references', 'Sources/App/Use.swift', 1, 7, 'swift');
@@ -556,8 +556,8 @@ describe.skipIf(!kernelBuilt)('the seam gates in the native kernel', () => {
         expect(c.preferPythonImplementation.answered).toBeGreaterThan(3);
       } finally {
         cg?.close();
-        if (saved === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-        else process.env.CODEGRAPH_KERNEL_RESOLVE = saved;
+        if (saved === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+        else process.env.GRAPHCALL_KERNEL_RESOLVE = saved;
         fs.rmSync(root, { recursive: true, force: true });
       }
     }, 60_000);

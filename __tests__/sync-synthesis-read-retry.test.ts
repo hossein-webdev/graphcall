@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CodeGraph, type IndexOptions } from '../src';
+import { GraphCall, type IndexOptions } from '../src';
 import { createDatabase } from '../src/db/sqlite-adapter';
 import { MAX_SOURCE_FILE_SIZE_BYTES } from '../src/file-limits';
 
@@ -12,7 +12,7 @@ const canDenyAccess = process.platform !== 'win32' && process.getuid?.() !== 0;
 const producer = 'hidden/producer.ts';
 const register = 'registration.ts';
 const other = 'other.js';
-const intervalEnv = 'CODEGRAPH_SYNTH_MIN_INTERVAL_MS';
+const intervalEnv = 'GRAPHCALL_SYNTH_MIN_INTERVAL_MS';
 const queue = "const q = new Queue('invoices');\n";
 const publish = queue + "export function issue() { q.add('due', {}); }\n";
 const registerHandlers = (handler: string | null) =>
@@ -27,9 +27,9 @@ type Files = Record<string, string>;
 
 describe('synthesis after a source file becomes readable again', () => {
   let root: string;
-  let graph: CodeGraph;
+  let graph: GraphCall;
   let extraRoots: string[];
-  let graphs: Set<CodeGraph>;
+  let graphs: Set<GraphCall>;
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-synth-read-retry-')));
@@ -53,9 +53,9 @@ describe('synthesis after a source file becomes readable again', () => {
     }
   }
 
-  async function index(dir: string, files: Files): Promise<CodeGraph> {
+  async function index(dir: string, files: Files): Promise<GraphCall> {
     write(dir, files);
-    const indexed = CodeGraph.initSync(dir);
+    const indexed = GraphCall.initSync(dir);
     graphs.add(indexed);
     expect((await indexed.indexAll()).success).toBe(true);
     return indexed;
@@ -64,7 +64,7 @@ describe('synthesis after a source file becomes readable again', () => {
   function reopen(): void {
     graphs.delete(graph);
     graph.close();
-    graph = CodeGraph.openSync(root);
+    graph = GraphCall.openSync(root);
     graphs.add(graph);
   }
 
@@ -90,7 +90,7 @@ describe('synthesis after a source file becomes readable again', () => {
     return () => fs.renameSync(parked, fullPath);
   }
 
-  function synthesized(indexed: CodeGraph): string[] {
+  function synthesized(indexed: GraphCall): string[] {
     return indexed.getNodesByKind('function')
       .flatMap((source) => indexed.getOutgoingEdges(source.id)
         .filter((edge) => edge.kind === 'calls' && edge.metadata?.synthesizedBy)
@@ -98,8 +98,8 @@ describe('synthesis after a source file becomes readable again', () => {
       .sort();
   }
 
-  function snapshot(indexed: CodeGraph, dir: string): { calls: string[]; inputs: string[] } {
-    const { db } = createDatabase(path.join(dir, '.codegraph', 'codegraph.db'), { readOnly: true });
+  function snapshot(indexed: GraphCall, dir: string): { calls: string[]; inputs: string[] } {
+    const { db } = createDatabase(path.join(dir, '.graphcall', 'graphcall.db'), { readOnly: true });
     try {
       const rows = db.prepare('SELECT file_path FROM synthesis_inputs ORDER BY file_path').all() as Array<{ file_path: string }>;
       return { calls: synthesized(indexed), inputs: rows.map((row) => row.file_path) };

@@ -8,7 +8,7 @@
  * rustWalkKey, rustCfgChoice, rustEnumVariants, rustModuleName, rustWrittenBare,
  * parseRustImplHeader, declaresRustVariant, rustImplLineAt, isRustAssocBinding, rustQualifiedSelf),
  * each against the reference the test cuts out of the TypeScript sources, through
- * `debugResolveStep('json:rustModules', …)` (codegraph-kernel/src/resolve/rust_modules.rs).
+ * `debugResolveStep('json:rustModules', …)` (graphcall-kernel/src/resolve/rust_modules.rs).
  *
  * - Written cases: each parser and walker on the shapes the task names (empty input, CRLF,
  *   comments and strings that hold braces or `mod`, `#[path = "…"]`, `#[cfg(…)]` choices, workspace
@@ -17,7 +17,7 @@
  * - The memo rule: a memo keeps nothing across an epoch (the Rust unit test of `Memo`, run here
  *   through the kernel's `cargo test` only; nothing of it crosses to TypeScript).
  *
- * Skipped when no kernel is built (CODEGRAPH_KERNEL_EXPECT=1 makes that a failure elsewhere).
+ * Skipped when no kernel is built (GRAPHCALL_KERNEL_EXPECT=1 makes that a failure elsewhere).
  * The growth test is a time bound: it runs under a strict heavy ticket, not beside other jobs.
  */
 import { describe, it, expect } from 'vitest';
@@ -29,12 +29,12 @@ import { getKernel } from '../src/extraction/kernel/loader';
 import * as L from '../scripts/resolve-rust-modules-lib.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-// CODEGRAPH_RUST_MODULES_REFERENCE and CODEGRAPH_RUST_MODULES_CARGO_REFERENCE name other copies of the two sources,
+// GRAPHCALL_RUST_MODULES_REFERENCE and GRAPHCALL_RUST_MODULES_CARGO_REFERENCE name other copies of the two sources,
 // with one piece of the reference broken on purpose, to check that this file notices the break.
-const NAME_MATCHER_REFERENCE = process.env.CODEGRAPH_RUST_MODULES_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
-const CARGO_REFERENCE = process.env.CODEGRAPH_RUST_MODULES_CARGO_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'frameworks', 'cargo-workspace.ts');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const NAME_MATCHER_REFERENCE = process.env.GRAPHCALL_RUST_MODULES_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
+const CARGO_REFERENCE = process.env.GRAPHCALL_RUST_MODULES_CARGO_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'frameworks', 'cargo-workspace.ts');
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 
 /** Written cases per step: each parser and walker on the shapes the task names. */
 const WRITTEN: Record<string, unknown[]> = {

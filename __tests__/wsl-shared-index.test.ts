@@ -1,14 +1,14 @@
 /**
  * Windows + WSL sharing one index on a Windows drive (issue #995).
  *
- * When Windows-native CodeGraph and WSL CodeGraph both open the same
- * `.codegraph/codegraph.db` under `/mnt/<drive>/`, SQLite's locking and `-shm`
+ * When Windows-native GraphCall and WSL GraphCall both open the same
+ * `.graphcall/graphcall.db` under `/mnt/<drive>/`, SQLite's locking and `-shm`
  * shared memory don't hold across the 9p/DrvFs bridge and WSL fails with a bare
  * "disk I/O error". These tests pin both halves of the fix:
  *
- *  - a fresh WSL index there gets its own `.codegraph-wsl`, while an index
- *    already in `.codegraph` stays where it is (no silent re-index), and
- *  - such an error is rewritten into the `CODEGRAPH_DIR=.codegraph-wsl`
+ *  - a fresh WSL index there gets its own `.graphcall-wsl`, while an index
+ *    already in `.graphcall` stays where it is (no silent re-index), and
+ *  - such an error is rewritten into the `GRAPHCALL_DIR=.graphcall-wsl`
  *    instruction — only on WSL, only under `/mnt/<drive>`, only for the
  *    default-named index — which MCP answers SUCCESS-shaped (never `isError`,
  *    see AGENTS.md "Errors teach abandonment").
@@ -24,10 +24,10 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { DatabaseConnection, DatabaseOpenError } from '../src/db';
 import { WslSharedIndexError, isSqliteIoError, toWslSharedIndexError } from '../src/db/wsl-shared-index';
-import { codeGraphDirNameFor, findNearestCodeGraphRoot, getCodeGraphDir, isInitialized } from '../src/directory';
+import { graphCallDirNameFor, findNearestGraphCallRoot, getGraphCallDir, isInitialized } from '../src/directory';
 import { __setWslWindowsDriveForTests, isWslWindowsDrive } from '../src/sync/watch-policy';
 import { ToolHandler } from '../src/mcp/tools';
 
@@ -39,7 +39,7 @@ const builtWatchPolicy = require('../dist/sync/watch-policy') as typeof import('
 /** Every path counts as a Windows drive seen from WSL. */
 const onWslDrive = (): boolean => true;
 
-const SHARED_DB = '/mnt/c/src/app/.codegraph/codegraph.db';
+const SHARED_DB = '/mnt/c/src/app/.graphcall/graphcall.db';
 
 /** A node:sqlite-shaped I/O error (SQLITE_IOERR_LOCK). */
 function ioError(): Error {
@@ -82,10 +82,10 @@ describe('toWslSharedIndexError', () => {
     const err = toWslSharedIndexError(original, SHARED_DB, { isWsl: true });
     expect(err).toBeInstanceOf(WslSharedIndexError);
     expect(err!.name).toBe('WslSharedIndexError');
-    expect(err!.message).toContain('disk I/O error on the CodeGraph index at /mnt/c/src/app/.codegraph\n');
+    expect(err!.message).toContain('disk I/O error on the GraphCall index at /mnt/c/src/app/.graphcall\n');
     expect(err!.message).toContain("Windows and WSL can't share one index on a Windows drive");
-    expect(err!.message).toContain('CODEGRAPH_DIR=.codegraph-wsl');
-    expect(err!.message).toContain('codegraph init');
+    expect(err!.message).toContain('GRAPHCALL_DIR=.graphcall-wsl');
+    expect(err!.message).toContain('graphcall init');
     // The original stays reachable, and its SQLite codes still read the same.
     expect(err!.cause).toBe(original);
     expect(err!.errcode).toBe(3850);
@@ -102,16 +102,16 @@ describe('toWslSharedIndexError', () => {
   });
 
   it('leaves the error alone on a native WSL path', () => {
-    expect(toWslSharedIndexError(ioError(), '/home/me/app/.codegraph/codegraph.db', { isWsl: true })).toBeNull();
+    expect(toWslSharedIndexError(ioError(), '/home/me/app/.graphcall/graphcall.db', { isWsl: true })).toBeNull();
   });
 
   it('does not treat /mnt/wsl (a Linux mount) as a Windows drive', () => {
-    expect(toWslSharedIndexError(ioError(), '/mnt/wsl/app/.codegraph/codegraph.db', { isWsl: true })).toBeNull();
+    expect(toWslSharedIndexError(ioError(), '/mnt/wsl/app/.graphcall/graphcall.db', { isWsl: true })).toBeNull();
   });
 
   it('leaves the error alone when WSL already has its own index directory', () => {
-    // The advice would be wrong: CODEGRAPH_DIR is already split.
-    expect(toWslSharedIndexError(ioError(), '/mnt/c/src/app/.codegraph-wsl/codegraph.db', { isWsl: true })).toBeNull();
+    // The advice would be wrong: GRAPHCALL_DIR is already split.
+    expect(toWslSharedIndexError(ioError(), '/mnt/c/src/app/.graphcall-wsl/graphcall.db', { isWsl: true })).toBeNull();
   });
 
   it('leaves other SQLite errors alone', () => {
@@ -130,86 +130,86 @@ describe('toWslSharedIndexError', () => {
 async function makeProject(dir: string): Promise<void> {
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'sample.ts'), 'export function parseToken() { return 1; }\n');
-  (await CodeGraph.init(dir, { index: true })).close();
+  (await GraphCall.init(dir, { index: true })).close();
 }
 
 describe('the data directory on a Windows drive under WSL', () => {
   let root: string;
-  const prevDir = process.env.CODEGRAPH_DIR;
+  const prevDir = process.env.GRAPHCALL_DIR;
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-wsl-dir-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-wsl-dir-'));
     fs.mkdirSync(path.join(root, 'src'));
     fs.writeFileSync(path.join(root, 'src', 'sample.ts'), 'export function parseToken() { return 1; }\n');
-    delete process.env.CODEGRAPH_DIR;
+    delete process.env.GRAPHCALL_DIR;
   });
 
   afterEach(() => {
     __setWslWindowsDriveForTests(null);
-    if (prevDir === undefined) delete process.env.CODEGRAPH_DIR;
-    else process.env.CODEGRAPH_DIR = prevDir;
+    if (prevDir === undefined) delete process.env.GRAPHCALL_DIR;
+    else process.env.GRAPHCALL_DIR = prevDir;
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('gives a fresh project its own .codegraph-wsl', async () => {
+  it('gives a fresh project its own .graphcall-wsl', async () => {
     __setWslWindowsDriveForTests(onWslDrive);
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph-wsl');
-    const cg = await CodeGraph.init(root, { index: true });
+    expect(graphCallDirNameFor(root)).toBe('.graphcall-wsl');
+    const cg = await GraphCall.init(root, { index: true });
     cg.close();
-    expect(fs.existsSync(path.join(root, '.codegraph-wsl', 'codegraph.db'))).toBe(true);
-    expect(fs.existsSync(path.join(root, '.codegraph'))).toBe(false);
-    // It keeps itself out of git like .codegraph does.
-    expect(fs.readFileSync(path.join(root, '.codegraph-wsl', '.gitignore'), 'utf8')).toMatch(/^\*$/m);
-    expect(findNearestCodeGraphRoot(path.join(root, 'src'))).toBe(root);
+    expect(fs.existsSync(path.join(root, '.graphcall-wsl', 'graphcall.db'))).toBe(true);
+    expect(fs.existsSync(path.join(root, '.graphcall'))).toBe(false);
+    // It keeps itself out of git like .graphcall does.
+    expect(fs.readFileSync(path.join(root, '.graphcall-wsl', '.gitignore'), 'utf8')).toMatch(/^\*$/m);
+    expect(findNearestGraphCallRoot(path.join(root, 'src'))).toBe(root);
   });
 
-  it('keeps an index already built in .codegraph, without a re-index', async () => {
-    const built = await CodeGraph.init(root, { index: true });
+  it('keeps an index already built in .graphcall, without a re-index', async () => {
+    const built = await GraphCall.init(root, { index: true });
     const nodes = built.getStats().nodeCount;
     built.close();
     __setWslWindowsDriveForTests(onWslDrive);
-    expect(getCodeGraphDir(root)).toBe(path.join(root, '.codegraph'));
+    expect(getGraphCallDir(root)).toBe(path.join(root, '.graphcall'));
     expect(isInitialized(root)).toBe(true);
-    const reopened = CodeGraph.openSync(root);
+    const reopened = GraphCall.openSync(root);
     expect(reopened.getStats().nodeCount).toBe(nodes);
     reopened.close();
-    expect(fs.existsSync(path.join(root, '.codegraph-wsl'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '.graphcall-wsl'))).toBe(false);
   });
 
-  it('stays on .codegraph-wsl after Windows builds a .codegraph beside it', async () => {
+  it('stays on .graphcall-wsl after Windows builds a .graphcall beside it', async () => {
     __setWslWindowsDriveForTests(onWslDrive);
-    (await CodeGraph.init(root, { index: true })).close();
-    // Windows-native CodeGraph indexes the same tree afterwards.
+    (await GraphCall.init(root, { index: true })).close();
+    // Windows-native GraphCall indexes the same tree afterwards.
     __setWslWindowsDriveForTests(() => false);
-    (await CodeGraph.init(root, { index: true })).close();
-    expect(fs.existsSync(path.join(root, '.codegraph', 'codegraph.db'))).toBe(true);
+    (await GraphCall.init(root, { index: true })).close();
+    expect(fs.existsSync(path.join(root, '.graphcall', 'graphcall.db'))).toBe(true);
     __setWslWindowsDriveForTests(onWslDrive);
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph-wsl');
+    expect(graphCallDirNameFor(root)).toBe('.graphcall-wsl');
   });
 
-  it('does not count a .codegraph with no database as an index', () => {
+  it('does not count a .graphcall with no database as an index', () => {
     __setWslWindowsDriveForTests(onWslDrive);
-    fs.mkdirSync(path.join(root, '.codegraph'));
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph-wsl');
+    fs.mkdirSync(path.join(root, '.graphcall'));
+    expect(graphCallDirNameFor(root)).toBe('.graphcall-wsl');
   });
 
-  it('lets CODEGRAPH_DIR decide', () => {
+  it('lets GRAPHCALL_DIR decide', () => {
     __setWslWindowsDriveForTests(onWslDrive);
-    process.env.CODEGRAPH_DIR = '.codegraph-custom';
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph-custom');
-    process.env.CODEGRAPH_DIR = '.codegraph';
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph');
+    process.env.GRAPHCALL_DIR = '.graphcall-custom';
+    expect(graphCallDirNameFor(root)).toBe('.graphcall-custom');
+    process.env.GRAPHCALL_DIR = '.graphcall';
+    expect(graphCallDirNameFor(root)).toBe('.graphcall');
   });
 
-  it('keeps .codegraph off a Windows drive', () => {
+  it('keeps .graphcall off a Windows drive', () => {
     __setWslWindowsDriveForTests(() => false);
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph');
+    expect(graphCallDirNameFor(root)).toBe('.graphcall');
   });
 
   // Real detection: only a Linux kernel can be WSL.
-  it.runIf(process.platform !== 'linux')('keeps .codegraph off Linux with real detection', () => {
+  it.runIf(process.platform !== 'linux')('keeps .graphcall off Linux with real detection', () => {
     expect(isWslWindowsDrive('/mnt/c/src/app')).toBe(false);
-    expect(codeGraphDirNameFor(root)).toBe('.codegraph');
+    expect(graphCallDirNameFor(root)).toBe('.graphcall');
   });
 });
 
@@ -225,9 +225,9 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
   let dbPath: string;
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-wsl-shared-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-wsl-shared-'));
     await makeProject(root);
-    dbPath = path.join(root, '.codegraph', 'codegraph.db');
+    dbPath = path.join(root, '.graphcall', 'graphcall.db');
     breakSharedMemory(dbPath);
   });
 
@@ -249,7 +249,7 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
     const cause = (thrown as WslSharedIndexError).cause as { errcode?: number; message?: string };
     expect(cause.errcode! & 0xff).toBe(10);
     expect(cause.message).toBe('disk I/O error');
-    expect((thrown as Error).message).toContain('CODEGRAPH_DIR=.codegraph-wsl');
+    expect((thrown as Error).message).toContain('GRAPHCALL_DIR=.graphcall-wsl');
   });
 
   it('stays the SQLite error everywhere else, named and placed', () => {
@@ -264,7 +264,7 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
     expect(thrown).not.toBeInstanceOf(WslSharedIndexError);
     // SQLite's own failure with the path, not the WSL guidance.
     expect((thrown as Error).message).toContain(`${dbPath}: disk I/O error (SQLITE_IOERR).`);
-    expect((thrown as Error).message).not.toContain('CODEGRAPH_DIR');
+    expect((thrown as Error).message).not.toContain('GRAPHCALL_DIR');
   });
 
   describe('through the MCP engine', () => {
@@ -282,26 +282,26 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
 
     const expectGuidance = (result: { isError?: boolean; content: Array<{ text: string }> }) => {
       expect(result.isError).not.toBe(true);
-      expect(result.content[0]!.text).toContain('CODEGRAPH_DIR=.codegraph-wsl');
+      expect(result.content[0]!.text).toContain('GRAPHCALL_DIR=.graphcall-wsl');
       expect(result.content[0]!.text).toContain('If you are an AI agent');
-      expect(result.content[0]!.text).not.toContain('No CodeGraph project is loaded');
+      expect(result.content[0]!.text).not.toContain('No GraphCall project is loaded');
     };
 
     it('answers a default-project call with the fix, not "no project loaded"', async () => {
       engine = new BuiltMCPEngine({ watch: false });
       await engine.ensureInitialized(root);
-      expectGuidance(await engine.getToolHandler().execute('codegraph_explore', { query: 'parseToken' }));
+      expectGuidance(await engine.getToolHandler().execute('graphcall_explore', { query: 'parseToken' }));
     });
 
     it('keeps the fix on the per-call retry path', async () => {
       engine = new BuiltMCPEngine({ watch: false });
       engine.retryInitializeSync(root);
-      expectGuidance(await engine.getToolHandler().execute('codegraph_search', { query: 'parseToken' }));
+      expectGuidance(await engine.getToolHandler().execute('graphcall_search', { query: 'parseToken' }));
     });
 
     it('answers an explicit projectPath with the fix', async () => {
       engine = new BuiltMCPEngine({ watch: false });
-      expectGuidance(await engine.getToolHandler().execute('codegraph_search', { query: 'parseToken', projectPath: root }));
+      expectGuidance(await engine.getToolHandler().execute('graphcall_search', { query: 'parseToken', projectPath: root }));
     });
 
     it('serves normally once the index opens again', async () => {
@@ -309,7 +309,7 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
       engine.retryInitializeSync(root);
       fs.rmSync(`${dbPath}-shm`, { force: true });
       engine.retryInitializeSync(root);
-      const result = await engine.getToolHandler().execute('codegraph_search', { query: 'parseToken' });
+      const result = await engine.getToolHandler().execute('graphcall_search', { query: 'parseToken' });
       expect(result.isError).not.toBe(true);
       expect(result.content[0]!.text).toContain('parseToken');
     });
@@ -318,12 +318,12 @@ describe.runIf(process.platform !== 'win32')('a real SQLite I/O error on open', 
 
 describe('ToolHandler answers the shared-index error success-shaped', () => {
   let root: string;
-  let cg: CodeGraph;
+  let cg: GraphCall;
 
   beforeEach(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-wsl-tools-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-wsl-tools-'));
     await makeProject(root);
-    cg = CodeGraph.openSync(root);
+    cg = GraphCall.openSync(root);
   });
 
   afterEach(() => {
@@ -333,32 +333,32 @@ describe('ToolHandler answers the shared-index error success-shaped', () => {
 
   it('when a query fails mid-session', async () => {
     cg.searchNodes = () => { throw sharedIndexError(); };
-    const result = await new ToolHandler(cg).execute('codegraph_search', { query: 'parseToken' });
+    const result = await new ToolHandler(cg).execute('graphcall_search', { query: 'parseToken' });
     expect(result.isError).not.toBe(true);
-    expect(result.content[0]!.text).toContain('CODEGRAPH_DIR=.codegraph-wsl');
+    expect(result.content[0]!.text).toContain('GRAPHCALL_DIR=.graphcall-wsl');
   });
 
   it('on the worker dispatch path', async () => {
     cg.searchNodes = () => { throw sharedIndexError(); };
-    const result = await new ToolHandler(cg).executeReadTool('codegraph_search', { query: 'parseToken' });
+    const result = await new ToolHandler(cg).executeReadTool('graphcall_search', { query: 'parseToken' });
     expect(result.isError).not.toBe(true);
-    expect(result.content[0]!.text).toContain('CODEGRAPH_DIR=.codegraph-wsl');
+    expect(result.content[0]!.text).toContain('GRAPHCALL_DIR=.graphcall-wsl');
   });
 
   it('keeps a genuine malfunction an error', async () => {
     cg.searchNodes = () => { throw new Error('disk I/O error'); };
-    const result = await new ToolHandler(cg).execute('codegraph_search', { query: 'parseToken' });
+    const result = await new ToolHandler(cg).execute('graphcall_search', { query: 'parseToken' });
     expect(result.isError).toBe(true);
   });
 
   it('forgets a recorded open failure once a default project loads', async () => {
     const handler = new ToolHandler(null);
     handler.setDefaultOpenFailure(sharedIndexError());
-    expect((await handler.execute('codegraph_search', { query: 'parseToken' })).content[0]!.text)
-      .toContain('CODEGRAPH_DIR=.codegraph-wsl');
-    handler.setDefaultCodeGraph(cg);
-    const result = await handler.execute('codegraph_search', { query: 'parseToken' });
-    expect(result.content[0]!.text).not.toContain('CODEGRAPH_DIR');
+    expect((await handler.execute('graphcall_search', { query: 'parseToken' })).content[0]!.text)
+      .toContain('GRAPHCALL_DIR=.graphcall-wsl');
+    handler.setDefaultGraphCall(cg);
+    const result = await handler.execute('graphcall_search', { query: 'parseToken' });
+    expect(result.content[0]!.text).not.toContain('GRAPHCALL_DIR');
     expect(result.content[0]!.text).toContain('parseToken');
   });
 });

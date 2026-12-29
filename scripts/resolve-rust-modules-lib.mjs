@@ -1,5 +1,5 @@
 // Rust's module system, part one (the leaves of name-matcher.ts and cargo-workspace.ts), held to
-// its port in the native kernel (codegraph-kernel/src/resolve/rust_modules.rs), function for
+// its port in the native kernel (graphcall-kernel/src/resolve/rust_modules.rs), function for
 // function (docs/design/kernel-resolution.md, "Rust's module system, part one").
 //
 // The reference functions are not exported by src/, so they are CUT OUT by name from the two

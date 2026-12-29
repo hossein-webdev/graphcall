@@ -1,6 +1,6 @@
 /**
  * JavaScript's Canonicalize (ECMA-262, RegExp, `i` without `u`) for every
- * code unit, for the kernel (codegraph-kernel/src/jsunicode_canon.rs,
+ * code unit, for the kernel (graphcall-kernel/src/jsunicode_canon.rs,
  * docs/design/kernel-js-semantics.md).
  *
  * Canonicalize(ch): let u be ch upper-cased by String.prototype.toUpperCase;
@@ -16,7 +16,7 @@
  *
  * Also held per version: the CULPRITS, the units the regular-expression tier
  * (regress, with its own `i`) disagrees with V8 about in a back reference under
- * `i` (see codegraph-kernel/src/jsre/translate.rs). A culprit is a unit whose V8
+ * `i` (see graphcall-kernel/src/jsre/translate.rs). A culprit is a unit whose V8
  * match class is itself alone; the set is a vertex cover of the disagreeing
  * pairs of the measurement (`measure_backref_under_i`, which writes one
  * `x=… y=…` line per pair).
@@ -39,7 +39,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = path.join(REPO, 'codegraph-kernel', 'src', 'jsunicode_canon.rs');
+const OUT = path.join(REPO, 'graphcall-kernel', 'src', 'jsunicode_canon.rs');
 
 /** Canonicalize of one code unit, by the rule above (the reference). */
 export function canonicalize(unit) {

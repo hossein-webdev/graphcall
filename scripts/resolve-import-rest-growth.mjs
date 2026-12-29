@@ -185,7 +185,7 @@ async function main() {
   const sizes = opt('--sizes', '1000,4000,16000').split(',').map(Number);
   const only = opt('--only', null);
   const skipOver = Number(opt('--skip-ref-over', '20000'));
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
   const { getKernel } = require('../dist/extraction/kernel/loader.js');
   const kernel = getKernel();
   for (const [name, make] of Object.entries(SHAPES)) {

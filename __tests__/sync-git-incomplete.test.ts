@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 const canDenyAccess = process.platform !== 'win32' && process.getuid?.() !== 0;
 const source = 'lib/core/value.ts';
@@ -12,7 +12,7 @@ const caller = 'caller.ts';
 
 describe('full sync with incomplete Git listings', () => {
   let root: string;
-  let graph: CodeGraph | undefined;
+  let graph: GraphCall | undefined;
 
   function git(...args: string[]): string {
     return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -24,7 +24,7 @@ describe('full sync with incomplete Git listings', () => {
     fs.writeFileSync(fullPath, content);
   }
 
-  function outgoingCalls(indexed: CodeGraph, file: string, name: string): string[] {
+  function outgoingCalls(indexed: GraphCall, file: string, name: string): string[] {
     return indexed.getNodesInFile(file)
       .filter((node) => node.kind === 'function' && node.name === name)
       .flatMap((node) => indexed.getOutgoingEdges(node.id))
@@ -52,7 +52,7 @@ describe('full sync with incomplete Git listings', () => {
     const deleted = 'lib/core/deleted.ts';
     write(ignored, 'export const ignored = 1;');
     write(deleted, 'export const deleted = 2;');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(ignored)).toBeTruthy();
@@ -72,14 +72,14 @@ describe('full sync with incomplete Git listings', () => {
     const replaced = 'lib/core/replaced.ts';
     const excluded = 'lib/core/excluded.ts';
     for (const file of [ignored, deleted, replaced, excluded]) write(file, 'export const control = 1;');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     for (const file of [ignored, deleted, replaced, excluded]) expect(indexed.getFile(file)).toBeTruthy();
 
     // These rules are readable by path even after Git can no longer list lib/.
     write('lib/core/.gitignore', ':ignored.ts\n');
-    write('codegraph.json', JSON.stringify({ exclude: [excluded] }));
+    write('graphcall.json', JSON.stringify({ exclude: [excluded] }));
     fs.unlinkSync(path.join(root, deleted));
     fs.unlinkSync(path.join(root, replaced));
     fs.mkdirSync(path.join(root, replaced));
@@ -103,7 +103,7 @@ describe('full sync with incomplete Git listings', () => {
     write(ignored, 'export const ignored = 2;');
     git('-C', 'packages/nested', 'init', '-q');
     write('.gitignore', '/packages/nested/src/keep.ts\n');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(keep)).toBeTruthy();
@@ -127,7 +127,7 @@ describe('full sync with incomplete Git listings', () => {
     write(file, 'export function hiddenValue() { return 1; }');
     write(caller, "import { hiddenValue } from './hidden/value';\nexport function invoke() { return hiddenValue(); }");
     const dir = path.join(root, 'hidden');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(file)).toBeTruthy();
@@ -152,7 +152,7 @@ describe('full sync with incomplete Git listings', () => {
   });
 
   it.runIf(canDenyAccess)('confirms an ignored denied directory that also has tracked files', async () => {
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(source)).toBeTruthy();
@@ -182,13 +182,13 @@ describe('full sync with incomplete Git listings', () => {
     const file = `${inner}/value.ts`;
     write(file, 'export const kept = 1;');
     if (option === 'includeIgnored') git('-C', inner, 'init', '-q');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(file)).toBeTruthy();
 
     write('.gitignore', '/hidden/\n');
-    write('codegraph.json', JSON.stringify({ [option]: [option === 'include' ? `/${file}` : `/${inner}/`] }));
+    write('graphcall.json', JSON.stringify({ [option]: [option === 'include' ? `/${file}` : `/${inner}/`] }));
     const dir = path.join(root, 'hidden');
     fs.chmodSync(dir, 0o444);
     try {
@@ -219,7 +219,7 @@ describe('full sync with incomplete Git listings', () => {
     git('-C', inner, 'init', '-q');
     write('.gitignore', `/${eligible}\n`);
     write(caller, "import { eligible } from './packages/inner/eligible';\nexport function invoke() { return eligible(); }");
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     for (const file of [eligible, ignored, untouched, excluded]) expect(indexed.getFile(file)).toBeTruthy();
@@ -227,7 +227,7 @@ describe('full sync with incomplete Git listings', () => {
 
     write(`${inner}/.git/info/exclude`, '/skip.ts\n');
     const dir = path.join(root, 'packages');
-    write('codegraph.json', JSON.stringify({ exclude: [excluded] }));
+    write('graphcall.json', JSON.stringify({ exclude: [excluded] }));
     const canSearch = mode === 0o111;
     fs.chmodSync(dir, mode);
     try {
@@ -265,13 +265,13 @@ describe('full sync with incomplete Git listings', () => {
     const member = `${inner}/member.ts`;
     write(member, 'export const member = 1;');
     git('-C', inner, 'init', '-q');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(member)).toBeTruthy();
 
     write('packages/.gitignore', '/inner/\n');
-    if (optIn) write('codegraph.json', JSON.stringify({ includeIgnored: [`/${inner}/`] }));
+    if (optIn) write('graphcall.json', JSON.stringify({ includeIgnored: [`/${inner}/`] }));
     const dir = path.join(root, 'packages');
     fs.chmodSync(dir, 0o111);
     try {
@@ -290,7 +290,7 @@ describe('full sync with incomplete Git listings', () => {
     const member = `${inner}/member.ts`;
     write(member, 'export const member = 1;');
     git('-C', inner, 'init', '-q');
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     expect(indexed.getFile(member)).toBeTruthy();
@@ -311,7 +311,7 @@ describe('full sync with incomplete Git listings', () => {
   });
 
   it.runIf(canDenyAccess).each([0o111, 0o444])('keeps an omitted untracked file and its calls with directory mode %i', async (mode) => {
-    const indexed = CodeGraph.initSync(root);
+    const indexed = GraphCall.initSync(root);
     graph = indexed;
     expect((await indexed.indexAll()).success).toBe(true);
     const originalFile = indexed.getFile(source);

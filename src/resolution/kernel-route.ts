@@ -1,6 +1,6 @@
 /**
  * The route from a resolution function to its port in the native kernel
- * (codegraph-kernel/src/resolve; docs/design/kernel-resolution.md).
+ * (graphcall-kernel/src/resolve; docs/design/kernel-resolution.md).
  *
  * A ported function is wrapped where it is defined:
  *
@@ -11,7 +11,7 @@
  * binary lists the name (`contractInfo().resolve`) and the switches allow it,
  * and from the reference otherwise:
  *
- * - unset, empty or `0` (or `CODEGRAPH_KERNEL=0`): the reference, always. The
+ * - unset, empty or `0` (or `GRAPHCALL_KERNEL=0`): the reference, always. The
  *   route is opt-in: a function called once per reference crosses into the
  *   kernel on every call, so until a whole language resolves in the kernel the
  *   crossings cost more than the port returns (the rule is never slower than
@@ -65,18 +65,18 @@ let warnedUnknownRouteSwitch = false;
 
 /**
  * The route's mode as the environment says it now. Opt-in: unset or empty is
- * off, as are `0` and `CODEGRAPH_KERNEL=0`; `1` or `on` is the kernel; `check`
+ * off, as are `0` and `GRAPHCALL_KERNEL=0`; `1` or `on` is the kernel; `check`
  * compares. Any other value is off, with one warning per process.
  */
 export function resolveRouteMode(): RouteMode {
-  if (process.env.CODEGRAPH_KERNEL === '0') return 'off';
-  const v = process.env.CODEGRAPH_KERNEL_RESOLVE;
+  if (process.env.GRAPHCALL_KERNEL === '0') return 'off';
+  const v = process.env.GRAPHCALL_KERNEL_RESOLVE;
   if (v === undefined || v === '' || v === '0') return 'off';
   if (v === '1' || v === 'on') return 'on';
   if (v === 'check') return 'check';
   if (!warnedUnknownRouteSwitch) {
     warnedUnknownRouteSwitch = true;
-    logWarn(`CODEGRAPH_KERNEL_RESOLVE=${v} is not a route switch (use 1, on, check or 0); the reference answers`);
+    logWarn(`GRAPHCALL_KERNEL_RESOLVE=${v} is not a route switch (use 1, on, check or 0); the reference answers`);
   }
   return 'off';
 }
@@ -285,7 +285,7 @@ export function markKernelModuleFileSelf(context: ResolutionContext): void {
 }
 
 // ---------------------------------------------------------------------------
-// Node lists (codegraph-kernel/src/resolve/node.rs)
+// Node lists (graphcall-kernel/src/resolve/node.rs)
 // ---------------------------------------------------------------------------
 
 const NODE_KIND_INDEX = new Map<string, number>(NODE_KINDS.map((k, i) => [k, i]));
@@ -966,13 +966,13 @@ export function resetKernelRouteCounts(): void {
 }
 
 /**
- * With `CODEGRAPH_KERNEL_RESOLVE_STATS` set to a file, append this thread's
+ * With `GRAPHCALL_KERNEL_RESOLVE_STATS` set to a file, append this thread's
  * counts to it as one JSON line, and start counting again (scripts/resolve-parity.mjs
  * adds up every thread's lines). The main thread does it as the process exits;
  * a resolver worker as it closes.
  */
 export function flushKernelRouteCounts(): void {
-  const file = process.env.CODEGRAPH_KERNEL_RESOLVE_STATS;
+  const file = process.env.GRAPHCALL_KERNEL_RESOLVE_STATS;
   const now = kernelRouteCounts();
   if (!file || Object.keys(now).length === 0) return;
   try {
@@ -991,7 +991,7 @@ export function flushKernelRouteCounts(): void {
     } catch {
       // Nothing counted.
     }
-    // The rest of the import resolver's answers by branch too (CODEGRAPH_KERNEL_RESOLVE_BRANCHES=1).
+    // The rest of the import resolver's answers by branch too (GRAPHCALL_KERNEL_RESOLVE_BRANCHES=1).
     const rest = restBranchCounts();
     if (Object.keys(rest).length > 0) branches = { ...((branches as Record<string, number> | undefined) ?? {}), ...rest };
     fs.appendFileSync(file, JSON.stringify({ pid: process.pid, thread: threadId, main: isMainThread, counts: now, helpers: kernelHelperCounts(), defers: kernelDeferralReasons(), branches }) + '\n');
@@ -1002,7 +1002,7 @@ export function flushKernelRouteCounts(): void {
 }
 process.once('exit', flushKernelRouteCounts);
 // With a counts file asked for, this thread counts the seam gates' branches too (off otherwise).
-if (process.env.CODEGRAPH_KERNEL_RESOLVE_STATS) {
+if (process.env.GRAPHCALL_KERNEL_RESOLVE_STATS) {
   try {
     getKernel()?.resolveSeamBranchCounting?.(true);
   } catch {
@@ -2296,13 +2296,13 @@ function checkedJson<R>(
 }
 
 /**
- * Extra fields of the stats line (`CODEGRAPH_KERNEL_RESOLVE_STATS`): the rest of the import resolver's
- * branch counts, when `CODEGRAPH_KERNEL_RESOLVE_BRANCHES=1`. The variable is
+ * Extra fields of the stats line (`GRAPHCALL_KERNEL_RESOLVE_STATS`): the rest of the import resolver's
+ * branch counts, when `GRAPHCALL_KERNEL_RESOLVE_BRANCHES=1`. The variable is
  * read at each flush; the kernel reads its own once, so set it before the
  * process starts (a flush with it set and a kernel without it answers `{}`).
  */
 export function restBranchCounts(): Record<string, number> {
-  if (process.env.CODEGRAPH_KERNEL_RESOLVE_BRANCHES !== '1') return {};
+  if (process.env.GRAPHCALL_KERNEL_RESOLVE_BRANCHES !== '1') return {};
   try {
     return JSON.parse(getKernel()?.debugResolveRestBranches?.() ?? '{}') as Record<string, number>;
   } catch {

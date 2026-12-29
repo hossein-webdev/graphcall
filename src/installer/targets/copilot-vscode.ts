@@ -21,7 +21,7 @@
  * Unlike Cursor, VS Code DOCUMENTS the launch cwd for stdio MCP
  * servers: "Working directory for the server command. Defaults to the
  * workspace folder when run in a workspace" (mcp-configuration
- * reference). The codegraph server resolves its project via the MCP
+ * reference). The graphcall server resolves its project via the MCP
  * roots/list dance with a cwd fallback, so cwd alone is sufficient:
  *
  *   - `local`  install: absolute `--path` (known at install time) —
@@ -85,7 +85,7 @@ function mcpJsonPath(loc: Location): string {
 }
 
 /**
- * Build the codegraph server entry for VS Code at the given location.
+ * Build the graphcall server entry for VS Code at the given location.
  * Local installs pin `--path`; global installs rely on VS Code's
  * documented workspace-folder cwd — see file header for why the global
  * entry must stay variable-free.
@@ -113,7 +113,7 @@ function parseConfig(text: string): Record<string, any> {
   return result as Record<string, any>;
 }
 
-const SERVER_PATH = ['servers', 'codegraph'];
+const SERVER_PATH = ['servers', 'graphcall'];
 
 class CopilotVscodeTarget implements AgentTarget {
   readonly id = 'copilot-vscode' as const;
@@ -128,7 +128,7 @@ class CopilotVscodeTarget implements AgentTarget {
     const file = mcpJsonPath(loc);
     const text = readConfigText(file);
     const config = parseConfig(text);
-    const alreadyConfigured = !!config.servers?.codegraph || containsServerPath(text, SERVER_PATH);
+    const alreadyConfigured = !!config.servers?.graphcall || containsServerPath(text, SERVER_PATH);
     // "Installed" heuristic: the VS Code User dir (created on first
     // launch) or ~/.vscode (extensions dir) for global; an existing
     // .vscode/ dir in the project for local.
@@ -153,7 +153,7 @@ class CopilotVscodeTarget implements AgentTarget {
 
   printConfig(loc: Location): string {
     const target = mcpJsonPath(loc);
-    const snippet = JSON.stringify({ servers: { codegraph: buildVscodeServerEntry(loc) } }, null, 2);
+    const snippet = JSON.stringify({ servers: { graphcall: buildVscodeServerEntry(loc) } }, null, 2);
     return `# Add to ${target}\n\n${snippet}\n`;
   }
 
@@ -169,7 +169,7 @@ function writeMcpEntry(loc: Location): WriteResult['files'][number] {
   if (!text.trim()) text = '{}\n';
 
   const config = parseConfig(text);
-  const current = config.servers?.codegraph;
+  const current = config.servers?.graphcall;
   const defaults = buildVscodeServerEntry(loc);
   if (hasSyntaxError(text) && jsonDeepEqual(current, defaults)) {
     return { path: file, action: 'unchanged' };
@@ -193,7 +193,7 @@ function removeMcpEntry(loc: Location): WriteResult['files'][number] {
   if (!fs.existsSync(file)) return { path: file, action: 'not-found' };
   const text = readConfigText(file);
   const config = parseConfig(text);
-  if (hasSyntaxError(text)) return { path: file, action: config.servers?.codegraph ? 'kept' : 'not-found' };
+  if (hasSyntaxError(text)) return { path: file, action: config.servers?.graphcall ? 'kept' : 'not-found' };
   assertUniquePath(file, text, SERVER_PATH, true);
   const withoutServer = removeInPlace(text, SERVER_PATH);
   if (withoutServer === text) return { path: file, action: 'not-found' };

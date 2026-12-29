@@ -413,7 +413,7 @@ export function gateSwiftTypeTargetReference(result: ResolvedRef | null, ref: Un
 
 /**
  * `gateSwiftTypeTargetReference`, answered by the native kernel's port where
- * it has one (codegraph-kernel/src/resolve/swift_type_visibility.rs; the gate
+ * it has one (graphcall-kernel/src/resolve/swift_type_visibility.rs; the gate
  * form of kernel-route.ts). The gate is its first refusal: a null result, a
  * reference that is not Swift, or an import.
  */

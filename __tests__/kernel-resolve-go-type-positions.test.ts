@@ -1,6 +1,6 @@
 /**
  * goTypePositionTarget (name-matcher.ts) in the native kernel
- * (codegraph-kernel/src/resolve/go_type_positions.rs), the gate form of the route (routedGate):
+ * (graphcall-kernel/src/resolve/go_type_positions.rs), the gate form of the route (routedGate):
  *
  * - the written cases: each shape the reference's branches turn on (a type in the reference's own
  *   package, a method or a function moved to the package's type, a result dropped when the package has
@@ -185,8 +185,8 @@ describe.runIf(kernelReady)('goTypePositionTarget in the native kernel', () => {
     const reference = goReference(ROOT);
     const route = require(join(ROOT, 'dist', 'resolution', 'kernel-route.js')) as { kernelRouteCounts: () => Record<string, Record<string, number>>; resetKernelRouteCounts: () => void };
     route.resetKernelRouteCounts();
-    const saved = process.env.CODEGRAPH_KERNEL_RESOLVE;
-    process.env.CODEGRAPH_KERNEL_RESOLVE = 'check';
+    const saved = process.env.GRAPHCALL_KERNEL_RESOLVE;
+    process.env.GRAPHCALL_KERNEL_RESOLVE = 'check';
     try {
       for (const c of writtenCases()) {
         const ctx = goDataContext(c.data as never);
@@ -197,8 +197,8 @@ describe.runIf(kernelReady)('goTypePositionTarget in the native kernel', () => {
         }
       }
     } finally {
-      if (saved === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-      else process.env.CODEGRAPH_KERNEL_RESOLVE = saved;
+      if (saved === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+      else process.env.GRAPHCALL_KERNEL_RESOLVE = saved;
     }
     // The routed calls were answered by the kernel (check mode runs both): none went to the reference alone or deferred.
     const counts = route.kernelRouteCounts().goTypePositionTarget ?? {};

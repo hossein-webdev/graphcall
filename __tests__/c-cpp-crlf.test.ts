@@ -110,10 +110,10 @@ const C_RETURN_TYPE_MACRO = text(
 );
 
 const KERNEL_BUILT = fs.existsSync(
-  path.join(__dirname, '..', 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node'),
+  path.join(__dirname, '..', 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node'),
 );
 
-const ENV_KEYS = ['CODEGRAPH_KERNEL', 'CODEGRAPH_KERNEL_LANGS'] as const;
+const ENV_KEYS = ['GRAPHCALL_KERNEL', 'GRAPHCALL_KERNEL_LANGS'] as const;
 let savedEnv: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
@@ -128,7 +128,7 @@ describe.each([
   beforeEach(() => {
     savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
     for (const k of ENV_KEYS) delete process.env[k];
-    if (kernel !== undefined) process.env.CODEGRAPH_KERNEL = kernel;
+    if (kernel !== undefined) process.env.GRAPHCALL_KERNEL = kernel;
     resetKernelForTests();
   });
 

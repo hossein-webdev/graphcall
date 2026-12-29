@@ -27,7 +27,7 @@ import { asFlavour, withProcess, NATIVE, OTHER } from './resolve-import-path-har
 import { distUnder, modelOf, referenceContext, rng } from './resolve-via-import-harness.mjs';
 
 const require = createRequire(import.meta.url);
-const SKIP = new Set(['.codegraph', 'node_modules', '.git']);
+const SKIP = new Set(['.graphcall', 'node_modules', '.git']);
 
 /** The functions of the package by kind: the matchers (a reference), the JSON form with a reference, without one. */
 export const MATCHERS = ['resolveJvmImport', 'resolvePhpImportedStaticCall', 'resolvePhpQualifiedClassRef', 'resolveTsQualifiedTypeRef'];
@@ -42,11 +42,11 @@ const fit = (v) => {
 
 /** Index a copy of `root` (route off), recording what the resolver asked of each function of the package. */
 async function indexAndRecord(root, perFunction, seed) {
-  const env = { CODEGRAPH_KERNEL_RESOLVE: '0', CODEGRAPH_NO_PARALLEL_RESOLVE: '1', CODEGRAPH_NO_DAEMON: '1', CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_UPDATE_CHECK: '1' };
+  const env = { GRAPHCALL_KERNEL_RESOLVE: '0', GRAPHCALL_NO_PARALLEL_RESOLVE: '1', GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_TELEMETRY: '0', GRAPHCALL_NO_UPDATE_CHECK: '1' };
   const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   const ir = require('../dist/resolution/import-resolver.js');
-  const { CodeGraph } = require('../dist/index.js');
+  const { GraphCall } = require('../dist/index.js');
   const work = mkdtempSync(path.join(tmpdir(), 'cg-import-rest-'));
   const copy = path.join(work, path.basename(root));
   cpSync(root, copy, { recursive: true, filter: (src) => !SKIP.has(path.basename(src)) });
@@ -73,7 +73,7 @@ async function indexAndRecord(root, perFunction, seed) {
   wrap('moduleDefaultExport', (f) => (file, language, context) => (record('moduleDefaultExport', null, [file, language]), f(file, language, context)));
   let cg;
   try {
-    cg = await CodeGraph.init(copy, { index: true });
+    cg = await GraphCall.init(copy, { index: true });
   } finally {
     for (const [k, f] of Object.entries(originals)) ir[k] = f;
     for (const [k, v] of Object.entries(saved)) {
@@ -306,8 +306,8 @@ export function compareOnModel(model, calls, { flavour = 'native', limit = 10 } 
   const { ir, nm } = distUnder(native ? 'native' : flavour);
   const state = { noted: [], trace: [], depth: 0, helpers: {}, recording: true };
   const restore = wrapHelpers(state, nm);
-  const savedMode = process.env.CODEGRAPH_KERNEL_RESOLVE;
-  process.env.CODEGRAPH_KERNEL_RESOLVE = '0';
+  const savedMode = process.env.GRAPHCALL_KERNEL_RESOLVE;
+  process.env.GRAPHCALL_KERNEL_RESOLVE = '0';
   const want = [];
   const ask = () => {
     const ctx = referenceContext(m, state, ir);
@@ -333,8 +333,8 @@ export function compareOnModel(model, calls, { flavour = 'native', limit = 10 } 
     else withProcess({ cwd: m.cwd, drives: m.drives }, ask);
   } finally {
     restore();
-    if (savedMode === undefined) delete process.env.CODEGRAPH_KERNEL_RESOLVE;
-    else process.env.CODEGRAPH_KERNEL_RESOLVE = savedMode;
+    if (savedMode === undefined) delete process.env.GRAPHCALL_KERNEL_RESOLVE;
+    else process.env.GRAPHCALL_KERNEL_RESOLVE = savedMode;
   }
   const got = JSON.parse(kernel.debugResolveRestOnData(JSON.stringify({ ...m, helpers: state.helpers, trace: true }), JSON.stringify(calls)));
   const perFunction = {};
@@ -435,7 +435,7 @@ async function main() {
   }
   console.log('all projects');
   for (const [k, row] of Object.entries(total).sort()) console.log(`  ${k.padEnd(38)} calls ${String(row.calls).padStart(7)}  answers ${String(row.answers).padStart(7)}  deferred ${String(row.deferred).padStart(5)}  differences ${row.differences}`);
-  // Branch counts of the kernel's side (CODEGRAPH_KERNEL_RESOLVE_BRANCHES=1), every project together.
+  // Branch counts of the kernel's side (GRAPHCALL_KERNEL_RESOLVE_BRANCHES=1), every project together.
   const { restBranchCounts } = require('../dist/resolution/kernel-route.js');
   const branches = restBranchCounts();
   if (Object.keys(branches).length) console.log('  branches: ' + Object.entries(branches).sort().map(([k, n]) => `${k} ${n}`).join(', '));

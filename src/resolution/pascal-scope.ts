@@ -2841,7 +2841,7 @@ function routineKeyword(routine: Node, context: ResolutionContext): string | nul
 }
 
 // ---------------------------------------------------------------------------
-// The native kernel's port (codegraph-kernel/src/resolve/pascal_scope.rs)
+// The native kernel's port (graphcall-kernel/src/resolve/pascal_scope.rs)
 // ---------------------------------------------------------------------------
 // Each function above is the reference (the definition of correct); the
 // names the resolver calls are routed to the port, each behind a gate that is

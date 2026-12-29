@@ -1,10 +1,10 @@
-tree-sitter-swift 0.7.4 (the crates.io tarball): the changes CodeGraph applies to src/scanner.c and
+tree-sitter-swift 0.7.4 (the crates.io tarball): the changes GraphCall applies to src/scanner.c and
 src/grammar.json. src/parser.c is generated from the patched src/grammar.json
 (docs/grammars/tree-sitter-swift.md has the hashes, the reasons and the rebuild).
 
 1. tree_sitter_swift_external_scanner_create returns calloc's result instead of reporting a
    failed allocation with fprintf(stderr, ...) and exit(1): a wasm parser has no stdio, and
-   tree-sitter-cli refuses to build a scanner that imports them. CodeGraph's own change.
+   tree-sitter-cli refuses to build a scanner that imports them. GraphCall's own change.
 
 2. Upstream's commit 0c5444e4f179f34efda0ed2b35958cfabdacfe3d, "Fix out-of-bounds read when a
    compiler directive ends the input" (2026-10-10, the first commit after the 0.7.4 tag, in no
@@ -15,12 +15,12 @@ src/grammar.json. src/parser.c is generated from the patched src/grammar.json
 
 3. A backslash before a carriage return is an escaped character, as one before a line feed is: the
    class of the rule _escaped_identifier in src/grammar.json. In a file with CRLF line endings a
-   line of a multi-line string that ends in a backslash broke the string. CodeGraph's own change;
+   line of a multi-line string that ends in a backslash broke the string. GraphCall's own change;
    upstream has the same rule.
 
 4. An extended regex literal over several lines may open before a carriage return, as before a line
    feed: the first pattern of the rule _multiline_regex_literal in src/grammar.json. In a file with
-   CRLF line endings such a literal broke at its first line. CodeGraph's own change.
+   CRLF line endings such a literal broke at its first line. GraphCall's own change.
 
 --- a/src/scanner.c
 +++ b/src/scanner.c

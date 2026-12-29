@@ -1,6 +1,6 @@
 /**
  * Circular imports between files, read by more than one surface: the
- * `codegraph cycles` command (through `CodeGraph.findCircularDependencies`) and
+ * `graphcall cycles` command (through `GraphCall.findCircularDependencies`) and
  * the viewer's map.
  */
 

@@ -1,5 +1,5 @@
 // isReceiverLessCall and isBarePhpCall (src/resolution/name-matcher.ts) held to their port in the
-// native kernel (codegraph-kernel/src/resolve/bare_calls.rs), answer for answer
+// native kernel (graphcall-kernel/src/resolve/bare_calls.rs), answer for answer
 // (docs/design/kernel-resolution.md, "Whether a call is written bare").
 //
 // Shared by __tests__/kernel-resolve-bare-calls.test.ts. The reference's functions and the

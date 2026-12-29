@@ -13,7 +13,7 @@
  *     never reads `%APPDATA%`; that layout belonged to the discontinued
  *     Go fork. We previously wrote there on Windows, so opencode never
  *     saw the entry (#535) — install/uninstall now also sweep a stale
- *     codegraph entry out of the legacy `%APPDATA%/opencode` location.
+ *     graphcall entry out of the legacy `%APPDATA%/opencode` location.
  *   - Instructions to `~/.config/opencode/AGENTS.md` (global) or
  *     `./AGENTS.md` (local). opencode reads AGENTS.md for agent
  *     instructions — same convention Codex CLI uses.
@@ -24,7 +24,7 @@
  *     "$schema": "https://opencode.ai/config.json",
  *     "mcp": {
  *       "servers": {
- *         "codegraph": {
+ *         "graphcall": {
  *           "type": "local",
  *           "command": [...],
  *           "disabled": false,
@@ -36,8 +36,8 @@
  *
  * OpenCode 2 puts servers under `mcp.servers` (not `mcp.<name>`), uses
  * `disabled` instead of `enabled`, and defaults tools through Code Mode —
- * `codemode: false` keeps `codegraph_explore` on the provider's native
- * tool list (#1698). Pre-#1698 installs wrote the v1 `mcp.codegraph` +
+ * `codemode: false` keeps `graphcall_explore` on the provider's native
+ * tool list (#1698). Pre-#1698 installs wrote the v1 `mcp.graphcall` +
  * `enabled` shape; re-install migrates, uninstall removes either.
  *
  * Reads + writes go through `jsonc-parser` so any `//` and `/* *\/`
@@ -67,8 +67,8 @@ import {
 } from './shared';
 import { assertEditable, assertUniquePath, assertUniqueServerSettings, containsServerPath, fillServerDefaults, hasRemoteTransport, hasSyntaxError, leftInPlaceNotes, removeEmptyObject, removeInPlace, setInPlace } from './in-place-config';
 import {
-  CODEGRAPH_SECTION_END,
-  CODEGRAPH_SECTION_START,
+  GRAPHCALL_SECTION_END,
+  GRAPHCALL_SECTION_START,
   OPENCODE_INSTRUCTIONS_BLOCK,
 } from '../instructions-template';
 
@@ -139,21 +139,21 @@ function getOpencodeServerEntry(): {
 } {
   return {
     type: 'local',
-    command: ['codegraph', 'serve', '--mcp'],
+    command: ['graphcall', 'serve', '--mcp'],
     disabled: false,
-    // Keep codegraph_explore on the native tool list — OpenCode 2's
+    // Keep graphcall_explore on the native tool list — OpenCode 2's
     // default Code Mode would otherwise hide the one-tool server (#1698).
     codemode: false,
   };
 }
 
 /** True when either the OpenCode 2 native entry or a pre-#1698 v1 entry is present. */
-function hasCodegraphEntry(config: Record<string, any>): boolean {
-  return !!(config.mcp?.servers?.codegraph || config.mcp?.codegraph);
+function hasGraphcallEntry(config: Record<string, any>): boolean {
+  return !!(config.mcp?.servers?.graphcall || config.mcp?.graphcall);
 }
 
-const SERVER_PATH = ['mcp', 'servers', 'codegraph'];
-const LEGACY_SERVER_PATH = ['mcp', 'codegraph'];
+const SERVER_PATH = ['mcp', 'servers', 'graphcall'];
+const LEGACY_SERVER_PATH = ['mcp', 'graphcall'];
 
 class OpencodeTarget implements AgentTarget {
   readonly id = 'opencode' as const;
@@ -168,7 +168,7 @@ class OpencodeTarget implements AgentTarget {
     const file = configPath(loc);
     const text = readConfigText(file);
     const config = parseConfig(text);
-    const alreadyConfigured = hasCodegraphEntry(config) ||
+    const alreadyConfigured = hasGraphcallEntry(config) ||
       containsServerPath(text, SERVER_PATH) || containsServerPath(text, LEGACY_SERVER_PATH);
     // Global: the XDG dir is what current opencode creates on first run; the
     // legacy %APPDATA% dir still counts as "opencode present" so a re-install
@@ -188,11 +188,11 @@ class OpencodeTarget implements AgentTarget {
     preflightLegacyWindowsState(legacy, active, false);
     files.push(writeMcpEntry(active));
 
-    // AGENTS.md gets the short marker-fenced CodeGraph block (#704):
+    // AGENTS.md gets the short marker-fenced GraphCall block (#704):
     // subagents and non-MCP harnesses read AGENTS.md but never the MCP
     // initialize instructions. Upsert self-heals a stale pre-#529 block, and
     // the plain block an earlier install wrote. OpenCode's block names the
-    // tool as OpenCode lists it, `codegraph_codegraph_explore` (#1267).
+    // tool as OpenCode lists it, `graphcall_graphcall_explore` (#1267).
     files.push(upsertInstructionsEntry(agents, OPENCODE_INSTRUCTIONS_BLOCK));
 
     // Self-heal a pre-#535 install that wrote to %APPDATA%/opencode —
@@ -219,7 +219,7 @@ class OpencodeTarget implements AgentTarget {
     const target = configPath(loc);
     const snippet = JSON.stringify({
       $schema: 'https://opencode.ai/config.json',
-      mcp: { servers: { codegraph: getOpencodeServerEntry() } },
+      mcp: { servers: { graphcall: getOpencodeServerEntry() } },
     }, null, 2);
     return `# Add to ${target}\n\n${snippet}\n`;
   }
@@ -241,8 +241,8 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
   }
 
   const config = parseConfig(text);
-  const current = config.mcp?.servers?.codegraph;
-  const legacy: unknown = config.mcp?.codegraph;
+  const current = config.mcp?.servers?.graphcall;
+  const legacy: unknown = config.mcp?.graphcall;
   const defaults: Record<string, unknown> = getOpencodeServerEntry();
 
   if (hasSyntaxError(text) && jsonDeepEqual(current, defaults) && legacy === undefined) {
@@ -256,7 +256,7 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
 
   if (legacy !== undefined) {
     if (!isJsonObject(legacy)) {
-      throw new ConfigNotEditableError(file, 'has an old CodeGraph server that is not an object');
+      throw new ConfigNotEditableError(file, 'has an old GraphCall server that is not an object');
     }
     assertUniqueServerSettings(file, text, LEGACY_SERVER_PATH);
     assertUniqueServerSettings(file, text, SERVER_PATH);
@@ -267,16 +267,16 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
     if ((remote && (legacy.type === 'local' || Object.hasOwn(legacy, 'command'))) ||
         (native && nativeRemote && (native.type === 'local' || Object.hasOwn(native, 'command'))) ||
         (transportSpecified && nativeRemote !== remote)) {
-      throw new ConfigNotEditableError(file, 'has incompatible transports in its old and current CodeGraph servers');
+      throw new ConfigNotEditableError(file, 'has incompatible transports in its old and current GraphCall servers');
     }
     // Translate the old switch and carry over custom settings before removing the old key.
     const { enabled, ...migrated } = legacy;
     if (enabled !== undefined && typeof enabled !== 'boolean') {
-      throw new ConfigNotEditableError(file, 'has a non-boolean "enabled" setting in its old CodeGraph server');
+      throw new ConfigNotEditableError(file, 'has a non-boolean "enabled" setting in its old GraphCall server');
     }
     if (typeof enabled === 'boolean') {
       if (Object.hasOwn(migrated, 'disabled') && migrated.disabled !== !enabled) {
-        throw new ConfigNotEditableError(file, 'sets conflicting "enabled" and "disabled" values for the old CodeGraph server');
+        throw new ConfigNotEditableError(file, 'sets conflicting "enabled" and "disabled" values for the old GraphCall server');
       }
       migrated.disabled = !enabled;
     }
@@ -286,7 +286,7 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
         const present = Object.hasOwn(native, key);
         if (present && !jsonDeepEqual(native[key], value)) {
           if (!remote && jsonDeepEqual(defaults[key], value) && key !== 'disabled' && key !== 'codemode') continue;
-          throw new ConfigNotEditableError(file, `sets conflicting "${key}" values in its old and current CodeGraph servers`);
+          throw new ConfigNotEditableError(file, `sets conflicting "${key}" values in its old and current GraphCall servers`);
         }
       }
       Object.defineProperty(defaults, key, { value, enumerable: true, writable: true, configurable: true });
@@ -309,7 +309,7 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
     text = setInPlace(text, ['$schema'], 'https://opencode.ai/config.json');
   }
 
-  // Migrate pre-#1698 `mcp.codegraph` (+ enabled) off the file so OpenCode 2
+  // Migrate pre-#1698 `mcp.graphcall` (+ enabled) off the file so OpenCode 2
   // keeps only the native entry where `codemode` survives normalization.
   if (remoteFields && isJsonObject(current)) {
     for (const [key, value] of Object.entries(remoteFields)) {
@@ -327,8 +327,8 @@ function writeMcpEntry(file: string): WriteResult['files'][number] {
 }
 
 /**
- * Surgically drop our CodeGraph entry from one config file — either the
- * OpenCode 2 native `mcp.servers.codegraph` or a pre-#1698 `mcp.codegraph`.
+ * Surgically drop our GraphCall entry from one config file — either the
+ * OpenCode 2 native `mcp.servers.graphcall` or a pre-#1698 `mcp.graphcall`.
  * Leaves sibling servers, comments, and formatting untouched; drops emptied
  * `mcp.servers` / `mcp` wrappers too. Shared by uninstall and the
  * legacy-%APPDATA% sweep.
@@ -337,7 +337,7 @@ function removeMcpEntryAt(file: string): WriteResult['files'][number] {
   if (!fs.existsSync(file)) return { path: file, action: 'not-found' };
   const text = readConfigText(file);
   const config = parseConfig(text);
-  if (hasSyntaxError(text)) return { path: file, action: hasCodegraphEntry(config) ? 'kept' : 'not-found' };
+  if (hasSyntaxError(text)) return { path: file, action: hasGraphcallEntry(config) ? 'kept' : 'not-found' };
   assertUniquePath(file, text, SERVER_PATH, true);
   assertUniquePath(file, text, LEGACY_SERVER_PATH, true);
   const withoutServer = removeInPlace(removeInPlace(text, SERVER_PATH), LEGACY_SERVER_PATH);
@@ -349,7 +349,7 @@ function removeMcpEntryAt(file: string): WriteResult['files'][number] {
 }
 
 const HISTORICAL_APPDATA_ENTRY = {
-  type: 'local', command: ['codegraph', 'serve', '--mcp'], enabled: true,
+  type: 'local', command: ['graphcall', 'serve', '--mcp'], enabled: true,
 };
 
 function legacyWindowsFiles(dir: string | null): string[] {
@@ -365,13 +365,13 @@ function assertLegacyWindowsConfig(file: string, removing: boolean): void {
   if (removing) return;
 
   const config = parseConfig(text);
-  const legacy: unknown = config.mcp?.codegraph;
-  const native: unknown = config.mcp?.servers?.codegraph;
+  const legacy: unknown = config.mcp?.graphcall;
+  const native: unknown = config.mcp?.servers?.graphcall;
   if (legacy === undefined && native === undefined &&
       leftInPlaceNotes(file, text, 'mcp').length === 0) return;
   if (hasSyntaxError(text) || native !== undefined || !jsonDeepEqual(legacy, HISTORICAL_APPDATA_ENTRY)) {
     throw new ConfigNotEditableError(
-      `${file} may contain custom CodeGraph settings. Move the entry to your active OpenCode config or remove it from the old file before retrying the install.`,
+      `${file} may contain custom GraphCall settings. Move the entry to your active OpenCode config or remove it from the old file before retrying the install.`,
     );
   }
 }
@@ -399,20 +399,20 @@ function cleanupLegacyWindowsState(
   }
   const agents = path.join(dir, 'AGENTS.md');
   if (!sameConfigDestination(activeAgents, agents)) {
-    const action = removeMarkedSection(agents, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+    const action = removeMarkedSection(agents, GRAPHCALL_SECTION_START, GRAPHCALL_SECTION_END);
     if (action === 'removed') out.push({ path: agents, action });
   }
   return out;
 }
 
 /**
- * Strip the marker-delimited CodeGraph block from AGENTS.md if a prior
+ * Strip the marker-delimited GraphCall block from AGENTS.md if a prior
  * install wrote one. Used by both install (self-heal on upgrade) and
  * uninstall — see issue #529.
  */
 function removeInstructionsEntry(loc: Location): WriteResult['files'][number] {
   const file = instructionsPath(loc);
-  const action = removeMarkedSection(file, CODEGRAPH_SECTION_START, CODEGRAPH_SECTION_END);
+  const action = removeMarkedSection(file, GRAPHCALL_SECTION_START, GRAPHCALL_SECTION_END);
   return { path: file, action };
 }
 

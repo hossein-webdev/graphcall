@@ -1,5 +1,5 @@
 // name-matcher.ts's Go source functions (blankGoCode, goClosing, and the scope reader they belong
-// to) held to their port in the native kernel (codegraph-kernel/src/resolve/go_scopes.rs), function
+// to) held to their port in the native kernel (graphcall-kernel/src/resolve/go_scopes.rs), function
 // for function (docs/design/kernel-resolution.md).
 //
 // Shared by __tests__/kernel-resolve-go-scopes.test.ts. The reference is reached without changing

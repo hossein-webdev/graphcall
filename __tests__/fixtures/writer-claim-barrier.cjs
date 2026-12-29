@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const barrier = process.env.CODEGRAPH_TEST_WRITER_BARRIER;
+const barrier = process.env.GRAPHCALL_TEST_WRITER_BARRIER;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 const linkSync = fs.linkSync;
 let lastStage;

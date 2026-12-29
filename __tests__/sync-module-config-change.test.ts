@@ -2,7 +2,7 @@
  * A sync follows a change to the files import resolution is configured by
  * (#2977): `tsconfig.json` / `jsconfig.json` `paths` and `baseUrl`, their
  * `extends` chain, a `go.mod` module path, Cargo manifests, a
- * `compile_commands.json`, and the PHP `webRoot` of a `codegraph.json`
+ * `compile_commands.json`, and the PHP `webRoot` of a `graphcall.json`
  * (#3298). The resolver read them once and
  * kept the maps for its lifetime, and the watcher follows source files only,
  * so an edit kept resolving imports by the old mapping — in the same process,
@@ -16,14 +16,14 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { DatabaseConnection, getDatabasePath } from '../src/db';
 import { ExtractionOrchestrator } from '../src/extraction';
 
 type Files = Record<string, string>;
 
 let roots: string[] = [];
-let graphs: CodeGraph[] = [];
+let graphs: GraphCall[] = [];
 
 afterEach(() => {
   for (const graph of graphs) graph.close();
@@ -45,14 +45,14 @@ function write(root: string, files: Files): void {
   }
 }
 
-async function index(root: string): Promise<CodeGraph> {
-  const graph = await CodeGraph.init(root, { index: true });
+async function index(root: string): Promise<GraphCall> {
+  const graph = await GraphCall.init(root, { index: true });
   graphs.push(graph);
   return graph;
 }
 
 /** Every edge by its ends' natural keys, and every reference left unresolved. */
-function stateOf(root: string, graph: CodeGraph): string[] {
+function stateOf(root: string, graph: GraphCall): string[] {
   const keys = new Map(
     graph.getFiles()
       .flatMap((file) => graph.getNodesInFile(file.path))
@@ -73,7 +73,7 @@ function stateOf(root: string, graph: CodeGraph): string[] {
 }
 
 /** The files the calls written in `caller` land in. */
-function callTargets(graph: CodeGraph, caller: string): string[] {
+function callTargets(graph: GraphCall, caller: string): string[] {
   const node = graph.getNodesByQualifiedName(caller)[0]!;
   return graph.getOutgoingEdges(node.id)
     .filter((e) => e.kind === 'calls')
@@ -120,7 +120,7 @@ const C_BEFORE: Files = {
 };
 
 /** What the first `#include` of `file` names. */
-function includeTarget(graph: CodeGraph, file: string): string[] {
+function includeTarget(graph: GraphCall, file: string): string[] {
   return graph.getNodesInFile(file).filter((n) => n.kind === 'file')
     .flatMap((n) => graph.getOutgoingEdges(n.id))
     .filter((e) => e.kind === 'imports')
@@ -144,7 +144,7 @@ const PHP_THREE_INCLUDES = [
 ].join('\n');
 
 /** The files a PHP file's includes link to. */
-function phpIncludeTargets(graph: CodeGraph, file: string): string[] {
+function phpIncludeTargets(graph: GraphCall, file: string): string[] {
   return graph.getNodesInFile(file)
     .flatMap((n) => graph.getOutgoingEdges(n.id))
     .filter((e) => e.kind === 'imports' && graph.getNode(e.target)?.kind === 'file')
@@ -160,7 +160,7 @@ async function fullIndexWithDb(dir: string): Promise<string[]> {
 }
 
 /** Index `before`, write `after` over it, sync; return the graph and what a full index of the final tree holds. */
-async function syncEdit(before: Files, after: Files): Promise<{ root: string; graph: CodeGraph; full: string[] }> {
+async function syncEdit(before: Files, after: Files): Promise<{ root: string; graph: GraphCall; full: string[] }> {
   const root = tempRoot();
   write(root, before);
   const graph = await index(root);
@@ -253,14 +253,14 @@ describe('a sync follows a module-config change (#2977)', () => {
     // coordinator does not read these aliases while resolving the imports.
     const worthParallel = vi.spyOn(ResolverPool, 'worthParallel').mockReturnValue(true);
     try {
-      vi.stubEnv('CODEGRAPH_NO_PARALLEL_RESOLVE', '1');
+      vi.stubEnv('GRAPHCALL_NO_PARALLEL_RESOLVE', '1');
       const serial = await BuiltGraph.init(serialRoot, { index: true });
       graphs.push(serial);
       expect(batches).not.toHaveBeenCalled();
 
-      vi.stubEnv('CODEGRAPH_NO_PARALLEL_RESOLVE', '');
-      vi.stubEnv('CODEGRAPH_PARALLEL_RESOLVE_MIN', '0');
-      vi.stubEnv('CODEGRAPH_RESOLVE_WORKERS', '2');
+      vi.stubEnv('GRAPHCALL_NO_PARALLEL_RESOLVE', '');
+      vi.stubEnv('GRAPHCALL_PARALLEL_RESOLVE_MIN', '0');
+      vi.stubEnv('GRAPHCALL_RESOLVE_WORKERS', '2');
       const pooled = await BuiltGraph.init(pooledRoot, { index: true });
       graphs.push(pooled);
       expect(recycledAfterImport).toBe(true);
@@ -347,24 +347,24 @@ describe('a sync follows a module-config change (#2977)', () => {
     expect(stateOf(root, graph)).toEqual(await fullIndexWithDb('other'));
   }, 120_000);
 
-  it("a codegraph.json webRoot appears, the PHP untouched (#3298)", async () => {
-    const { root, graph, full } = await syncEdit(PHP_SITE, { 'codegraph.json': JSON.stringify({ webRoot: 'public' }) });
+  it("a graphcall.json webRoot appears, the PHP untouched (#3298)", async () => {
+    const { root, graph, full } = await syncEdit(PHP_SITE, { 'graphcall.json': JSON.stringify({ webRoot: 'public' }) });
     expect(phpIncludeTargets(graph, 'public/index.php')).toEqual(['public/config.php']);
     expect(stateOf(root, graph)).toEqual(full);
   }, 120_000);
 
   it('a webRoot moves to the project root, then goes away', async () => {
     const { root, graph, full } = await syncEdit(
-      { ...PHP_SITE, 'codegraph.json': JSON.stringify({ webRoot: 'public' }) },
-      { 'codegraph.json': JSON.stringify({ webRoot: '.' }) }
+      { ...PHP_SITE, 'graphcall.json': JSON.stringify({ webRoot: 'public' }) },
+      { 'graphcall.json': JSON.stringify({ webRoot: '.' }) }
     );
     expect(phpIncludeTargets(graph, 'public/index.php')).toEqual(['config.php']);
     expect(stateOf(root, graph)).toEqual(full);
-    write(root, { 'codegraph.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
+    write(root, { 'graphcall.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
     await graph.sync();
     expect(phpIncludeTargets(graph, 'public/index.php')).toEqual([]);
     const fullRoot = tempRoot();
-    write(fullRoot, { ...PHP_SITE, 'codegraph.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
+    write(fullRoot, { ...PHP_SITE, 'graphcall.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
     expect(stateOf(root, graph)).toEqual(stateOf(fullRoot, await index(fullRoot)));
   }, 120_000);
 
@@ -415,16 +415,16 @@ describe('a sync follows a module-config change (#2977)', () => {
     expect(phpIncludeTargets(graph, 'index.php')).toEqual(['lib/a.php', 'lib/b.php', 'lib/c.php']);
   }, 120_000);
 
-  it('a codegraph.json that sets no webRoot re-opens nothing, written or edited', async () => {
+  it('a graphcall.json that sets no webRoot re-opens nothing, written or edited', async () => {
     const root = tempRoot();
     write(root, PHP_SITE);
     const graph = await index(root);
     const before = stateOf(root, graph);
     const reopen = vi.spyOn(ExtractionOrchestrator.prototype, 'resurrectResolutionEdgesForLanguage');
     try {
-      write(root, { 'codegraph.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
+      write(root, { 'graphcall.json': JSON.stringify({ deprioritize: ['scripts/'] }) });
       await graph.sync();
-      write(root, { 'codegraph.json': JSON.stringify({ deprioritize: ['scripts/', 'tools/'] }) });
+      write(root, { 'graphcall.json': JSON.stringify({ deprioritize: ['scripts/', 'tools/'] }) });
       await graph.sync();
       expect(reopen).not.toHaveBeenCalled();
     } finally {
@@ -461,7 +461,7 @@ describe('a sync follows a module-config change (#2977)', () => {
     graphs.splice(graphs.indexOf(first), 1);
 
     write(root, { 'tsconfig.json': tsconfig('lib2') });
-    const second = await CodeGraph.open(root);
+    const second = await GraphCall.open(root);
     graphs.push(second);
     await second.sync();
     expect(callTargets(second, 'bar')).toEqual(['lib2/u.ts::foo']);

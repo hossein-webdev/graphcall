@@ -1,5 +1,5 @@
 // The name matcher's shared predicates, second half (name-matcher.ts: the predicates and small matchers of its
-// second half), held to its port in the native kernel (codegraph-kernel/src/resolve/nm_core_b.rs,
+// second half), held to its port in the native kernel (graphcall-kernel/src/resolve/nm_core_b.rs,
 // docs/design/kernel-resolution.md, "The name matcher's shared predicates, second half").
 //
 // The reference functions are not exported by src/, so they are CUT OUT by name from name-matcher.ts (a
@@ -129,11 +129,11 @@ function makeLoader(typescript, repo) {
 }
 
 /** The reference's functions, evaluated: `{ name: function }` for every unit and every helper of the closure. */
-// CODEGRAPH_NAME_MATCHER_CORE_B_REFERENCE names another copy of name-matcher.ts (the cut is read from it; its imports still
+// GRAPHCALL_NAME_MATCHER_CORE_B_REFERENCE names another copy of name-matcher.ts (the cut is read from it; its imports still
 // resolve against src/resolution, so only this one file is switched). Unset: the real file.
 export function loadReference({ typescript, repo }) {
   const srcDir = path.join(repo, 'src', 'resolution');
-  const nmPath = process.env.CODEGRAPH_NAME_MATCHER_CORE_B_REFERENCE ? path.resolve(process.env.CODEGRAPH_NAME_MATCHER_CORE_B_REFERENCE) : path.join(srcDir, 'name-matcher.ts');
+  const nmPath = process.env.GRAPHCALL_NAME_MATCHER_CORE_B_REFERENCE ? path.resolve(process.env.GRAPHCALL_NAME_MATCHER_CORE_B_REFERENCE) : path.join(srcDir, 'name-matcher.ts');
   const nm = fs.readFileSync(nmPath, 'utf8');
   const names = closureOf(typescript, nm, UNITS);
   const { found } = declarationsOf(typescript, nm);

@@ -1,5 +1,5 @@
 /**
- * `codegraph status` while another process rebuilds the index (#2913).
+ * `graphcall status` while another process rebuilds the index (#2913).
  *
  * Status opened the database read-write, and the open ran the writer's
  * repairs: during a rebuild's bulk load it recreated the secondary edge
@@ -16,13 +16,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Worker } from 'worker_threads';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { DatabaseConnection } from '../src/db';
 import { QueryBuilder } from '../src/db/queries';
 import { tryAcquireWriterLock } from '../src/mcp/writer-lock';
 import { terminateOnceStarted, workerStarted } from '../src/worker-teardown';
 
-const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
+const BIN = path.resolve(__dirname, '../dist/bin/graphcall.js');
 const FRESHNESS_WORKER = path.resolve(__dirname, '../dist/mcp/index-freshness-worker.js');
 const DIST_INDEX = path.resolve(__dirname, '../dist/index.js');
 
@@ -107,7 +107,7 @@ function runStatus(cwd: string, json: boolean): string {
   return execFileSync(process.execPath, [BIN, 'status', ...(json ? ['--json'] : [])], {
     cwd,
     encoding: 'utf-8',
-    env: { ...process.env, CODEGRAPH_NO_DAEMON: '1' },
+    env: { ...process.env, GRAPHCALL_NO_DAEMON: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -124,28 +124,28 @@ function edgeIndexes(conn: DatabaseConnection): string[] {
   ).all() as Array<{ name: string }>).map((r) => r.name).sort();
 }
 
-describe('codegraph status during an index rebuild (#2913)', () => {
+describe('graphcall status during an index rebuild (#2913)', () => {
   let dir: string;
   let dbPath: string;
 
   beforeEach(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-status-rebuild-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-status-rebuild-'));
     fs.writeFileSync(path.join(dir, 'a.ts'), 'export function a() { return b(); }\nexport function b() { return 1; }\n');
-    const cg = CodeGraph.initSync(dir);
+    const cg = GraphCall.initSync(dir);
     await cg.indexAll();
     cg.close();
-    dbPath = path.join(dir, '.codegraph', 'codegraph.db');
+    dbPath = path.join(dir, '.graphcall', 'graphcall.db');
   });
 
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Both locks name this process, as `codegraph index` writes them. */
+  /** Both locks name this process, as `graphcall index` writes them. */
   function holdRebuildLocks(pid: number): void {
     const lock = JSON.stringify({ pid, mode: 'rebuild', startedAt: Date.now(), ready: false });
-    fs.writeFileSync(path.join(dir, '.codegraph', 'rebuild.pid'), lock);
-    fs.writeFileSync(path.join(dir, '.codegraph', 'writer.pid'), lock);
+    fs.writeFileSync(path.join(dir, '.graphcall', 'rebuild.pid'), lock);
+    fs.writeFileSync(path.join(dir, '.graphcall', 'writer.pid'), lock);
   }
 
   it('leaves the indexes a bulk load dropped alone, so the writer goes on writing', async () => {
@@ -192,7 +192,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
 
   it('says a rebuild is running, and not when its lock belongs to a dead process', () => {
     holdRebuildLocks(process.pid);
-    expect(runStatus(dir, false)).toContain('An index rebuild ("codegraph index") is running in another process');
+    expect(runStatus(dir, false)).toContain('An index rebuild ("graphcall index") is running in another process');
 
     // A pid no process has: the lock is stale, not a rebuild.
     holdRebuildLocks(2_147_483_000);
@@ -259,7 +259,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
     expect(during).toContain('is running in another process');
     expect(during).toContain('Index Statistics');
     expect(during).not.toContain('from an interrupted run');
-    expect(during).not.toContain('Run "codegraph');
+    expect(during).not.toContain('Run "graphcall');
 
     // The same index at rest, its rebuild lock left by a dead process.
     holdRebuildLocks(2_147_483_000);
@@ -285,9 +285,9 @@ describe('codegraph status during an index rebuild (#2913)', () => {
           const complete = schema(writer);
           const during = startRebuild(writer, [lock]);
           expect(during.length).toBeLessThan(complete.length);
-          const lockPath = path.join(dir, '.codegraph', lock);
+          const lockPath = path.join(dir, '.graphcall', lock);
           const marker = fs.readFileSync(lockPath, 'utf8');
-          const ignore = path.join(dir, '.codegraph', '.gitignore');
+          const ignore = path.join(dir, '.graphcall', '.gitignore');
           fs.unlinkSync(ignore);
 
           const counts = await readMcpCounts(dir, { at: 'before open' });
@@ -313,7 +313,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
         const writer = DatabaseConnection.open(dbPath);
         try {
           const complete = schema(writer);
-          const ignore = path.join(dir, '.codegraph', '.gitignore');
+          const ignore = path.join(dir, '.graphcall', '.gitignore');
           let during: unknown[] | undefined;
           const counts = await readMcpCounts(dir, {
             at,
@@ -346,7 +346,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
       } finally {
         writer.close();
       }
-      const ignore = path.join(dir, '.codegraph', '.gitignore');
+      const ignore = path.join(dir, '.graphcall', '.gitignore');
       fs.unlinkSync(ignore);
 
       expect(await readMcpCounts(dir)).toEqual({ added: 0, modified: 0, removed: 0 });
@@ -382,7 +382,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
       ['rebuild.pid', '{"pid":1.5,"mode":"rebuild","startedAt":1}'],
       ['writer.pid', JSON.stringify({ pid: process.pid, mode: 'direct', startedAt: 1 }) + ' '.repeat(8192)],
     ])('quickly reports unknown for an invalid %s record (%#)', async (lock, marker) => {
-      const lockPath = path.join(dir, '.codegraph', lock);
+      const lockPath = path.join(dir, '.graphcall', lock);
       fs.writeFileSync(lockPath, marker);
       expect(await readMcpCounts(dir)).toBeNull();
       expect(fs.readFileSync(lockPath, 'utf8')).toBe(marker);
@@ -391,7 +391,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
     it.runIf(process.platform !== 'win32').each(['rebuild.pid', 'writer.pid'])(
       'quickly reports unknown for a FIFO at %s',
       (lock) => {
-        const fifo = path.join(dir, '.codegraph', lock);
+        const fifo = path.join(dir, '.graphcall', lock);
         execFileSync('mkfifo', [fifo]);
         // A regressed thread would block inside open(), beyond the reach of
         // Worker.terminate(). Bound it with a separate process instead.
@@ -422,13 +422,13 @@ describe('codegraph status during an index rebuild (#2913)', () => {
       delete env.GIT_AUTHOR_EMAIL;
       delete env.GIT_COMMITTER_EMAIL;
       const git = (...args: string[]) => execFileSync('git', [
-        '-c', 'user.name=CodeGraph Test', '-c', 'user.email=', ...args,
+        '-c', 'user.name=GraphCall Test', '-c', 'user.email=', ...args,
       ], { cwd: dir, env, stdio: 'pipe' });
       git('init', '-q');
       fs.writeFileSync(path.join(dir, 'remove.ts'), 'export const remove = 1;\n');
       git('add', 'a.ts', 'remove.ts');
       git('commit', '-qm', 'baseline');
-      const cg = CodeGraph.openSync(dir);
+      const cg = GraphCall.openSync(dir);
       try {
         await cg.indexAll();
       } finally {
@@ -440,7 +440,7 @@ describe('codegraph status during an index rebuild (#2913)', () => {
       git('commit', '-qm', 'edit');
       fs.unlinkSync(path.join(dir, 'remove.ts'));
       fs.writeFileSync(path.join(dir, 'added.ts'), 'export const added = 1;\n');
-      fs.writeFileSync(path.join(dir, '.codegraph', 'rebuild.pid'),
+      fs.writeFileSync(path.join(dir, '.graphcall', 'rebuild.pid'),
         JSON.stringify({ pid: 2_147_483_000, mode: 'rebuild', startedAt: 1, ready: false }));
       expect(tryAcquireWriterLock(dir, 'direct').kind).toBe('acquired');
 
@@ -451,17 +451,17 @@ describe('codegraph status during an index rebuild (#2913)', () => {
   });
 });
 
-describe('codegraph status on an index an older release built (#2913)', () => {
+describe('graphcall status on an index an older release built (#2913)', () => {
   let dir: string;
   let dbPath: string;
 
   beforeEach(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-status-legacy-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-status-legacy-'));
     fs.writeFileSync(path.join(dir, 'a.ts'), 'export function a() { return b(); }\nexport function b() { return 1; }\n');
-    const cg = CodeGraph.initSync(dir);
+    const cg = GraphCall.initSync(dir);
     await cg.indexAll();
     cg.close();
-    dbPath = path.join(dir, '.codegraph', 'codegraph.db');
+    dbPath = path.join(dir, '.graphcall', 'graphcall.db');
   });
 
   afterEach(() => {
@@ -514,7 +514,7 @@ describe('codegraph status on an index an older release built (#2913)', () => {
     // sync leaves unchanged files as the older engine read them.
     const out = runStatus(dir, false);
     expect(out).toContain('re-index to pick up');
-    expect(out).toContain('Run "codegraph index" for a full rebuild');
-    expect(out).not.toContain('codegraph sync');
+    expect(out).toContain('Run "graphcall index" for a full rebuild');
+    expect(out).not.toContain('graphcall sync');
   });
 });

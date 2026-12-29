@@ -159,7 +159,7 @@ export function pascalFiles(root, limit = Infinity) {
   const out = [];
   const walk = (dir) => {
     for (const e of readdirSync(dir)) {
-      if (e === '.git' || e === '.codegraph' || e === 'node_modules') continue;
+      if (e === '.git' || e === '.graphcall' || e === 'node_modules') continue;
       const p = path.join(dir, e);
       // A link is not followed (a clone may hold broken ones).
       const s = lstatSync(p);

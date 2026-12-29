@@ -26,21 +26,21 @@ class Exited extends Error {
 
 describe('the relaunch reports a child killed by a signal (#3277)', () => {
   const savedExecArgv = [...process.execArgv];
-  const savedEnv = { relaunched: process.env.CODEGRAPH_WASM_RELAUNCHED, noRelaunch: process.env.CODEGRAPH_NO_RELAUNCH };
+  const savedEnv = { relaunched: process.env.GRAPHCALL_WASM_RELAUNCHED, noRelaunch: process.env.GRAPHCALL_NO_RELAUNCH };
 
   beforeEach(() => {
     // The relaunch runs only for a process started without the runtime flags.
     process.execArgv.splice(0, process.execArgv.length, ...savedExecArgv.filter((arg) => !WASM_RUNTIME_FLAGS.includes(arg)));
-    delete process.env.CODEGRAPH_WASM_RELAUNCHED;
-    delete process.env.CODEGRAPH_NO_RELAUNCH;
+    delete process.env.GRAPHCALL_WASM_RELAUNCHED;
+    delete process.env.GRAPHCALL_NO_RELAUNCH;
   });
 
   afterEach(() => {
     process.execArgv.splice(0, process.execArgv.length, ...savedExecArgv);
-    if (savedEnv.relaunched === undefined) delete process.env.CODEGRAPH_WASM_RELAUNCHED;
-    else process.env.CODEGRAPH_WASM_RELAUNCHED = savedEnv.relaunched;
-    if (savedEnv.noRelaunch === undefined) delete process.env.CODEGRAPH_NO_RELAUNCH;
-    else process.env.CODEGRAPH_NO_RELAUNCH = savedEnv.noRelaunch;
+    if (savedEnv.relaunched === undefined) delete process.env.GRAPHCALL_WASM_RELAUNCHED;
+    else process.env.GRAPHCALL_WASM_RELAUNCHED = savedEnv.relaunched;
+    if (savedEnv.noRelaunch === undefined) delete process.env.GRAPHCALL_NO_RELAUNCH;
+    else process.env.GRAPHCALL_NO_RELAUNCH = savedEnv.noRelaunch;
     vi.restoreAllMocks();
   });
 
@@ -56,7 +56,7 @@ describe('the relaunch reports a child killed by a signal (#3277)', () => {
       throw new Exited(code);
     }) as typeof process.exit);
     try {
-      relaunchWithWasmRuntimeFlagsIfNeeded('codegraph.js');
+      relaunchWithWasmRuntimeFlagsIfNeeded('graphcall.js');
     } catch (err) {
       if (err instanceof Exited) return { code: err.code, stderr };
       throw err;
@@ -67,12 +67,12 @@ describe('the relaunch reports a child killed by a signal (#3277)', () => {
   it('names SIGKILL as a likely out-of-memory kill and exits 137', () => {
     const { code, stderr } = relaunchEndingAs({ status: null, signal: 'SIGKILL' });
     expect(code).toBe(137);
-    expect(stderr).toBe('codegraph: the process was killed by SIGKILL; the system may have run out of memory.\n');
+    expect(stderr).toBe('graphcall: the process was killed by SIGKILL; the system may have run out of memory.\n');
   });
 
   it('names any other signal and exits 128 plus its number', () => {
-    expect(relaunchEndingAs({ status: null, signal: 'SIGTERM' })).toEqual({ code: 143, stderr: 'codegraph: the process was stopped by SIGTERM.\n' });
-    expect(relaunchEndingAs({ status: null, signal: 'SIGNOTREAL' })).toEqual({ code: 1, stderr: 'codegraph: the process was stopped by SIGNOTREAL.\n' });
+    expect(relaunchEndingAs({ status: null, signal: 'SIGTERM' })).toEqual({ code: 143, stderr: 'graphcall: the process was stopped by SIGTERM.\n' });
+    expect(relaunchEndingAs({ status: null, signal: 'SIGNOTREAL' })).toEqual({ code: 1, stderr: 'graphcall: the process was stopped by SIGNOTREAL.\n' });
   });
 
   it('passes an exit code through, with nothing on stderr', () => {

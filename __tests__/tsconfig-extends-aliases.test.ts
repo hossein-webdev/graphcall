@@ -25,7 +25,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 import { loadProjectAliases, applyAliases, aliasAndBaseUrlCandidates } from '../src/resolution/path-aliases';
 
 function write(file: string, content: unknown): void {
@@ -134,7 +134,7 @@ describe('tsconfig `extends` chains (#1534)', () => {
     const aliases = loadProjectAliases(root);
     expect(applyAliases('@local/lib', aliases!, root)).toEqual([target]);
 
-    const graph = await CodeGraph.init(root, { index: true });
+    const graph = await GraphCall.init(root, { index: true });
     try {
       const ids = graph.getNodesInFile('main.ts').map((node) => node.id);
       const imports = graph.getOutgoingEdgesFrom(ids)

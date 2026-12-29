@@ -24,12 +24,12 @@ import type { ExtractionResult } from '../src/types';
 const KERNEL_PATH = path.join(
   __dirname,
   '..',
-  'codegraph-kernel',
+  'graphcall-kernel',
   'prebuilds',
   `${process.platform}-${process.arch}`,
-  'codegraph-kernel.node'
+  'graphcall-kernel.node'
 );
-const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.CODEGRAPH_KERNEL_EXPECT === '1';
+const kernelAvailable = fs.existsSync(KERNEL_PATH) || process.env.GRAPHCALL_KERNEL_EXPECT === '1';
 
 const SOURCE = `abstract class Repository {
   /// Loads the user with [id].
@@ -62,7 +62,7 @@ class User {
 }
 `;
 
-const ENV_KEYS = ['CODEGRAPH_KERNEL', 'CODEGRAPH_KERNEL_LANGS'] as const;
+const ENV_KEYS = ['GRAPHCALL_KERNEL', 'GRAPHCALL_KERNEL_LANGS'] as const;
 
 describe('Dart members with no body keep their dartdoc and annotations', () => {
   let savedEnv: Record<string, string | undefined> = {};
@@ -87,11 +87,11 @@ describe('Dart members with no body keep their dartdoc and annotations', () => {
 
   function extract(backend: 'kernel' | 'wasm', source: string): ExtractionResult {
     if (backend === 'wasm') {
-      process.env.CODEGRAPH_KERNEL = '0';
+      process.env.GRAPHCALL_KERNEL = '0';
       return extractFromSource('lib/user.dart', source, 'dart');
     }
-    delete process.env.CODEGRAPH_KERNEL;
-    process.env.CODEGRAPH_KERNEL_LANGS = 'all';
+    delete process.env.GRAPHCALL_KERNEL;
+    process.env.GRAPHCALL_KERNEL_LANGS = 'all';
     const result = tryKernelExtract('lib/user.dart', source, 'dart');
     expect(result, 'kernel extraction').not.toBeNull();
     return result!;

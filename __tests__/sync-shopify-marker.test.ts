@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CodeGraph } from '../src';
+import { GraphCall } from '../src';
 
 vi.mock('fs', async (importOriginal) => ({ ...await importOriginal<typeof import('fs')>() }));
 
@@ -18,7 +18,7 @@ const json = '{\n  "sections": { "main": { "type": "hero" }, "extra": { "type": 
 
 describe('sync after Shopify theme markers change', () => {
   let temp: string;
-  let graphs: CodeGraph[];
+  let graphs: GraphCall[];
 
   beforeEach(() => {
     temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cg-shopify-sync-')));
@@ -37,8 +37,8 @@ describe('sync after Shopify theme markers change', () => {
     fs.writeFileSync(fullPath, content);
   }
 
-  function config(root: string, extensions = {}, exclude = [layout, schema, 'codegraph.json']): void {
-    write(root, 'codegraph.json', JSON.stringify({ extensions, exclude }));
+  function config(root: string, extensions = {}, exclude = [layout, schema, 'graphcall.json']): void {
+    write(root, 'graphcall.json', JSON.stringify({ extensions, exclude }));
   }
 
   function fixture(name: string, marker?: string, extensions: Record<string, string> = { '.json': 'yaml' }): string {
@@ -52,18 +52,18 @@ describe('sync after Shopify theme markers change', () => {
     return root;
   }
 
-  async function index(root: string, git = false): Promise<CodeGraph> {
+  async function index(root: string, git = false): Promise<GraphCall> {
     if (git) {
       execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'pipe', windowsHide: true });
       execFileSync('git', ['add', '-A'], { cwd: root, stdio: 'pipe', windowsHide: true });
     }
-    const graph = CodeGraph.initSync(root);
+    const graph = GraphCall.initSync(root);
     graphs.push(graph);
     expect((await graph.indexAll()).success).toBe(true);
     return graph;
   }
 
-  function fileGraph(graph: CodeGraph, file: string) {
+  function fileGraph(graph: GraphCall, file: string) {
     const nodes = graph.getNodesInFile(file).map(({ id, name, kind, language, startLine, startColumn }) =>
       ({ id, name, kind, language, startLine, startColumn }));
     const references = graph.getOutgoingEdgesFrom(nodes.map((n) => n.id), ['references'])
@@ -163,7 +163,7 @@ describe('sync after Shopify theme markers change', () => {
     live.close();
     graphs.splice(graphs.indexOf(live), 1);
 
-    const reopened = CodeGraph.openSync(root);
+    const reopened = GraphCall.openSync(root);
     graphs.push(reopened);
     expect((await reopened.sync(scope)).filesModified).toBe(1);
     expect(fs.statSync(templatePath).mtimeMs).toBe(mtime);
@@ -235,9 +235,9 @@ describe('sync after Shopify theme markers change', () => {
     // A denied marker does not override a real deletion or explicit exclusion.
     fs.unlinkSync(path.join(root, group));
     expect((await live.sync({ paths: [group] })).filesRemoved).toBe(1);
-    config(root, {}, [layout, schema, 'codegraph.json', template]);
+    config(root, {}, [layout, schema, 'graphcall.json', template]);
     const future = new Date(Date.now() + 2000);
-    fs.utimesSync(path.join(root, 'codegraph.json'), future, future);
+    fs.utimesSync(path.join(root, 'graphcall.json'), future, future);
     expect((await live.sync()).filesRemoved).toBe(1);
     expect(live.getFile(template)).toBeFalsy();
   });

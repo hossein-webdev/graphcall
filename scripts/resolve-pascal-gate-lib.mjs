@@ -10,7 +10,7 @@ import { join } from 'node:path';
 /** Wrap `dist`'s gatePascalCall; returns the tally, the examples of differences and `restore()`. */
 export function installGateReplay(dist) {
   const req = createRequire(join(dist, 'index.js'));
-  const { CodeGraph } = req(join(dist, 'index.js'));
+  const { GraphCall } = req(join(dist, 'index.js'));
   const ps = req(join(dist, 'resolution/pascal-scope.js'));
   const route = req(join(dist, 'resolution/kernel-route.js'));
   // The reference (its own name since the gate is routed) answers; the module's export is wrapped to see every call.
@@ -56,7 +56,7 @@ export function installGateReplay(dist) {
     let want;
     try {
       // In check mode through the route (the gate form compares both engines and answers the reference's), else the reference.
-      want = (process.env.CODEGRAPH_KERNEL_RESOLVE === 'check' ? exported : reference)(result, ref, context);
+      want = (process.env.GRAPHCALL_KERNEL_RESOLVE === 'check' ? exported : reference)(result, ref, context);
     } finally {
       if (typeof original === 'function') {
         if (own) c.rememberNode = original;
@@ -87,5 +87,5 @@ export function installGateReplay(dist) {
   const restore = () => {
     ps.gatePascalCall = exported;
   };
-  return { total, examples, defers, restore, req, CodeGraph };
+  return { total, examples, defers, restore, req, GraphCall };
 }

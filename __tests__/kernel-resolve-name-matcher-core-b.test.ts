@@ -1,7 +1,7 @@
 /**
  * The name matcher's shared predicates, second half, in the native kernel (docs/design/kernel-resolution.md,
  * "The name matcher's shared predicates, second half"): the predicates and small matchers of name-matcher.ts's second half
- * (codegraph-kernel/src/resolve/nm_core_b.rs), each held to its reference through `debugResolveStep('json:nmCoreB', …)`:
+ * (graphcall-kernel/src/resolve/nm_core_b.rs), each held to its reference through `debugResolveStep('json:nmCoreB', …)`:
  *
  * - the written cases of each unit (scripts/resolve-name-matcher-core-b-written.mjs): CRLF texts, non-ASCII names, a file without
  *   the line, a receiver on the line above, a Go build constraint, a Rust chain, a Dart extension;
@@ -9,10 +9,10 @@
  * - the growth of the units that read a file's text or a list that grows with the project (run under a strict
  *   heavy ticket, not beside other jobs: the time bounds are wall-clock).
  *
- * CODEGRAPH_NAME_MATCHER_CORE_B_REFERENCE names another copy of name-matcher.ts, with one piece of the reference broken on
+ * GRAPHCALL_NAME_MATCHER_CORE_B_REFERENCE names another copy of name-matcher.ts, with one piece of the reference broken on
  * purpose, to check that this file notices the break (unset: the real file).
  *
- * Skipped when no kernel is built (CODEGRAPH_KERNEL_EXPECT=1 makes that a failure elsewhere).
+ * Skipped when no kernel is built (GRAPHCALL_KERNEL_EXPECT=1 makes that a failure elsewhere).
  */
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
@@ -29,8 +29,8 @@ import * as W from '../scripts/resolve-name-matcher-core-b-written.mjs';
 import { dataContext } from '../scripts/kernel-resolve-cases.mjs';
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 const kernel = getKernel();
 const haveStep = !!kernel?.debugResolveStep;
 
@@ -43,7 +43,7 @@ try {
   REF_LOAD_ERROR = e;
 }
 const UNITS: string[] = L.PORTED_UNITS;
-const GENERATED = Number(process.env.CODEGRAPH_NAME_MATCHER_CORE_B_COUNT ?? 3000);
+const GENERATED = Number(process.env.GRAPHCALL_NAME_MATCHER_CORE_B_COUNT ?? 3000);
 
 /** The kernel's answers to a list of cases, each parsed; one call. */
 function rustAnswers(unit: string, cases: unknown[]): unknown[] {
@@ -70,7 +70,7 @@ describe.skipIf(!kernelBuilt)('the name matcher\'s shared predicates, second hal
 
   it('the kernel answers the step (the native build carries nm_core_b)', () => {
     if (!haveStep) {
-      if (process.env.CODEGRAPH_KERNEL_EXPECT === '1') throw new Error('the kernel has no debugResolveStep');
+      if (process.env.GRAPHCALL_KERNEL_EXPECT === '1') throw new Error('the kernel has no debugResolveStep');
       return;
     }
     expect(kernel!.debugResolveStep!('json:nmCoreB', '[]', 'isDartAnnotation')).toBe('[]');

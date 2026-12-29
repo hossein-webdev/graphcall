@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 import { ToolHandler } from '../src/mcp/tools';
 import type { Edge, Node } from '../src/types';
 
@@ -255,26 +255,26 @@ func (s *Server) Handle(path string) error {
 };
 
 let root = '';
-let cg: CodeGraph;
+let cg: GraphCall;
 let prevOffloadDisable: string | undefined;
 
 beforeAll(async () => {
-  // Assertions read RAW codegraph_explore output; managed offload would replace it.
-  prevOffloadDisable = process.env.CODEGRAPH_OFFLOAD_DISABLE;
-  process.env.CODEGRAPH_OFFLOAD_DISABLE = '1';
+  // Assertions read RAW graphcall_explore output; managed offload would replace it.
+  prevOffloadDisable = process.env.GRAPHCALL_OFFLOAD_DISABLE;
+  process.env.GRAPHCALL_OFFLOAD_DISABLE = '1';
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-go-func-field-'));
   for (const [rel, content] of Object.entries(FILES)) {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), content);
   }
-  cg = await CodeGraph.init(root, { index: true });
+  cg = await GraphCall.init(root, { index: true });
 }, 120_000);
 
 afterAll(() => {
   cg?.destroy();
   if (root) fs.rmSync(root, { recursive: true, force: true });
-  if (prevOffloadDisable === undefined) delete process.env.CODEGRAPH_OFFLOAD_DISABLE;
-  else process.env.CODEGRAPH_OFFLOAD_DISABLE = prevOffloadDisable;
+  if (prevOffloadDisable === undefined) delete process.env.GRAPHCALL_OFFLOAD_DISABLE;
+  else process.env.GRAPHCALL_OFFLOAD_DISABLE = prevOffloadDisable;
 });
 
 const meta = (e: Edge): Record<string, unknown> => (e.metadata ?? {}) as Record<string, unknown>;
@@ -366,8 +366,8 @@ describe('a call through a Go func field reaches the functions put in it', () =>
     }
   });
 
-  it('codegraph_explore follows the flow from Run to the provider, with the wiring site', async () => {
-    const res = await new ToolHandler(cg).execute('codegraph_explore', { query: 'Discovery.Run EC2Discovery.refresh' });
+  it('graphcall_explore follows the flow from Run to the provider, with the wiring site', async () => {
+    const res = await new ToolHandler(cg).execute('graphcall_explore', { query: 'Discovery.Run EC2Discovery.refresh' });
     const text = res.content?.[0]?.text ?? '';
     const flow = text.slice(0, text.indexOf('**Exploration'));
     expect(flow).toContain('**Flow');
@@ -380,7 +380,7 @@ describe('a call through a Go func field reaches the functions put in it', () =>
 
 describe('a sync that wires a function into a field', () => {
   let dir = '';
-  let graph: CodeGraph | undefined;
+  let graph: GraphCall | undefined;
 
   afterEach(() => {
     graph?.destroy();
@@ -413,7 +413,7 @@ func NewDiscovery() *refresh.Discovery {
     write('go.mod', FILES['go.mod']!);
     write('discovery/refresh/refresh.go', FILES['discovery/refresh/refresh.go']!);
     write('discovery/gce/gce.go', gce('Mech: "gce"'));
-    graph = await CodeGraph.init(dir, { index: true });
+    graph = await GraphCall.init(dir, { index: true });
     const g = graph;
     const linked = (): string[] => {
       const [refresh] = g.getNodesByName('refresh').filter((n) => n.qualifiedName === 'Discovery::refresh');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // isReceiverLessCall, isBarePhpCall and isGoBareName (src/resolution/name-matcher.ts) against their
-// port in the native kernel (codegraph-kernel/src/resolve/bare_calls.rs) on real source lines, and
+// port in the native kernel (graphcall-kernel/src/resolve/bare_calls.rs) on real source lines, and
 // the port's growth with the length of the line (docs/design/kernel-resolution.md, "Whether a call
 // is written bare").
 //

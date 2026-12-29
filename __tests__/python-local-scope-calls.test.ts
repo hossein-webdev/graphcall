@@ -13,18 +13,18 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import CodeGraph from '../src/index';
+import GraphCall from '../src/index';
 
 let tempDir: string | undefined;
-let cg: CodeGraph | null = null;
+let cg: GraphCall | null = null;
 
 async function index(files: Record<string, string>): Promise<void> {
-  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codegraph-pyscope-'));
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'graphcall-pyscope-'));
   for (const [rel, source] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(tempDir, rel)), { recursive: true });
     fs.writeFileSync(path.join(tempDir, rel), source);
   }
-  cg = await CodeGraph.init(tempDir, { index: true });
+  cg = await GraphCall.init(tempDir, { index: true });
 }
 
 afterEach(() => {

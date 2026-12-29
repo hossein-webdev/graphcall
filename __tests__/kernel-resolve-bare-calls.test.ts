@@ -1,6 +1,6 @@
 /**
  * isReceiverLessCall and isBarePhpCall (src/resolution/name-matcher.ts) in the native kernel
- * (codegraph-kernel/src/resolve/bare_calls.rs), answer for answer, through
+ * (graphcall-kernel/src/resolve/bare_calls.rs), answer for answer, through
  * `debugResolveLookup('bareCall' | 'barePhpCall', …)` (docs/design/kernel-resolution.md, "Whether a call is written bare").
  *
  * - Written lines: the calls and non-calls the rule is written for (a keyword before the name, a
@@ -27,21 +27,21 @@ import {
 
 /** Queries the cases this file adds or widens hold (the family shapes, the odd columns, the PHP and Go lines, the lines read without getFileLines). */
 let newQueries = 0;
-/** Each comparison's label and the queries it compared, written to CODEGRAPH_BARE_CALLS_COUNTS when that names a file. */
+/** Each comparison's label and the queries it compared, written to GRAPHCALL_BARE_CALLS_COUNTS when that names a file. */
 const counted: Array<[string, number]> = [];
 afterAll(() => {
   process.stdout.write(`new queries in kernel-resolve-bare-calls.test.ts: ${newQueries}\n`);
-  const out = process.env.CODEGRAPH_BARE_CALLS_COUNTS;
+  const out = process.env.GRAPHCALL_BARE_CALLS_COUNTS;
   if (out) fs.writeFileSync(out, counted.map(([label, n]) => `${n}\t${label}`).join('\n') + '\n');
 });
 
 const REPO = path.resolve(__dirname, '..');
-const KERNEL_PATH = path.join(REPO, 'codegraph-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'codegraph-kernel.node');
-const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.CODEGRAPH_KERNEL_PATH;
+const KERNEL_PATH = path.join(REPO, 'graphcall-kernel', 'prebuilds', `${process.platform}-${process.arch}`, 'graphcall-kernel.node');
+const kernelBuilt = fs.existsSync(KERNEL_PATH) || !!process.env.GRAPHCALL_KERNEL_PATH;
 
-// CODEGRAPH_BARE_CALLS_REFERENCE names another copy of the source, with one piece of the reference
+// GRAPHCALL_BARE_CALLS_REFERENCE names another copy of the source, with one piece of the reference
 // broken on purpose, to check that this file notices the break.
-const REFERENCE_SOURCE = process.env.CODEGRAPH_BARE_CALLS_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
+const REFERENCE_SOURCE = process.env.GRAPHCALL_BARE_CALLS_REFERENCE ?? path.join(REPO, 'src', 'resolution', 'name-matcher.ts');
 const R = referenceFromSource(fs.readFileSync(REFERENCE_SOURCE, 'utf8'), ts);
 
 interface Compared { count: number; difference: string | null }

@@ -42,14 +42,14 @@ if (!kernel?.debugResolveStep) {
   console.error(`no kernel with debugResolveStep at ${dist}`);
   process.exit(2);
 }
-const { CodeGraph } = require(join(dist, 'index.js'));
+const { GraphCall } = require(join(dist, 'index.js'));
 const { DatabaseSync } = require('node:sqlite');
 
 // Copies go under the scratch folder (a fresh folder each, removed after the project).
 const PROOF_DIR = process.env.NAME_MATCHER_CORE_B_PROOF_DIR ?? join(tmpdir(), 'name-matcher-core-b-proof');
 mkdirSync(PROOF_DIR, { recursive: true });
 
-const SKIP = new Set(['.codegraph', 'node_modules', '.git', 'dist', 'build', 'target', 'vendor', '.venv']);
+const SKIP = new Set(['.graphcall', 'node_modules', '.git', 'dist', 'build', 'target', 'vendor', '.venv']);
 const CODE = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.dart', '.kt', '.kts', '.vb', '.php', '.go', '.rs', '.cs', '.cc', '.cpp', '.h', '.hpp', '.c', '.py', '.java', '.scala', '.rb', '.pas', '.sol', '.swift', '.m', '.mm', '.vue', '.svelte', '.cfc']);
 const LANG_OF = { '.ts': 'typescript', '.tsx': 'tsx', '.js': 'javascript', '.jsx': 'jsx', '.dart': 'dart', '.kt': 'kotlin', '.kts': 'kotlin', '.vb': 'vbnet', '.php': 'php', '.go': 'go', '.rs': 'rust', '.cs': 'csharp', '.cc': 'cpp', '.cpp': 'cpp', '.h': 'cpp', '.hpp': 'cpp', '.c': 'c', '.py': 'python', '.java': 'java', '.scala': 'scala', '.rb': 'ruby', '.pas': 'pascal', '.sol': 'solidity', '.swift': 'swift', '.vue': 'vue', '.svelte': 'svelte', '.cfc': 'cfml', '.mjs': 'javascript', '.cjs': 'javascript' };
 
@@ -94,10 +94,10 @@ const CALL = /([A-Za-z_$][\w$]*)\s*\(/g;
 async function runProject(src, rnd) {
   const root = copyProject(src);
   try {
-    const cg = await CodeGraph.init(root, {});
+    const cg = await GraphCall.init(root, {});
     await cg.indexAll({});
     cg.close?.();
-    const db = new DatabaseSync(join(root, '.codegraph', 'codegraph.db'), { readOnly: true });
+    const db = new DatabaseSync(join(root, '.graphcall', 'graphcall.db'), { readOnly: true });
     const nodes = db.prepare('SELECT id, kind, name, qualified_name AS qualifiedName, file_path AS filePath, language, start_line AS startLine, end_line AS endLine, start_column AS startColumn, end_column AS endColumn, signature FROM nodes').all();
     db.close();
     for (const n of nodes) for (const k of Object.keys(n)) if (n[k] === null) delete n[k];
