@@ -43,8 +43,13 @@ export const laravelResolver: FrameworkResolver = {
   languages: ['php'],
 
   detect(context: ResolutionContext): boolean {
-    // Check for artisan file (Laravel signature)
-    return context.fileExists('artisan') || context.fileExists('app/Http/Kernel.php');
+    // Check for artisan file (Laravel signature), at the root or where an app
+    // keeps its own routes and bootstrap files in a subfolder.
+    if (isLaravelRoot('', context)) return true;
+    return context.getAllFiles().some((file) => {
+      const m = APP_FILE.exec(file);
+      return m !== null && isLaravelRoot(m[1] ?? '', context);
+    });
   },
 
   // `Controller@method` route refs name no declared symbol, so resolveOne's
@@ -59,7 +64,7 @@ export const laravelResolver: FrameworkResolver = {
     const modelMatch = ref.referenceName.match(/^([A-Z][a-zA-Z]+)::(\w+)$/);
     if (modelMatch) {
       const [, className, methodName] = modelMatch;
-      const result = resolveModelCall(className!, methodName!, context);
+      const result = resolveModelCall(className!, methodName!, laravelRootOf(ref.filePath, context) ?? '', context);
       if (result) {
         return {
           original: ref,
@@ -86,7 +91,7 @@ export const laravelResolver: FrameworkResolver = {
 
     // Pattern 5: a resource route's controller, named by string or `::class`.
     if (ref.referenceKind === 'imports' && ref.fromNodeId.includes(':RESOURCE:')) {
-      const result = resolveControllerClass(ref.referenceName, context);
+      const result = resolveControllerClass(ref.referenceName, ref.filePath, context);
       if (result) {
         return { original: ref, targetNodeId: result, confidence: 0.9, resolvedBy: 'framework' };
       }
@@ -96,7 +101,7 @@ export const laravelResolver: FrameworkResolver = {
     const controllerMatch = ref.referenceName.match(CONTROLLER_ACTION);
     if (controllerMatch) {
       const [, controller, method] = controllerMatch;
-      const result = resolveControllerMethod(controller!, method!, context);
+      const result = resolveControllerMethod(controller!, method!, ref.filePath, context);
       if (result) {
         return {
           original: ref,
@@ -223,7 +228,8 @@ export const laravelResolver: FrameworkResolver = {
     if (routes.length === 0) return [];
 
     const mounts: Array<{ source: string; target: string; prefix: string }> = [];
-    let customLoader = false;
+    // Apps (by root) whose routes a `withRouting(using:)` loader decides.
+    const customLoaders = new Set<string>();
     for (const file of context.getAllFiles()) {
       if (!file.endsWith('.php')) continue;
       // A mount names a `routes/` path (base_path('routes/api.php'),
@@ -231,24 +237,26 @@ export const laravelResolver: FrameworkResolver = {
       // (`require __DIR__.'/auth.php'`), or is Laravel 11's `withRouting(`,
       // whose `using:` loader may name no path at all. Everything else is
       // skipped unread.
-      const inRoutes = file.startsWith('routes/');
+      const root = laravelRootOf(file, context) ?? '';
+      const inRoutes = file.startsWith(`${root}routes/`);
       if (!inRoutes && context.fileContains &&
           !MOUNT_NEEDLES.some((needle) => context.fileContains!(file, needle))) continue;
       const content = context.readFile(file);
       if (!content || (!inRoutes && !MOUNT_NEEDLES.some((needle) => content.includes(needle)))) continue;
       const safe = stripCommentsForRegex(content, 'php');
-      const found = routeFileMounts(safe, file, context);
+      const found = routeFileMounts(safe, file, root, context);
       mounts.push(...found.mounts);
-      if (found.customLoader) customLoader = true;
+      if (found.customLoader) customLoaders.add(root);
     }
 
-    // Nothing mounts routes/api.php, and no custom loader might: Laravel's
-    // own default is `/api`. Seeded before composing, so a file api.php
-    // includes inherits it.
+    // Nothing mounts an app's routes/api.php, and no custom loader might:
+    // Laravel's own default is `/api`. Seeded before composing, so a file
+    // api.php includes inherits it.
     const defaults = new Map<string, string>();
     const mounted = new Set(mounts.map((m) => m.target));
-    if (!customLoader && !mounted.has(DEFAULT_API_FILE) && context.fileExists(DEFAULT_API_FILE)) {
-      defaults.set(DEFAULT_API_FILE, '/api');
+    for (const root of new Set(routes.map((r) => laravelRootOf(r.filePath, context) ?? ''))) {
+      const api = root + DEFAULT_API_FILE;
+      if (!customLoaders.has(root) && !mounted.has(api) && context.fileExists(api)) defaults.set(api, '/api');
     }
 
     // Compose prefixes down the include tree until nothing changes.
@@ -287,6 +295,31 @@ const ROUTE_QN = '::route:';
 const DEFAULT_API_FILE = 'routes/api.php';
 /** What a file outside `routes/` must contain to mount a routes file. */
 const MOUNT_NEEDLES = ['routes/', 'withRouting('];
+/** A file every Laravel app keeps at its own root, captured as that root. */
+const APP_FILE = /^(.+\/)?(?:bootstrap\/app|app\/Http\/Kernel|routes\/(?:web|api|console))\.php$/;
+
+function isLaravelRoot(root: string, context: ResolutionContext): boolean {
+  return context.fileExists(`${root}artisan`) || context.fileExists(`${root}app/Http/Kernel.php`);
+}
+
+/**
+ * The root of the Laravel app `file` belongs to (`''` or `sub/dir/`), the
+ * nearest one above it; null for a file in no app, such as a shared package
+ * beside them. A repo may hold several apps, and one never links into another.
+ */
+export function laravelRootOf(file: string, context: ResolutionContext): string | null {
+  for (let cut = file.lastIndexOf('/'); cut > 0; cut = file.lastIndexOf('/', cut - 1)) {
+    const root = file.slice(0, cut + 1);
+    if (isLaravelRoot(root, context)) return root;
+  }
+  return isLaravelRoot('', context) ? '' : null;
+}
+
+/** The candidates the app at `root` can reach: its own first, else those in no app at all. */
+function inApp(nodes: Node[], root: string | null, context: ResolutionContext): Node[] {
+  const own = nodes.filter((n) => laravelRootOf(n.filePath, context) === root);
+  return own.length > 0 ? own : nodes.filter((n) => laravelRootOf(n.filePath, context) === null);
+}
 
 /** A route this resolver made: its `qualifiedName` holds the in-file path. */
 function isLaravelRoute(n: Node): boolean {
@@ -357,12 +390,13 @@ function prefixAt(groups: RouteGroup[], at: number): string {
 function routeFileMounts(
   safe: string,
   file: string,
+  root: string,
   context: ResolutionContext
 ): { mounts: Array<{ source: string; target: string; prefix: string }>; customLoader: boolean } {
   const mounts: Array<{ source: string; target: string; prefix: string }> = [];
   const groups = routeGroups(safe);
   const add = (expr: string, prefix: string) => {
-    const target = resolvePhpPath(expr, file, context);
+    const target = resolvePhpPath(expr, file, root, context);
     if (target) mounts.push({ source: file, target, prefix });
   };
 
@@ -408,14 +442,14 @@ function routeFileMounts(
  * `__DIR__.'/../routes/x.php'`, `dirname(__DIR__).'/routes/x.php'` or a bare
  * `'routes/x.php'` literal. Null for anything computed, or not in the index.
  */
-function resolvePhpPath(expr: string, file: string, context: ResolutionContext): string | null {
+function resolvePhpPath(expr: string, file: string, root: string, context: ResolutionContext): string | null {
   const e = expr.trim();
   let rel: string | null = null;
   let m: RegExpExecArray | null;
-  if ((m = /^base_path\s*\(\s*(['"])([^'"]+)\1\s*\)$/.exec(e))) rel = m[2]!;
+  if ((m = /^base_path\s*\(\s*(['"])([^'"]+)\1\s*\)$/.exec(e))) rel = root + m[2]!;
   else if ((m = /^__DIR__\s*\.\s*(['"])([^'"]+)\1$/.exec(e))) rel = posix.join(posix.dirname(file), m[2]!);
   else if ((m = /^dirname\s*\(\s*__DIR__\s*\)\s*\.\s*(['"])([^'"]+)\1$/.exec(e))) rel = posix.join(posix.dirname(posix.dirname(file)), m[2]!);
-  else if ((m = /^(['"])([^'"]+\.php)\1$/.exec(e))) rel = m[2]!;
+  else if ((m = /^(['"])([^'"]+\.php)\1$/.exec(e))) rel = root + m[2]!;
   if (!rel) return null;
   const target = posix.normalize(rel).replace(/^(\.\/)+/, '').replace(/^\/+/, '');
   if (target.startsWith('..') || !target.endsWith('.php')) return null;
@@ -573,10 +607,11 @@ function extractLaravelHandler(expr: string, scope: () => PhpRouteScope): string
 function resolveModelCall(
   className: string,
   methodName: string,
+  root: string,
   context: ResolutionContext
 ): string | null {
   // Try app/Models/ first (Laravel 8+)
-  let modelPath = `app/Models/${className}.php`;
+  let modelPath = `${root}app/Models/${className}.php`;
   if (context.fileExists(modelPath)) {
     const nodes = context.getNodesInFile(modelPath);
     // Look for the method in this class
@@ -596,7 +631,7 @@ function resolveModelCall(
   }
 
   // Try app/ (Laravel 7 and below)
-  modelPath = `app/${className}.php`;
+  modelPath = `${root}app/${className}.php`;
   if (context.fileExists(modelPath)) {
     const nodes = context.getNodesInFile(modelPath);
     const methodNode = nodes.find(
@@ -644,18 +679,19 @@ function phpClassesNamed(fqn: string, context: ResolutionContext): Node[] {
 }
 
 /** The controller class a resource route names: by its path under the controllers root, else by name. */
-function resolveControllerClass(controller: string, context: ResolutionContext): string | null {
+function resolveControllerClass(controller: string, from: string, context: ResolutionContext): string | null {
+  const root = laravelRootOf(from, context);
   // A class the routes file named through its imports: that class, wherever it sits.
   if (controller.startsWith('\\')) {
-    const named = phpClassesNamed(controller, context);
+    const named = inApp(phpClassesNamed(controller, context), root, context);
     if (named.length > 0) return named[0]!.id;
     controller = controllerPath(controller);
   }
   const rel = controller.replace(/\\/g, '/');
   const className = rel.split('/').pop()!;
-  const classes = context
+  const classes = inApp(context
     .getNodesByName(className)
-    .filter((n) => n.kind === 'class' && n.filePath.includes('Controllers'));
+    .filter((n) => n.kind === 'class' && n.filePath.includes('Controllers')), root, context);
   const suffix = `/${rel.toLowerCase()}.php`;
   const exact = classes.find((n) => `/${n.filePath.toLowerCase()}`.endsWith(suffix));
   if (exact) return exact.id;
@@ -671,14 +707,16 @@ function resolveControllerClass(controller: string, context: ResolutionContext):
 function resolveControllerMethod(
   controller: string,
   method: string,
+  from: string,
   context: ResolutionContext
 ): string | null {
+  const root = laravelRootOf(from, context);
   // A class the routes file named through its imports (#2975, #3292): that
   // class's own method, or nothing. A same-named controller elsewhere, like
   // the top-level `UserController` beside `Admin\UserController`, is not the
   // one named. A name no project class has is read as a path below.
   if (controller.startsWith('\\')) {
-    const named = phpClassesNamed(controller, context);
+    const named = inApp(phpClassesNamed(controller, context), root, context);
     if (named.length > 0) {
       for (const cls of named) {
         const own = context.getNodesByQualifiedName(`${cls.qualifiedName}::${method}`)
@@ -693,16 +731,16 @@ function resolveControllerMethod(
   const methodIn = (filePath: string): string | null =>
     nodesNamed(context, filePath, method).find((n) => n.kind === 'method' && n.name === method)?.id ?? null;
 
-  const conventional = `app/Http/Controllers/${rel}.php`;
+  const conventional = `${root ?? ''}app/Http/Controllers/${rel}.php`;
   if (context.fileExists(conventional)) {
     const found = methodIn(conventional);
     if (found) return found;
   }
 
   const className = rel.split('/').pop()!;
-  const classes = context
+  const classes = inApp(context
     .getNodesByName(className)
-    .filter((n) => n.kind === 'class' && n.filePath.includes('Controllers'));
+    .filter((n) => n.kind === 'class' && n.filePath.includes('Controllers')), root, context);
   if (rel.includes('/')) {
     const suffix = `/${rel.toLowerCase()}.php`;
     const exact = classes.filter((n) => `/${n.filePath.toLowerCase()}`.endsWith(suffix));
