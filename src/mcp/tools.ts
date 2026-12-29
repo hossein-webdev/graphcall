@@ -8900,6 +8900,7 @@ export class ToolHandler {
     if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
     let name = oneSymbolQueryName(matchQuery);
     let defs: Node[] | null;
+    let types: Node[] = [];
     try {
       defs = name ? oneSymbolDefinitions(cg, name) : null;
       // A question about what a hook runs is about the hook, however worded.
@@ -8907,7 +8908,7 @@ export class ToolHandler {
       if (hook) ({ name, defs } = hook);
       // A type and a member of it name the member (`Service unlink`).
       const member = name ? null : typeMemberQuery(cg, matchQuery);
-      if (member) ({ name, defs } = member);
+      if (member) ({ name, defs, types } = member);
       // A constant written as a string (`billing:retry-limit`) is no token the
       // query is split into: try the whole of it as written.
       const whole = matchQuery.trim();
@@ -8921,7 +8922,17 @@ export class ToolHandler {
     if (!name || !defs) return null;
 
     return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
-      'one-symbol answer (#3407)', (ctx) => renderOneSymbolAnswer(ctx, name!, defs!));
+      'one-symbol answer (#3407)', (ctx) => {
+        // The type was named too: where it is defined, in one line.
+        const owners = types.slice(0, 3).flatMap((type) => {
+          const line = ctx.readLines(type.filePath)?.[type.startLine - 1]?.trim();
+          return line ? [`Defined in: \`${type.filePath}:${type.startLine}\` \`${line.slice(0, 200).replace(/`/g, "'")}\``] : [];
+        });
+        const note = owners.length > 0 ? `\n\n${owners.join('\n')}` : '';
+        const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, name!, defs!);
+        if (answer) answer.text += note;
+        return answer;
+      });
   }
 
   /**

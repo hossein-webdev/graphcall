@@ -166,11 +166,12 @@ export function sentenceNames(cg: GraphCall, query: string): string[] | null {
  * `AcmeLinkService unlink`, in either order and with question words beside:
  * one type and one member of it name that member. Null for any other query.
  */
-export function typeMemberQuery(cg: GraphCall, query: string): { name: string; defs: Node[] } | null {
+export function typeMemberQuery(cg: GraphCall, query: string): { name: string; defs: Node[]; types: Node[] } | null {
   const tokens = queryNameTokens(query);
   if (tokens.length < 2 || tokens.length > 4) return null;
   for (const type of tokens) {
-    if (!cg.getNodesByName(type).some((n) => MEMBER_CONTAINER_KINDS.has(n.kind))) continue;
+    const types = cg.getNodesByName(type).filter((n) => MEMBER_CONTAINER_KINDS.has(n.kind));
+    if (types.length === 0) continue;
     let member: { name: string; defs: Node[] } | null = null;
     for (const token of tokens) {
       if (token === type) continue;
@@ -183,7 +184,7 @@ export function typeMemberQuery(cg: GraphCall, query: string): { name: string; d
       if (member) return null;
       member = { name, defs };
     }
-    if (member) return member;
+    if (member) return { ...member, types };
   }
   return null;
 }

@@ -65,6 +65,7 @@ describe('explore for a named target', () => {
       const text = await explore(query);
       expect(text).toContain("const verb = 'unlinked ';");
       expect(text).toContain('removeLink');
+      expect(text).toMatch(/Defined in: `[^`]+:\d+` `.*class AcmeLinkService/);
       expect(text).not.toContain('unlinkTempFiles');
       expect(text).not.toContain("const verb = 'linked ';");
     },
