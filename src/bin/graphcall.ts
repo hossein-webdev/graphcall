@@ -3588,6 +3588,59 @@ program
     }
   });
 
+/** Rows `graphcall wp-report` prints per section; `--json` lists them all. */
+const CLI_WP_ROWS_SHOWN = 30;
+
+/**
+ * graphcall wp-report [path]
+ */
+program
+  .command('wp-report [path]')
+  .description('WordPress things to check: unused functions, hooks with one side missing, open REST routes')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (pathArg: string | undefined, options: { json?: boolean }) => {
+    const projectPath = resolveProjectPath(pathArg);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`GraphCall not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const cg = await openIndexToRead(projectPath);
+      try {
+        const { buildWpReport } = await import('../graph/wp-report');
+        const report = buildWpReport(cg);
+        if (options.json) {
+          console.log(JSON.stringify(report, null, 2));
+          return;
+        }
+        const section = <T extends { name: string; file: string; line: number }>(title: string, rows: T[], extra?: (row: T) => string) => {
+          console.log(chalk.bold(`\n${title} (${rows.length})`));
+          for (const row of rows.slice(0, CLI_WP_ROWS_SHOWN)) {
+            console.log(`  ${chalk.cyan(row.name)}${extra ? ` [${extra(row)}]` : ''}  ${chalk.dim(`${row.file}:${row.line}`)}`);
+          }
+          if (rows.length > CLI_WP_ROWS_SHOWN) {
+            console.log(chalk.dim(`  ... and ${rows.length - CLI_WP_ROWS_SHOWN} more (--json lists them all)`));
+          }
+        };
+        console.log('Candidates to check, not certainties: WordPress can call code by names the source does not contain.');
+        section('Possibly unused functions and methods', report.unreferenced);
+        section('Your hooks registered but never fired here', report.unfiredHooks);
+        section('Your actions fired with no listener here (fine for an extension point)', report.unheardHooks);
+        section('REST routes open to anyone', report.openRoutes, (row) => row.reason);
+        const { dynamicDispatches, unreadableRoutes, unreachableFiles } = report.notChecked;
+        console.log(chalk.dim(`\nHook prefixes treated as yours: ${report.ownPrefixes.join(', ') || 'none found, so no hooks are listed'}`));
+        console.log(chalk.dim(`Not checked: ${dynamicDispatches} hook calls named at run time, ${unreadableRoutes} REST routes with options built at run time, ${unreachableFiles} unreferenced symbols in files nothing links to.`));
+      } finally {
+        cg.destroy();
+      }
+    } catch (err) {
+      error(`wp-report failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
 /**
  * graphcall install
  */

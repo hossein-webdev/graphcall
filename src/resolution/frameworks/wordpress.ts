@@ -64,40 +64,59 @@ const quoted = (arg: string | undefined): string | null => {
   return m ? (m[1] ?? m[2]!) : null;
 };
 
+export interface RestEndpoint {
+  line: number;
+  /** The first two arguments, as written. */
+  namespace: string;
+  route: string;
+  /** The endpoint's `key => value` pairs, as written; null when built at run time. */
+  values: Map<string, string> | null;
+}
+
+/** Every endpoint of every `register_rest_route` call in `safe` (comment-stripped PHP). */
+export function restEndpoints(safe: string): RestEndpoint[] {
+  const out: RestEndpoint[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  for (const m of safe.matchAll(/(?<![\w$>:]|function\s)register_rest_route\s*\(/g)) {
+    const [namespace = '', route = '', written] = argumentsAt(safe, m.index + m[0].length - 1) ?? [];
+    const line = lineOf(m.index);
+    const options = written ? elements(written) : null;
+    // One endpoint, or a list of them beside keys such as `schema`.
+    const endpoints = options?.filter((o) => /^(?:\[|array\s*\()/.test(o)) ?? [];
+    for (const endpoint of endpoints.length ? endpoints.map(elements) : [options]) {
+      const values = new Map<string, string>();
+      for (const item of endpoint ?? []) {
+        const pair = /^['"](\w+)['"]\s*=>\s*([\s\S]+)$/.exec(item);
+        if (pair) values.set(pair[1]!, pair[2]!);
+      }
+      // Without a callback the options are elsewhere: a variable, a merge, a spread.
+      out.push({ line, namespace, route, values: values.has('callback') ? values : null });
+    }
+  }
+  return out;
+}
+
 /**
- * Every endpoint `safe` (comment-stripped PHP) registers.
+ * The routes `safe` registers.
  * shortcut: the namespace and route must be literals; a `self::NS` constant or
  * `$this->namespace` property names no route until one is read.
  */
 export function restRoutes(safe: string): RestRoute[] {
   const out: RestRoute[] = [];
-  const lineOf = makeLineAt(safe, 1);
-  for (const m of safe.matchAll(/(?<![\w$>:]|function\s)register_rest_route\s*\(/g)) {
-    const args = argumentsAt(safe, m.index + m[0].length - 1);
-    const namespace = quoted(args?.[0]);
-    const route = quoted(args?.[1]);
-    const options = args?.[2] ? elements(args[2]) : null;
-    if (!namespace || route === null || !options) continue;
+  for (const { line, values, ...written } of restEndpoints(safe)) {
+    const namespace = quoted(written.namespace);
+    const route = quoted(written.route);
+    if (!namespace || route === null || !values) continue;
     const path = ['/wp-json', namespace, route.replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, ':$1')]
       .map((part) => part.replace(/^\/+|\/+$/g, ''))
       .filter(Boolean)
       .join('/');
-    // One endpoint, or a list of them beside keys such as `schema`.
-    const endpoints = options.filter((o) => /^(?:\[|array\s*\()/.test(o));
-    for (const endpoint of endpoints.length ? endpoints.map((e) => elements(e) ?? []) : [options]) {
-      const values = new Map<string, string>();
-      for (const item of endpoint) {
-        const pair = /^['"](\w+)['"]\s*=>\s*([\s\S]+)$/.exec(item);
-        if (pair) values.set(pair[1]!, pair[2]!);
-      }
-      if (!values.has('callback')) continue;
-      const written = values.get('methods') ?? 'GET';
-      const constant = /WP_REST_Server::(\w+)/.exec(written)?.[1];
-      const methods = constant ? METHODS[constant] ?? 'GET' : written;
-      const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
-      for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
-        out.push({ line: lineOf(m.index), method, path: `/${path}`, callbacks });
-      }
+    const asked = values.get('methods') ?? 'GET';
+    const constant = /WP_REST_Server::(\w+)/.exec(asked)?.[1];
+    const methods = constant ? METHODS[constant] ?? 'GET' : asked;
+    const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
+    for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
+      out.push({ line, method, path: `/${path}`, callbacks });
     }
   }
   return out;

@@ -53,6 +53,8 @@ WordPress code mostly connects through strings, which leaves functions looking u
 | `get_template_part`, `wc_get_template` | the call to the template file |
 | `get_option('x')`, `update_post_meta($id, 'x', ...)`, `set_transient('x', ...)` | each function to the key `x`, as a read or a write |
 
+`graphcall wp-report` lists candidates to check: unused functions, your own hooks that are registered but never fired (or fired with no listener), and REST routes anyone can call.
+
 Hook names, routes, template paths and data keys must be plain strings; names built at run time link nothing. `wc_get_template_part` is not covered yet.
 
 ## Languages

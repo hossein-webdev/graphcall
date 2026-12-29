@@ -1,0 +1,160 @@
+/**
+ * `graphcall wp-report`: WordPress things worth a second look. Every row is a
+ * candidate, not a verdict: WordPress calls code by names the source need not
+ * contain.
+ */
+import fs from 'fs';
+import type GraphCall from '../index';
+import { isTestFile } from '../search/query-utils';
+import { restEndpoints } from '../resolution/frameworks/wordpress';
+import { stripCommentsForRegex } from '../resolution/strip-comments';
+import { argumentsAt } from '../resolution/tier-synthesizer';
+import { makeLineAt } from '../resolution/synth-utils';
+import { DISPATCH, PHP_FILE, REGISTER, callRe, literal } from '../resolution/wordpress-synthesizer';
+import { lexicalPathWithinRoot } from '../utils';
+import { buildDeadCodeReport, isVendoredPath } from './dead-code';
+
+export interface WpFinding {
+  name: string;
+  file: string;
+  line: number;
+}
+
+export interface WpReport {
+  /** Functions and methods no edge reaches, after the dead-code rules. */
+  unreferenced: WpFinding[];
+  /** `add_action` / `add_filter` on the project's own hook that nothing fires. */
+  unfiredHooks: WpFinding[];
+  /** `do_action` of the project's own hook with no listener in the project. */
+  unheardHooks: WpFinding[];
+  openRoutes: Array<WpFinding & { reason: 'no permission_callback' | '__return_true' }>;
+  /** The prefixes a hook name must start with to count as the project's own. */
+  ownPrefixes: string[];
+  notChecked: {
+    /** `do_action($hook)`: may fire any hook listed as unfired. */
+    dynamicDispatches: number;
+    /** REST options built at run time. */
+    unreadableRoutes: number;
+    /** Unreferenced functions left out because nothing reaches their file. */
+    unreachableFiles: number;
+  };
+}
+
+/** First words that belong to WordPress, its big plugins, or ordinary verbs: never "your own". */
+const SHARED_PREFIXES = new Set(
+  ('wp woocommerce wc elementor acf the admin rest manage plugin plugins theme widget widgets user post comment term page ' +
+    'get set pre save add update delete edit create before after init load register enqueue template option is on do ' +
+    'render handle maybe print display check format send filter action').split(' '),
+);
+/** Hooks core builds from a post type or taxonomy name: `demo_book_row_actions`. */
+const CORE_SUFFIX = /_(?:row_actions|add_form|pre_add_form|add_form_fields|edit_form|edit_form_fields|rewrite_rules|custom_column|sortable_columns|posts_columns)$/;
+
+/** Calls whose hook-name argument does not fire the hook. */
+const MENTIONS = callRe('add_action|add_filter|remove_action|remove_filter|has_action|has_filter|did_action|doing_action');
+
+const firstWord = (name: string): string => name.toLowerCase().split(/[_/.:\\-]/)[0]!;
+
+/** The literal text a run-time hook name starts with; '' when it starts with a variable. */
+const literalStart = (arg: string): string => /^(['"])([^'"{$]*)/.exec(arg)?.[2] ?? '';
+
+/** Prefixes the project names its own things with: its namespaces, or two or more functions and classes. */
+function ownPrefixes(cg: GraphCall, sources: ReadonlyMap<string, string>): Set<string> {
+  const counts = new Map<string, number>();
+  for (const node of [...cg.getNodesByKind('function'), ...cg.getNodesByKind('class')]) {
+    if (!sources.has(node.filePath) || !node.name.includes('_')) continue;
+    const word = firstWord(node.name);
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  for (const safe of sources.values()) {
+    for (const m of safe.matchAll(/^\s*(?:<\?php\s+)?namespace\s+(\w+)/gm)) counts.set(m[1]!.toLowerCase(), 2);
+  }
+  return new Set([...counts].filter(([word, n]) => n >= 2 && word.length >= 3 && !SHARED_PREFIXES.has(word)).map(([word]) => word));
+}
+
+export function buildWpReport(cg: GraphCall): WpReport {
+  const root = cg.getProjectRoot();
+  // Comment-stripped PHP the project owns; `all` adds tests and vendored code, which can fire a hook.
+  const all = new Map<string, string>();
+  for (const { path } of cg.getFiles()) {
+    const absolute = PHP_FILE.test(path) ? lexicalPathWithinRoot(root, path) : null;
+    if (!absolute) continue;
+    try {
+      all.set(path, stripCommentsForRegex(fs.readFileSync(absolute, 'utf8'), 'php'));
+    } catch {
+      // Gone since it was indexed.
+    }
+  }
+  const own = new Map([...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path)));
+  const prefixes = ownPrefixes(cg, own);
+  const isOwn = (hook: string): boolean => prefixes.has(firstWord(hook)) && !CORE_SUFFIX.test(hook);
+
+  /** Times each quoted word is written, less the times it only registers or asks about a hook. */
+  const written = new Map<string, number>();
+  const count = (word: string, by: number): void => void written.set(word, (written.get(word) ?? 0) + by);
+  const registered = new Map<string, WpFinding>();
+  const fired = new Map<string, WpFinding>();
+  const dynamicFired: string[] = [];
+  const dynamicRegistered: string[] = [];
+  const openRoutes: WpReport['openRoutes'] = [];
+  let dynamicDispatches = 0;
+  let unreadableRoutes = 0;
+
+  for (const [file, safe] of all) {
+    const mine = own.has(file);
+    const lineOf = makeLineAt(safe, 1);
+    for (const m of safe.matchAll(/(['"])([\w/.:-]+)\1/g)) count(m[2]!, 1);
+    const firstArg = (m: RegExpMatchArray): string => argumentsAt(safe, m.index! + m[0].length - 1)?.[0] ?? '';
+    for (const m of safe.matchAll(MENTIONS)) {
+      const hook = literal(firstArg(m));
+      if (hook) count(hook, -1);
+    }
+    for (const m of safe.matchAll(REGISTER)) {
+      const arg = firstArg(m);
+      const hook = literal(arg);
+      if (hook === null) dynamicRegistered.push(literalStart(arg));
+      else if (!registered.has(hook) && mine) registered.set(hook, { name: hook, file, line: lineOf(m.index) });
+      else if (!registered.has(hook)) registered.set(hook, { name: hook, file: '', line: 0 });
+    }
+    for (const m of safe.matchAll(DISPATCH)) {
+      const arg = firstArg(m);
+      const hook = literal(arg);
+      if (hook === null) {
+        const start = literalStart(arg);
+        if (start) dynamicFired.push(start);
+        else dynamicDispatches++;
+      } else if (mine && m[0].startsWith('do_action') && !fired.has(hook)) {
+        fired.set(hook, { name: hook, file, line: lineOf(m.index) });
+      }
+    }
+    if (!mine) continue;
+    for (const { line, namespace, route, values } of restEndpoints(safe)) {
+      const permission = values?.get('permission_callback');
+      const reason = permission === undefined ? 'no permission_callback' : /^['"]__return_true['"]$/.test(permission) ? '__return_true' : null;
+      if (!values) unreadableRoutes++;
+      else if (reason) openRoutes.push({ name: `${literal(namespace) ?? namespace} ${literal(route) ?? route}`, file, line, reason });
+    }
+  }
+
+  const startsWithAny = (hook: string, starts: string[]): boolean => starts.some((s) => s && hook.startsWith(s));
+  const unfiredHooks = [...registered.values()].filter(
+    ({ name, file }) => file && isOwn(name) && (written.get(name) ?? 0) <= 0 && !startsWithAny(name, dynamicFired),
+  );
+  const unheardHooks = [...fired.values()].filter(
+    ({ name }) => isOwn(name) && !registered.has(name) && !startsWithAny(name, dynamicRegistered),
+  );
+
+  const dead = buildDeadCodeReport(cg, { kinds: ['function', 'method'], includeExported: true, limit: Number.MAX_SAFE_INTEGER });
+  const unreferenced = dead.entries
+    .filter(({ node }) => node.language === 'php')
+    .map(({ node }) => ({ name: node.qualifiedName.split('::').slice(-2).join('::'), file: node.filePath, line: node.startLine }));
+
+  const byPlace = (a: WpFinding, b: WpFinding): number => a.file.localeCompare(b.file) || a.line - b.line;
+  return {
+    unreferenced: unreferenced.sort(byPlace),
+    unfiredHooks: unfiredHooks.sort(byPlace),
+    unheardHooks: unheardHooks.sort(byPlace),
+    openRoutes: openRoutes.sort(byPlace),
+    ownPrefixes: [...prefixes].sort(),
+    notChecked: { dynamicDispatches, unreadableRoutes, unreachableFiles: dead.excluded.unreachableFile },
+  };
+}

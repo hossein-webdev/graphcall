@@ -25,7 +25,7 @@ import { argumentsAt } from './tier-synthesizer';
 import { DATA_HINT, dataNodeId, dataUses, restRoutes } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 
-const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
+export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 /** Scripts, and PHP templates for their inline ones. A minified copy would double every edge. */
 const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
 /** `action: 'x'`, `formData.append('action', 'x')`, `…?action=x`; group 1, 2 or 3 is the name. */
@@ -34,9 +34,9 @@ const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)
 const MAX_PER_NAME = 40;
 
 /** A call of a plain (not member, not declared) function; match ends on its `(`. */
-const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
-const REGISTER = callRe('add_action|add_filter');
-const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
+export const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
+export const REGISTER = callRe('add_action|add_filter');
+export const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
 
 const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
 
@@ -75,7 +75,7 @@ function templateFile(files: ReadonlySet<string>, from: string, candidates: stri
 }
 
 /** The text of a string argument that is one literal with nothing interpolated; else null. */
-function literal(arg: string | undefined): string | null {
+export function literal(arg: string | undefined): string | null {
   const m = /^(?:'([^'\\$]*)'|"([^"\\$]*)")$/.exec(arg ?? '');
   return m ? (m[1] ?? m[2]!) : null;
 }
