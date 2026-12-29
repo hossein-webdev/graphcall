@@ -1910,7 +1910,7 @@ describe('Installer — the Codex table is found however it is written (#2562)',
     ['spaces around the dot', '[mcp_servers . graphcall]', OLD_BODY],
     ['a quoted key', '[mcp_servers."graphcall"]', OLD_BODY],
     ['a literal-quoted key', "['mcp_servers'.graphcall]", OLD_BODY],
-    ['an escape in a quoted key', `[mcp_servers."code${BS}u0067raph"]`, OLD_BODY],
+    ['an escape in a quoted key', `[mcp_servers."graph${BS}u0063all"]`, OLD_BODY],
     ['a comment after it', '[mcp_servers.graphcall] # added by hand', OLD_BODY],
   ])('a header written with %s is replaced in place, once, and removed', (_form, header, body) => {
     const input = `${top}\n\n[mcp_servers]\n\n${header}\n${body}\n\n${other}\n`;
@@ -2471,7 +2471,7 @@ describe('Installer — refreshTargets sweep (graphcall install --refresh)', () 
     expect(() => target.install('global', { autoAllow: false })).toThrow(`${list}.graphcall.${field}`);
     expect(fs.readFileSync(fieldFile, 'utf-8')).toBe(wrap(repeatedField));
 
-    for (const body of [`"${list}":{},"${list}":{"graphcall":{}}`, `"${list}":{"graphcall":{},"codegr\\u0061ph":{}}`]) {
+    for (const body of [`"${list}":{},"${list}":{"graphcall":{}}`, `"${list}":{"graphcall":{},"graphc\\u0061ll":{}}`]) {
       const file = seed(body);
       expect(() => target.install('global', { autoAllow: false })).toThrow('more than once');
       expect(refreshTargets([target], 'global')[0]).toMatchObject({ status: 'failed', changedPaths: [], error: expect.stringContaining(file) });
