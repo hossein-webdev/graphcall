@@ -103,6 +103,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - WP-Cron hook names are linked: the code that schedules a hook reaches its callback, and `graphcall callers` on the hook lists the code that checks or clears the schedule.
 - JavaScript functions assigned to the page, such as `window.openCart = function () {…}`, are now indexed by name.
 - A browser profile left inside a project is no longer indexed.
+- `graphcall wp-report` no longer lists as unused a method called as `[$class, 'method']` or a function reached by `call_user_func('prefix_' . $x)`, does not take core words such as `home` for your prefix, and allows for autoloaded classes.
 - Commands start faster: the app is loaded once instead of twice, and `graphcall --version` answers without loading it at all.
 - The prompt hook adds source only when a question names a symbol, or one symbol holds two of its uncommon words; single-word matches get a short list of names. Pasted text and session delivery notices are ignored.
 - `graphcall wp-report` now marks a public REST route whose callback checks access itself, and a route in a file nothing includes.

@@ -53,6 +53,7 @@ export interface WpReport {
 /** First words that belong to WordPress, its big plugins, or ordinary verbs: never "your own". */
 const SHARED_PREFIXES = new Set(
   ('wp woocommerce wc elementor acf the admin rest manage plugin plugins theme widget widgets user post comment term page ' +
+    'home doing site network current is has body http number ' +
     'get set pre save add update delete edit create before after init load register enqueue template option is on do ' +
     'render handle maybe print display check format send filter action').split(' '),
 );
@@ -87,6 +88,9 @@ function checksAccess(cg: GraphCall, sources: ReadonlyMap<string, string>, callb
 /** Whether nothing shows that `file` is ever loaded. */
 function isNotIncluded(root: string, sources: ReadonlyMap<string, string>, file: string): boolean {
   if (LOADED_BY_NAME.test(file)) return false;
+  // An autoloader includes class files by a name it builds.
+  const declaresClass = /^\s*(?:final\s+|abstract\s+)?(?:class|interface|trait)\s+\w/m.test(sources.get(file) ?? '');
+  if (declaresClass && [...sources.values()].some((source) => source.includes('spl_autoload_register'))) return false;
   const base = file.slice(file.lastIndexOf('/') + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const written = new RegExp(`['"/]${base}['"]`);
   if ([...sources].some(([other, source]) => other !== file && written.test(source))) return false;

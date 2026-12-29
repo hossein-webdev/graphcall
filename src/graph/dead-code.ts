@@ -816,9 +816,15 @@ function normalizeKinds(requested: readonly NodeKind[] | undefined): NodeKind[] 
 /** `$this->{'do' . $x}(`, `self::{"do_{$x}"}(`, `[$this, 'do' . $x]`: group 2 or 4 is the fixed start. */
 const DYNAMIC_MEMBER = /(?:\$this\s*->|(?:self|static)::)\s*\{\s*(['"])([A-Za-z_]\w*?)(?=\1\s*\.|\{\$|\$)|(?:\[|array\s*\()\s*(?:\$this|static::class|self::class|__CLASS__)\s*,\s*(['"])([A-Za-z_]\w*?)(?=\3\s*\.|\{\$|\$)/g;
 
+/** `[$class, 'method']`: some object's or class's method of that name. */
+const VARIABLE_CALLABLE = /(?:\[|array\s*\()\s*\$(?!this\b)\w+\s*,\s*(['"])([A-Za-z_]\w*)\1\s*[\])]/g;
+/** `call_user_func('prefix_' . $x`: any function with that start. */
+const BUILT_FUNCTION = /call_user_func(?:_array)?\s*\(\s*(['"])([A-Za-z_]\w*_)(?=\1\s*\.|\{\$|\$)/g;
+
 /**
- * PHP methods a call with a fixed start may reach: one written in their class,
- * a parent or a child of it.
+ * PHP functions and methods a call may reach by a name the source does not
+ * write whole: a method call with a fixed start (in their class, a parent or a
+ * child of it), a callable on a variable, a function name finished at run time.
  */
 function dynamicallyCalled(
   cg: GraphCall,
@@ -864,10 +870,25 @@ function dynamicallyCalled(
     return found;
   };
   const out = new Set<string>();
-  for (const node of nodes) {
-    const type = node.language === 'php' && node.kind === 'method' ? containers.get(node.id) : undefined;
+  const php = nodes.filter((node) => node.language === 'php');
+  if (!php.length) return out;
+  // One pass over the project's PHP for the calls that name no class.
+  const methods = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const { path } of cg.getFiles()) {
+    const source = path.endsWith('.php') ? readSource(path) : null;
+    if (!source || !/\$|call_user_func/.test(source)) continue;
+    const safe = stripCommentsForRegex(source, 'php');
+    for (const m of safe.matchAll(VARIABLE_CALLABLE)) methods.add(m[2]!.toLowerCase());
+    for (const m of safe.matchAll(BUILT_FUNCTION)) prefixes.add(m[2]!.toLowerCase());
+  }
+  for (const node of php) {
+    const type = node.kind === 'method' ? containers.get(node.id) : undefined;
     const name = node.name.toLowerCase();
-    if (type && familyStarts(type).some((start) => name.startsWith(start))) out.add(node.id);
+    const reached = node.kind === 'method'
+      ? methods.has(name) || (!!type && familyStarts(type).some((start) => name.startsWith(start)))
+      : [...prefixes].some((prefix) => name.startsWith(prefix));
+    if (reached) out.add(node.id);
   }
   return out;
 }

@@ -51,4 +51,23 @@ new Acme_Magic();
 `);
     expect(await unused()).toEqual(['acmeForgotten']);
   });
+
+  it('keeps what a callable on a variable, or a built function name, can reach', async () => {
+    fx.write('tools.php', `<?php
+class Acme_Tool {
+    public static function acme_rate() {}
+    public static function acmeForgotten() {}
+}
+function acme_step_one() {}
+function acme_lost() {}
+function acme_go($class, $n) { call_user_func(array($class, 'acme_rate')); call_user_func('acme_step_' . $n); }
+new Acme_Tool();
+acme_go('Acme_Tool', 'one');
+`);
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    const report = buildDeadCodeReport(cg, { kinds: ['method', 'function'], includeExported: true, loadedFiles: new Set(['tools.php']) });
+    cg.close();
+    expect(report.entries.map((e) => e.node.name).sort()).toEqual(['acmeForgotten', 'acme_lost']);
+  });
 });
