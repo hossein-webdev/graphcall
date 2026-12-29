@@ -9,6 +9,8 @@
  *
  *  - `wp-rest`: a `register_rest_route` route → its `callback` and
  *    `permission_callback`.
+ *  - `wp-template`: `get_template_part`, `locate_template` and
+ *    `wc_get_template` → the template file.
  *
  * Only a literal name pairs; a name built at run time links nothing.
  */
@@ -33,6 +35,42 @@ const MAX_PER_NAME = 40;
 const callRe = (names: string): RegExp => new RegExp(String.raw`(?<![\w$>:]|function\s)(?:${names})\s*\(`, 'g');
 const REGISTER = callRe('add_action|add_filter');
 const DISPATCH = callRe('do_action|do_action_ref_array|apply_filters|apply_filters_ref_array');
+
+const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
+
+/** The template paths a call asks for, the preferred first; one list per template. */
+function templatesAsked(fn: string, args: string[]): string[][] {
+  if (fn === 'get_template_part') {
+    const slug = literal(args[0]);
+    const name = /^(?:|null|''|"")$/.test(args[1] ?? '') ? '' : literal(args[1]);
+    if (!slug || name === null) return [];
+    return [name ? [`${slug}-${name}.php`, `${slug}.php`] : [`${slug}.php`]];
+  }
+  if (fn === 'locate_template') {
+    const written = /^(?:\[|array\s*\()([\s\S]*)[\])]$/.exec(args[0] ?? '');
+    const names = written ? written[1]!.split(',').map((n) => n.trim()) : [args[0]];
+    return names.flatMap((n) => {
+      const file = literal(n);
+      return file ? [[file]] : [];
+    });
+  }
+  // WooCommerce: a plugin ships `templates/x.php`, a theme overrides it in `woocommerce/x.php`.
+  const file = literal(args[0]);
+  return file ? [[`woocommerce/${file}`, `templates/${file}`, file]] : [];
+}
+
+/** The first candidate found in a directory above the caller, nearest directory first per candidate. */
+function templateFile(files: ReadonlySet<string>, from: string, candidates: string[]): string | null {
+  const dirs = from.split('/').slice(0, -1);
+  for (const candidate of candidates) {
+    const rel = candidate.replace(/^\/+/, '');
+    for (let depth = dirs.length; depth >= 0; depth--) {
+      const path = [...dirs.slice(0, depth), rel].join('/');
+      if (files.has(path)) return path;
+    }
+  }
+  return null;
+}
 
 /** The text of a string argument that is one literal with nothing interpolated; else null. */
 function literal(arg: string | undefined): string | null {
@@ -110,11 +148,12 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   const dispatches: Array<{ hook: string; source: Node; line: number }> = [];
 
   let scanned = 0;
+  let files: ReadonlySet<string> | undefined;
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
     if (!PHP_FILE.test(file)) continue;
     const content = ctx.readFile(file);
-    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route/.test(content)) continue;
+    if (!content || !/add_action|add_filter|do_action|apply_filters|register_rest_route|_template/.test(content)) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     for (const m of safe.matchAll(REGISTER)) {
@@ -135,6 +174,19 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       for (const written of route.callbacks) {
         const target = callableNode(ctx, php, written, route.line);
         if (target) add(node, target, 'references', route.line, { synthesizedBy: 'wp-rest', event: node.name, registeredAt: `${file}:${route.line}` });
+      }
+    }
+    for (const m of safe.matchAll(TEMPLATE)) {
+      const open = m.index + m[0].length - 1;
+      const fn = m[0].slice(0, -1).trim();
+      const line = php.lineOf(m.index);
+      const source = sourceAt(php.nodes, line);
+      if (!source) continue;
+      for (const candidates of templatesAsked(fn, argumentsAt(safe, open) ?? [])) {
+        files ??= new Set(ctx.getAllFiles());
+        const path = templateFile(files, file, candidates);
+        const target = path ? ctx.getNodesInFile(path).find((n) => n.kind === 'file') : undefined;
+        if (target) add(source, target, 'references', line, { synthesizedBy: 'wp-template', event: path, registeredAt: `${file}:${line}` });
       }
     }
     for (const m of safe.matchAll(DISPATCH)) {
