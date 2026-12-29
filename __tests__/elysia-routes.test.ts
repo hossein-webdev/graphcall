@@ -156,7 +156,7 @@ new Elysia().post('/jobs', ({ body }) => {
   return \`<p>\${renderRow(body)} saved (see list)</p>\`
 })
 `;
-    expect(wiring(src)).toEqual(['POST /jobs calls:db.query calls:now calls:renderRow']);
+    expect(wiring(src)).toEqual(['POST /jobs calls:db.query calls:now calls:warn calls:renderRow']);
   });
 
   it('reads a method an options object defines as a definition, not a call', () => {

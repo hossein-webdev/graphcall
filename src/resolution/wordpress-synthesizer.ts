@@ -29,7 +29,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './call-arguments';
-import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, restRoutes, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, phpConstants, phpString, restRoutes, tableNodeId, tableUses, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
@@ -41,6 +41,8 @@ const SCRIPT_FILE = /(?<!\.min)\.(?:m?[jt]sx?|php|vue)$/i;
 const AJAX_SEND = /(?<![\w$])action['"]?\s*:\s*['"]([\w-]+)['"]|\.(?:append|set)\(\s*['"]action['"]\s*,\s*['"]([\w-]+)['"]|[?&]action=([\w-]+)/g;
 /** shortcut: a hook with more callbacks than this links the first ones only; raise if a real plugin hits it. */
 const MAX_PER_NAME = 40;
+/** Uses of one key kept per function: enough to tell a read from the write after it. */
+const MAX_USES = 12;
 
 const TEMPLATE = callRe('get_template_part|locate_template|wc_get_template');
 
@@ -190,12 +192,12 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
   const mentions: Array<{ hook: string; source: Node; line: number }> = [];
   const listeners: Array<{ hook: string; source: Node; line: number; at: string }> = [];
 
-  const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; access: Set<string> }>();
+  const data = new Map<string, { source: Node; target: Node; line: number; key: string; store: string; uses: Array<[number, string]> }>();
 
   const use = (source: Node, target: Node, line: number, key: string, store: string, access: DataAccess): void => {
     const pair = `${source.id}>${target.id}`;
-    if (!data.has(pair)) data.set(pair, { source, target, line, key, store, access: new Set() });
-    data.get(pair)!.access.add(access);
+    if (!data.has(pair)) data.set(pair, { source, target, line, key, store, uses: [] });
+    data.get(pair)!.uses.push([line, access]);
   };
 
   const keyMethods = loadKeyMethods(ctx.getProjectRoot());
@@ -207,12 +209,13 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     const content = ctx.readFile(file);
     if (!content) continue;
     const appUses = appKeyUses(content, keyMethods);
-    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || DATA_HINT.test(content))) continue;
+    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b|\bwpdb\b/.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
+    const constants = phpConstants(safe);
     for (const m of codeCalls(safe, REGISTER)) {
       const args = argumentsAt(safe, m.index! + m[0].length - 1);
-      const hook = literal(args?.[0]);
+      const hook = phpString(args?.[0], constants);
       if (!hook || !args![1]) continue;
       const line = php.lineOf(m.index!);
       const target = callableNode(ctx, php, args![1], line);
@@ -226,6 +229,11 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     for (const { line, store, key, access } of [...dataUses(safe), ...controlUses(safe)]) {
       const source = sourceAt(php.nodes, line);
       const target = php.nodes.find((n) => n.id === dataNodeId(file, store, key));
+      if (source && target) use(source, target, line, key, store, access);
+    }
+    for (const { line, store, key, access } of tableUses(safe)) {
+      const source = sourceAt(php.nodes, line);
+      const target = ctx.getNodesByName(key).find((n) => n.id === tableNodeId(key));
       if (source && target) use(source, target, line, key, store, access);
     }
     // One lookup per use: a config file names hundreds of keys.
@@ -286,7 +294,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       }
     }
     for (const m of codeCalls(safe, DISPATCH)) {
-      const hook = literal(argumentsAt(safe, m.index! + m[0].length - 1)?.[0]);
+      const hook = phpString(argumentsAt(safe, m.index! + m[0].length - 1)?.[0], constants);
       if (!hook) continue;
       const line = php.lineOf(m.index!);
       const source = sourceAt(php.nodes, line);
@@ -301,8 +309,10 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     }
   }
 
-  for (const { source, target, line, key, store, access } of data.values()) {
-    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access: [...access].sort().join(' and '), ...(target.id.startsWith(APP_KEY_PREFIX) ? { app: true } : {}) });
+  for (const { source, target, line, key, store, uses } of data.values()) {
+    const access = [...new Set(uses.map(([, how]) => how))].sort().join(' and ');
+    // One edge stands for every use: `uses` has the line and the access of each.
+    add(source, target, 'references', line, { synthesizedBy: 'wp-data', event: key, store: store.split(' ')[0] === 'control' ? 'control' : store, access, ...(uses.length > 1 ? { uses: uses.sort((a, b) => a[0] - b[0]).slice(0, MAX_USES) } : {}), ...(target.id.startsWith(APP_KEY_PREFIX) ? { app: true } : {}) });
   }
 
   const named = (hook: string, source: Node, kind: Edge['kind'], line: number, access: string, at?: string): void => {

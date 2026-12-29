@@ -13,6 +13,9 @@
  * An Elementor `$this->add_control('x', …)` → a node named after the control,
  * which the synthesizer links its `get_settings_for_display()['x']` readers to.
  *
+ * A `$wpdb->insert($wpdb->prefix . 'x', …)`, the table a SQL string of a `$wpdb`
+ * call names, and `CREATE TABLE` → a node named after the table, linked likewise.
+ *
  * A literal hook name → one node named after it, which the synthesizer links
  * the code that fires it and the listeners registered on it to.
  */
@@ -41,6 +44,8 @@ export interface RestRoute {
   path: string;
   /** The `callback` and `permission_callback` values, as written. */
   callbacks: string[];
+  /** The `permission_callback` value, as written; absent when the route has none. */
+  permission?: string;
 }
 
 const METHODS: Record<string, string> = {
@@ -81,6 +86,39 @@ export const quoted = (arg: string | undefined): string | null => {
   return m ? (m[1] ?? m[2]!) : null;
 };
 
+/** The string constants `safe` defines, by name; a name given two values names none. */
+export function phpConstants(safe: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const twice = new Set<string>();
+  for (const m of safe.matchAll(/\bconst\s+(?:string\s+)?(\w+)\s*=\s*(['"])([^'"\\$]*)\2|\bdefine\s*\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\\$]*)\5/g)) {
+    const name = (m[1] ?? m[4])!;
+    const value = (m[3] ?? m[6])!;
+    if (out.has(name) && out.get(name) !== value) twice.add(name);
+    out.set(name, value);
+  }
+  for (const name of twice) out.delete(name);
+  return out;
+}
+
+/**
+ * The string an argument is: a literal, a constant of the same file, or those
+ * joined with `.` (`'wp_ajax_' . self::ACTION`). Null when anything else is in it.
+ * shortcut: a constant of another file names nothing; read them if plugins need it.
+ */
+export function phpString(arg: string | undefined, constants: ReadonlyMap<string, string>): string | null {
+  const literal = quoted(arg);
+  if (literal !== null || !arg || constants.size === 0) return literal;
+  const part = /\s*(?:'([^'\\]*)'|"([^"\\$]*)"|(?:\\?\w+::)?([A-Za-z_]\w*))\s*(\.|$)/y;
+  let out = '';
+  for (;;) {
+    const m = part.exec(arg);
+    const value = m && (m[1] ?? m[2] ?? constants.get(m[3]!));
+    if (!m || value === undefined || value === null) return null;
+    out += value;
+    if (!m[4]) return out;
+  }
+}
+
 export interface RestEndpoint {
   line: number;
   /** The first two arguments, as written. */
@@ -115,14 +153,15 @@ export function restEndpoints(safe: string): RestEndpoint[] {
 
 /**
  * The routes `safe` registers.
- * shortcut: the namespace and route must be literals; a `self::NS` constant or
+ * shortcut: the namespace and route must be literals or constants of the file; a
  * `$this->namespace` property names no route until one is read.
  */
 export function restRoutes(safe: string): RestRoute[] {
   const out: RestRoute[] = [];
+  const constants = phpConstants(safe);
   for (const { line, values, ...written } of restEndpoints(safe)) {
-    const namespace = quoted(written.namespace);
-    const route = quoted(written.route);
+    const namespace = phpString(written.namespace, constants);
+    const route = phpString(written.route, constants);
     if (!namespace || route === null || !values) continue;
     const path = ['/wp-json', namespace, route.replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, ':$1')]
       .map((part) => part.replace(/^\/+|\/+$/g, ''))
@@ -133,17 +172,17 @@ export function restRoutes(safe: string): RestRoute[] {
     const methods = constant ? METHODS[constant] ?? 'GET' : asked;
     const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
     for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
-      out.push({ line, method, path: `/${path}`, callbacks });
+      out.push({ line, method, path: `/${path}`, callbacks, permission: values.get('permission_callback') });
     }
   }
   return out;
 }
 
-export type DataAccess = 'defines' | 'reads' | 'writes';
+export type DataAccess = 'creates' | 'defines' | 'reads' | 'writes';
 
 export interface DataUse {
   line: number;
-  /** `option`, `post meta`, `site transient`, …, or `control <class>`. */
+  /** `option`, `post meta`, `site transient`, …, `database table`, or `control <class>`. */
   store: string;
   key: string;
   access: DataAccess;
@@ -152,16 +191,17 @@ export interface DataUse {
 const DATA_CALL = /(?<![\w$>:]|function\s)(get|add|update|set|delete)_(site_)?(option|transient|post_meta|user_meta|term_meta)\s*\(/g;
 
 /**
- * Every option, meta and transient call in `safe` that names its key literally.
- * shortcut: a key held in a constant or variable is skipped; read constants if plugins need it.
+ * Every option, meta and transient call in `safe` that names its key literally
+ * or by a constant of the file.
  */
 export function dataUses(safe: string): DataUse[] {
   const out: DataUse[] = [];
   const lineOf = makeLineAt(safe, 1);
+  const constants = phpConstants(safe);
   for (const m of safe.matchAll(DATA_CALL)) {
     const [call, verb, site, subject] = m;
     const args = argumentsAt(safe, m.index + call.length - 1);
-    const key = quoted(args?.[subject!.endsWith('_meta') ? 1 : 0]);
+    const key = phpString(args?.[subject!.endsWith('_meta') ? 1 : 0], constants);
     if (!key) continue;
     out.push({
       line: lineOf(m.index),
@@ -169,6 +209,98 @@ export function dataUses(safe: string): DataUse[] {
       key,
       access: verb === 'get' ? 'reads' : 'writes',
     });
+  }
+  return out;
+}
+
+/** The store of a database table's node. */
+export const TABLE_STORE = 'database table';
+const WPDB = String.raw`\$(?:this->)?wpdb`;
+const PREFIX = String.raw`${WPDB}->(?:base_)?prefix`;
+/** A variable, property or helper that holds a table's name. */
+const HOLDER = String.raw`\$\w+(?:->\w+)?(?:\(\))?|(?:self|static)::\$?\w+(?:\(\))?`;
+const TABLE_SCAN = new RegExp([
+  String.raw`\bfunction\s+&?(?<fn>\w+)\s*\(`,
+  String.raw`(?<holder>${HOLDER})(?:\[\])?\s*\.?=(?![=>])\s*(?=(?<value>[^;]{0,2000}))`,
+  String.raw`${WPDB}->(?<op>insert|replace|update|delete|query|get_results|get_row|get_var|get_col)\s*\(`,
+  String.raw`\b(?<create>CREATE\s+TABLE)\b`,
+].join('|'), 'g');
+const RETURNS_TABLE = new RegExp(String.raw`\bfunction\s+(\w+)\s*\(\s*\)[^{;]*\{[^{}]*?\breturn\s+(${PREFIX}\s*\.[^;]{1,80}|"\{${PREFIX}\}\w+")\s*;`, 'g');
+const SQL_TABLE = /\b(INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|FROM|JOIN)\s+(?=(\S.{0,120}))/gis;
+/** What `$wpdb->x` holds besides a core table's name. */
+const NOT_A_TABLE = new Set(['prefix', 'base_prefix', 'insert_id', 'last_error', 'last_query', 'last_result', 'num_rows', 'rows_affected', 'blogid', 'charset', 'collate']);
+
+/**
+ * Every use of a database table in `safe`: `$wpdb`'s own calls and the SQL they
+ * are given. A table is named by the prefix and a string, by one of core's
+ * (`$wpdb->posts`), or by a variable, property or method holding one of those.
+ */
+export function tableUses(safe: string): DataUse[] {
+  if (!safe.includes('wpdb')) return [];
+  const out: DataUse[] = [];
+  const lineOf = makeLineAt(safe, 1);
+  const constants = phpConstants(safe);
+  /** Names held for the whole file, and those of the function being read; SQL text is held as written. */
+  const kept = new Map<string, string>();
+  let locals = new Map<string, string>();
+
+  const tableOf = (written: string): string | null => {
+    const text = written.trim();
+    const joined = new RegExp(`^${PREFIX}\\s*\\.\\s*([^;]+)$`).exec(text);
+    if (joined) return phpString(joined[1]!.trim(), constants);
+    const inside = new RegExp(`^["'\`]?\\{?${PREFIX}\\}?(\\w+)["'\`]?$`).exec(text);
+    if (inside) return inside[1]!;
+    const core = new RegExp(`^["'\`]?\\{?${WPDB}->(\\w+)\\}?["'\`]?$`).exec(text);
+    if (core) return NOT_A_TABLE.has(core[1]!) ? null : core[1]!;
+    const held = /^["'`]?\{?([$\w>:()-]+?)\}?["'`]?$/.exec(text)?.[1]?.replace(/^static::/, 'self::').replace(/^\$this->(\w+\(\))$/, 'self::$1');
+    const value = held && (locals.get(held) ?? kept.get(held));
+    return value && /^\w+$/.test(value) ? value : null;
+  };
+  /** The tables a SQL text names, with what it does to each. */
+  const inSql = (sql: string): Array<{ key: string; access: DataAccess }> =>
+    [...sql.matchAll(SQL_TABLE)].flatMap((m) => {
+      const rest = m[2]!;
+      const named =
+        new RegExp(`^["']\\s*\\.\\s*(${PREFIX}\\s*\\.\\s*["']\\w+|${WPDB}->\\w+|${HOLDER})`).exec(rest)?.[1]?.replace(/(["'])(\w+)$/, '$1$2$1')
+        ?? new RegExp(`^\`?(\\{?${PREFIX}\\}?\\w+|\\{?${WPDB}->\\w+\\}?|\\{?(?:${HOLDER})\\}?)`).exec(rest)?.[1];
+      const key = named ? tableOf(named) : null;
+      return key ? [{ key, access: /^(?:FROM|JOIN)/i.test(m[1]!) ? 'reads' : /^CREATE/i.test(m[1]!) ? 'creates' : 'writes' }] : [];
+    });
+
+  for (const m of safe.matchAll(RETURNS_TABLE)) {
+    const table = tableOf(m[2]!);
+    if (table) kept.set(`self::${m[1]}()`, table);
+  }
+  for (const m of safe.matchAll(TABLE_SCAN)) {
+    const { fn, holder, value, op, create } = m.groups!;
+    if (fn) locals = new Map();
+    else if (holder) {
+      const held = tableOf(value!) ?? (/\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE)\b/i.test(value!) ? value! : '');
+      (/->|::/.test(holder) ? kept : locals).set(holder.replace(/^static::/, 'self::'), held);
+    } else {
+      const add = (key: string, access: DataAccess): void => {
+        out.push({ line: lineOf(m.index), store: TABLE_STORE, key, access });
+      };
+      if (create) {
+        const made = inSql(safe.slice(m.index, m.index + 200))[0];
+        if (made?.access === 'creates') add(made.key, 'creates');
+        continue;
+      }
+      const first = argumentsAt(safe, m.index + m[0].length - 1)?.[0] ?? '';
+      if (/^(?:insert|replace|update|delete)$/.test(op!)) {
+        const key = tableOf(first) ?? (/^['"]\w+['"]$/.test(first) ? quoted(first) : null);
+        if (key) add(key, 'writes');
+        continue;
+      }
+      const sql = /^\$\w+(?:->\w+)?$/.test(first) ? locals.get(first) ?? kept.get(first) ?? '' : first;
+      const seen = new Set<string>();
+      for (const { key, access } of inSql(sql)) {
+        // CREATE TABLE is read where it is written.
+        if (access === 'creates' || seen.has(key)) continue;
+        seen.add(key);
+        add(key, access);
+      }
+    }
   }
   return out;
 }
@@ -235,14 +367,18 @@ export const CRON = callRe(Object.keys(CRON_CALLS).join('|'));
 
 /** The hook each WP-Cron call in comment-stripped `safe` names. */
 export function cronUses(safe: string): Array<{ index: number; hook: string; access: 'schedules' | 'names' }> {
+  const constants = phpConstants(safe);
   return codeCalls(safe, CRON).flatMap((m) => {
     const [position, access] = CRON_CALLS[m[0].replace(/\s*\($/, '')]!;
-    const hook = quoted(argumentsAt(safe, m.index! + m[0].length - 1)?.[position]);
+    const hook = phpString(argumentsAt(safe, m.index! + m[0].length - 1)?.[position], constants);
     return hook ? [{ index: m.index!, hook, access }] : [];
   });
 }
 
 const HOOK_HINT = /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled/;
+
+/** One node per database table, wherever it is used. */
+export const tableNodeId = (name: string): string => `${DATA_NODE_PREFIX}table:${name}`;
 
 /** Under `DATA_NODE_PREFIX`, so name matching never lands on a hook either. */
 export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${name}`;
@@ -252,21 +388,29 @@ export const hookNodeId = (name: string): string => `${DATA_NODE_PREFIX}hook:${n
  * else the first that registers on it, else the first that only names it; a test
  * file's line only when no other has one. A hook sharing its name with a function
  * (core's `init`) has its own node beside it, and no edge reaches the function.
+ *
+ * And one per database table, where it is created, else where it is first used.
  */
-function hookNodes(context: ResolutionContext): Node[] {
+function sharedNodes(context: ResolutionContext): Node[] {
   type Place = { file: string; line: number };
   const tier = () => ({ fired: new Map<string, Place>(), registered: new Map<string, Place>(), named: new Map<string, Place>() });
   const own = tier();
   const tests = tier();
+  const tables = new Map<string, Place & { rank: number }>();
   for (const file of [...context.getAllFiles()].sort()) {
     const content = PHP_FILE.test(file) ? context.readFile(file) : null;
-    if (!content || !HOOK_HINT.test(content)) continue;
+    if (!content || !(HOOK_HINT.test(content) || content.includes('wpdb'))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const lineOf = makeLineAt(safe, 1);
+    for (const { line, key, access } of tableUses(safe)) {
+      const rank = (access === 'creates' ? 0 : 1) + (isTestPath(file) ? 2 : 0);
+      if (rank < (tables.get(key)?.rank ?? Infinity)) tables.set(key, { file, line, rank });
+    }
+    const constants = phpConstants(safe);
     const { fired, registered, named } = isTestPath(file) ? tests : own;
     for (const [calls, found] of [[DISPATCH, fired], [REGISTER, registered]] as const) {
       for (const m of codeCalls(safe, calls)) {
-        const name = quoted(argumentsAt(safe, m.index! + m[0].length - 1)?.[0]);
+        const name = phpString(argumentsAt(safe, m.index! + m[0].length - 1)?.[0], constants);
         if (name && !found.has(name)) found.set(name, { file, line: lineOf(m.index!) });
       }
     }
@@ -279,12 +423,12 @@ function hookNodes(context: ResolutionContext): Node[] {
   // Later entries win.
   const places = new Map([tests, own].flatMap((t) => [...t.named, ...t.registered, ...t.fired]));
   const now = Date.now();
-  return [...places].map(([name, { file, line }]): Node => ({
-    id: hookNodeId(name),
+  const node = (name: string, { file, line }: Place, id: string, what: string, signature: string): Node => ({
+    id,
     kind: 'constant',
     name,
-    qualifiedName: `${file}::hook:${name}`,
-    signature: `WordPress hook '${name}'`,
+    qualifiedName: `${file}::${what}:${name}`,
+    signature,
     filePath: file,
     startLine: line,
     endLine: line,
@@ -292,7 +436,11 @@ function hookNodes(context: ResolutionContext): Node[] {
     endColumn: 0,
     language: 'php',
     updatedAt: now,
-  }));
+  });
+  return [
+    ...[...places].map(([name, place]) => node(name, place, hookNodeId(name), 'hook', `WordPress hook '${name}'`)),
+    ...[...tables].map(([name, place]) => node(name, place, tableNodeId(name), 'table', `Database table '${name}'`)),
+  ];
 }
 
 export const wordpressResolver: FrameworkResolver = {
@@ -302,17 +450,17 @@ export const wordpressResolver: FrameworkResolver = {
   detect(context) {
     return context.getAllFiles().some((f) => {
       const content = f.endsWith('.php') ? context.readFile(f) : null;
-      return !!content && (content.includes('register_rest_route') || HOOK_HINT.test(content) || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
+      return !!content && (content.includes('register_rest_route') || HOOK_HINT.test(content) || /\b(?:get|update)_(?:option|transient|post_meta|user_meta|term_meta)\s*\(|\$wpdb->|\$this\s*->\s*add_(?:responsive_)?control\s*\(/.test(content));
     });
   },
 
   resolve: () => null,
 
   crossFileNodes: (context) => ({
-    nodes: hookNodes(context),
+    nodes: sharedNodes(context),
     references: [],
     kind: 'constant',
-    owns: (node) => node.id.startsWith(hookNodeId('')),
+    owns: (node) => node.id.startsWith(hookNodeId('')) || node.id.startsWith(tableNodeId('')),
   }),
 
   extract(filePath, content) {

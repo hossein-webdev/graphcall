@@ -51,7 +51,7 @@ import {
   realpathSync,
   statSync,
 } from 'fs';
-import { clamp, validatePathWithinRoot, validateProjectPath, isConfigLeafNode, CONFIG_LEAF_LANGUAGES } from '../utils';
+import { escapeRegExp, clamp, validatePathWithinRoot, validateProjectPath, isConfigLeafNode, CONFIG_LEAF_LANGUAGES } from '../utils';
 import { guardLabel, guardsForFileSync, siteKey, supportsBranchGuards, warmBranchGuardGrammars } from '../graph/branch-guards';
 import { findDynamicBoundaries, type BoundarySite } from '../graph/dynamic-boundary-report';
 import { countImplementers } from '../graph/type-hierarchy';
@@ -108,14 +108,14 @@ import {
   typeMemberQuery,
   oneSymbolDefinitions,
   oneSymbolQueryName,
-  loneNameQuery, writtenNameQuery, hookQuestion, sentenceNames,
+  loneNameQuery, writtenNameQuery, textBesideQuery, missingMember, displayName, hookQuestion, sentenceNames,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
   type OneSymbolContext,
 } from './explore-one-symbol';
 import { MEMBER_CONTAINER_KINDS, findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
-import { buildFlowOutline, flowEntry } from '../graph/flow-outline';
+import { MAX_FLOW_LINES, buildFlowOutline, flowEntry } from '../graph/flow-outline';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -444,6 +444,9 @@ function camelDefiners(cg: GraphCall, token: string): Node[] {
 
 /** Lines listed for a name that is only written. */
 const MAX_WRITTEN_LINES = 10;
+/** Of those, the style rules of a class that markup also uses. */
+const MAX_WRITTEN_RULES = 4;
+const MAX_RULE_CHARS = 300;
 
 /** The indexed files `name` is the basename or file stem of (`undo_release` → `jobs/undo_release.py`). */
 function filesNamed(files: readonly string[], name: string): string[] {
@@ -4924,7 +4927,8 @@ export class ToolHandler {
       const beside = rawQuery.replace(request ?? '', ' ').split(/\s+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
       // `what happens on POST /order` asks for the flow; a longer question wants the code.
       const entry = flowEntry(cg, request && beside.length <= 2 ? request.replace(/[?.,;]+$/, '') : beside.join(' '));
-      const outline = entry && await buildFlowOutline(cg, entry);
+      // A line is about a hundred characters.
+      const outline = entry && await buildFlowOutline(cg, entry, Math.min(MAX_FLOW_LINES, Math.floor(budget.maxOutputChars / 110)));
       if (outline && /^- (?!nothing in the index)|^Fired by/m.test(outline)) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('flow outline');
         return { ...this.textResult(outline), [EXPLORE_EMISSION_KEY]: {
@@ -5004,8 +5008,15 @@ export class ToolHandler {
     if (pinnedFiles.length === 0 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
       const oneSymbol = this.exploreOneSymbol(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       if (oneSymbol) return oneSymbol;
+      const searchable = indexedNodeCount !== 0 && namedCopybooks.length === 0;
+      // Text to find with a name beside it (`'card:saved' notifyShop`): the
+      // lines that write it, then the answer for the rest.
+      const beside = searchable ? await this.textBesideAnswer(cg, projectRoot, args, namedSizing, driftCache) : null;
+      if (beside) return beside;
       // A name that is only written, in a string or a comment: those lines.
-      const written = indexedNodeCount === 0 || namedCopybooks.length > 0 ? null : this.writtenNameAnswer(cg, projectRoot, matchQuery);
+      const written = searchable
+        ? this.writtenNameAnswer(cg, projectRoot, writtenNameQuery(rawQuery) ?? writtenNameQuery(matchQuery)) ?? this.missingMemberAnswer(cg, matchQuery)
+        : null;
       if (written) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no symbol has the name, lines write it');
         return { ...this.textResult(written), [EXPLORE_EMISSION_KEY]: {
@@ -8828,8 +8839,7 @@ export class ToolHandler {
    * (`CASE-02-pending`): each line, with the symbol it is in. Split into words,
    * such a name filled the budget with unrelated files.
    */
-  private writtenNameAnswer(cg: GraphCall, projectRoot: string, matchQuery: string): string | null {
-    const name = writtenNameQuery(matchQuery);
+  private writtenNameAnswer(cg: GraphCall, projectRoot: string, name: string | null): string | null {
     if (!name) return null;
     try {
       if (this.findAllSymbols(cg, name).nodes.length > 0 || camelDefiners(cg, name).length > 0
@@ -8837,10 +8847,7 @@ export class ToolHandler {
       const { hits, searched } = this.textMentions(cg, projectRoot, name);
       if (hits.length === 0) return null;
       const files = new Map<string, { nodes: Node[]; lines: string[] }>();
-      // The rule of a class first, then who writes the class.
-      const rules = hits.filter((h) => h.language === 'css').slice(0, 4);
-      const ordered = [...rules, ...hits.filter((h) => !rules.includes(h))];
-      const listed = ordered.slice(0, MAX_WRITTEN_LINES).map(({ filePath, line, comment, language }) => {
+      const fileOf = (filePath: string) => {
         let file = files.get(filePath);
         if (!file) {
           const nodes = cg.getNodesInFile(filePath);
@@ -8849,31 +8856,116 @@ export class ToolHandler {
           file = { nodes, lines: abs ? readFileSync(abs, 'utf-8').split(/\r?\n/) : [] };
           files.set(filePath, file);
         }
+        return file;
+      };
+
+      // Rules and uses apart, so neither pushes the other off the list; among
+      // the rules, the class's own (`.card {`) before those it is a part of.
+      type Hit = TextMentions['hits'][number];
+      const own = new RegExp(`(?:^|,)\\s*[.#]?${escapeRegExp(name)}\\s*(?:[{,]|$)`);
+      const rules: Array<Hit & { text: string; order: number }> = [];
+      let ruleEnd = { filePath: '', line: 0 };
+      for (const hit of hits.filter((h) => h.language === 'css')) {
+        // A selector on several lines, or named twice in one rule, is one rule.
+        if (hit.filePath === ruleEnd.filePath && hit.line <= ruleEnd.line) continue;
+        const { lines } = fileOf(hit.filePath);
+        const first = (lines[hit.line - 1] ?? '').trim();
+        const closes = hit.comment || first.includes('}') || !/[{,]$/.test(first)
+          ? 0 : lines.slice(hit.line, hit.line + 60).findIndex((l) => l.includes('}')) + 1;
+        ruleEnd = { filePath: hit.filePath, line: hit.line + closes };
+        const text = [first, ...lines.slice(hit.line, ruleEnd.line)].map((l) => l.trim()).filter(Boolean).join(' ');
+        rules.push({ ...hit, order: hit.comment ? 2 : own.test(first) ? 0 : 1,
+          text: text.length > MAX_RULE_CHARS ? `${text.slice(0, MAX_RULE_CHARS)}… (the rule ends on line ${ruleEnd.line})` : text });
+      }
+      rules.sort((a, b) => a.order - b.order);
+      const uses = hits.filter((h) => h.language !== 'css');
+      const ruleRoom = uses.length === 0 ? MAX_WRITTEN_LINES : Math.max(MAX_WRITTEN_RULES, MAX_WRITTEN_LINES - uses.length);
+      const shownRules = rules.slice(0, ruleRoom);
+      const shownUses = uses.slice(0, MAX_WRITTEN_LINES - shownRules.length);
+      const listed = [...shownRules, ...shownUses].map((hit) => {
+        const { filePath, line, comment } = hit;
+        const file = fileOf(filePath);
         let holder: Node | null = null;
         for (const node of file.nodes) {
           if (node.kind === 'file' || node.kind === 'import' || node.startLine > line || node.endLine < line) continue;
           if (!holder || node.endLine - node.startLine < holder.endLine - holder.startLine) holder = node;
         }
-        let text = (file.lines[line - 1] ?? '').trim().slice(0, 160);
-        if (language === 'css' && text.includes('{') && !text.includes('}')) {
-          const rest = file.lines.slice(line, line + 15);
-          const end = rest.findIndex((l) => l.includes('}'));
-          text = [text, ...rest.slice(0, end < 0 ? rest.length : end + 1)].map((l) => l.trim()).join(' ').slice(0, 300);
-        }
+        const text = 'text' in hit ? (hit as { text: string }).text : (file.lines[line - 1] ?? '').trim().slice(0, 160);
         return `- \`${filePath}:${line}\``
           + (holder && !isConfigLeafNode(holder) ? ` in \`${holder.name}\` (${holder.kind})` : '')
           + (comment ? ' (comment)' : '')
           + (text ? `: \`${text.replace(/`/g, "'")}\`` : '');
       });
-      const rest = hits.length - listed.length;
+      const left = [
+        rules.length > shownRules.length ? `${rules.length - shownRules.length} more style rules` : '',
+        uses.length > shownUses.length ? `${uses.length - shownUses.length} more uses, in ${[...new Set(uses.slice(shownUses.length).map((h) => `\`${h.filePath}\``))].slice(0, 6).join(', ')}` : '',
+        searched ? '' : 'not every file was searched',
+      ].filter(Boolean);
       return [
         `\`${name}\` is not the name of any symbol. It is written here:`,
         '',
         ...listed,
         '',
-        rest > 0 || !searched
-          ? `> Not every line is listed (${rest} more found${searched ? '' : ', and not every file was searched'}): search for the name for the rest.`
+        left.length > 0
+          ? `> Not every line is listed (${left.join('; ')}): search for the name for the rest.`
           : '> These are all the lines of the indexed files that write it.',
+      ].join('\n');
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /**
+   * A quoted text or an `area:action` key with other words beside it: the lines
+   * that write the text, then the answer for the names among the words, or the
+   * files named after them. Null when a text is written nowhere, or the rest
+   * describes something, which the general path answers.
+   */
+  private async textBesideAnswer(
+    cg: GraphCall, projectRoot: string, args: Record<string, unknown>, namedSizing: boolean, driftCache: Map<string, boolean>,
+  ): Promise<ToolResult | null> {
+    try {
+      const query = textBesideQuery(String(args.query));
+      if (!query) return null;
+      const written = query.texts.slice(0, 3).map((text) => this.writtenNameAnswer(cg, projectRoot, text));
+      if (written.some((text) => text === null)) return null;
+      const head = written.join('\n\n');
+      const words = query.rest.split(' ');
+      const named = words.filter((word) => oneSymbolDefinitions(cg, word) && (codeShapedQueryTokens(word).length > 0 || !QUESTION_WORDS.has(word)));
+      if (named.length > 0) {
+        const rest = await this.handleExplore({ ...args, query: named.join(' ') }, namedSizing, driftCache);
+        const first = rest.content[0];
+        if (rest.isError || first?.type !== 'text') return null;
+        return { ...rest, content: [{ ...first, text: `${head}\n\n${first.text}` }, ...rest.content.slice(1)] };
+      }
+      const plain = words.map((word) => word.toLowerCase()).filter((word) => word.length > 2);
+      const files = cg.getFiles().map(({ path: filePath }) => {
+        const parts = filePath.toLowerCase().split('/').pop()!.split(/[^\p{L}\p{N}]+/u);
+        return { filePath, score: plain.filter((word) => parts.includes(word)).length };
+      }).filter(({ score }) => score >= Math.min(2, plain.length) && score > 0).sort((a, b) => b.score - a.score).slice(0, 6);
+      const text = files.length > 0 ? `${head}\n\nFiles named after the other words: ${files.map((f) => `\`${f.filePath}\``).join(', ')}` : head;
+      return { ...this.textResult(text), [EXPLORE_EMISSION_KEY]: {
+        projectRoot, query: String(args.query), files: [], sourceBytes: 0, responseBytes: text.length,
+      } };
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /** `ShopRegistry remove`, when the class has no such member: said, with the members it has. */
+  private missingMemberAnswer(cg: GraphCall, matchQuery: string): string | null {
+    try {
+      const asked = missingMember(cg, matchQuery);
+      if (!asked) return null;
+      const { type, member, elsewhere } = asked;
+      const members = cg.getChildren(type.id).filter((n) => n.kind !== 'import' && n.kind !== 'parameter');
+      const shown = members.slice(0, 40).map((n) => `\`${n.name}\` (:${n.startLine})`);
+      return [
+        `\`${type.name}\` (${type.kind}, \`${type.filePath}:${type.startLine}\`) has no member \`${member}\` of its own in the index.`,
+        '',
+        members.length > 0 ? `Its members: ${shown.join(', ')}${members.length > shown.length ? `, +${members.length - shown.length} more` : ''}.` : 'The index lists no members for it.',
+        '',
+        `\`${member}\` is defined on: ${elsewhere.slice(0, 8).map((n) => `\`${displayName(n)}\` (\`${n.filePath}:${n.startLine}\`)`).join(', ')}${elsewhere.length > 8 ? `, +${elsewhere.length - 8} more` : ''}.`,
       ].join('\n');
     } catch {
       return null; // never fail an explore call: the general path answers instead

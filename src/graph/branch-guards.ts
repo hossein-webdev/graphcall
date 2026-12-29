@@ -649,6 +649,42 @@ export async function callSiteInSource(
   }
 }
 
+/** Where the call at a site starts and ends in the source, and the function it is written in. */
+export interface CallSpan {
+  start: number;
+  end: number;
+  /** Start of the innermost function around the call: two calls with one scope run in one pass. */
+  scope: number;
+  /** The call as written, arguments included. */
+  text: string;
+}
+
+/** The {@link CallSpan} of every site whose `callee` is called there (without one, of the call around it), keyed by {@link siteKey}. PHP included. */
+export async function callSpansForFile(
+  absPath: string,
+  language: Language,
+  sites: readonly CallSite[]
+): Promise<Map<string, CallSpan>> {
+  const out = new Map<string, CallSpan>();
+  if (!supportsBranchGuards(language) || sites.length === 0) return out;
+  const cached = await treeFor(absPath, language);
+  if (!cached) return out;
+  for (const site of sites) {
+    let node = typeof site.column === 'number' ? innermostAt(cached.tree.rootNode, site.line - 1, site.column) : null;
+    for (let up = 0; node && up < 14; up++, node = node.parent) {
+      if (!/call$|call_expression|invocation|new_expression|object_creation/.test(node.type)) continue;
+      if (!site.callee) break;
+      const callee = node.childForFieldName('name') ?? node.childForFieldName('function') ?? node.childForFieldName('constructor') ?? node.namedChild(0);
+      if (/([\w$]+)\W*$/.exec(callee?.text ?? '')?.[1] === site.callee) break;
+    }
+    if (!node || node.childCount === 0 || !/call|invocation|new_expression|object_creation/.test(node.type)) continue;
+    let scope: SyntaxNode | null = node.parent;
+    while (scope && (/call/.test(scope.type) || !/function|lambda|closure|method_de/.test(scope.type))) scope = scope.parent;
+    out.set(siteKey(site), { start: node.startIndex, end: node.endIndex, scope: scope?.startIndex ?? 0, text: cached.source.slice(node.startIndex, node.endIndex) });
+  }
+  return out;
+}
+
 /** The node holding a call's arguments: the `arguments` field, a container child, or Swift's `call_suffix` contents. */
 function argumentsOf(call: SyntaxNode): SyntaxNode | null {
   const field = call.childForFieldName('arguments');

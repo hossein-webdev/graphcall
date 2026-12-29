@@ -17,7 +17,7 @@
  * Read-only and query-time: nothing here writes the index.
  */
 import { readFileSync } from 'fs';
-import { validatePathWithinRoot } from '../utils';
+import { escapeRegExp, validatePathWithinRoot } from '../utils';
 import type GraphCall from '../index';
 import type { Edge, EdgeKind, Node, NodeKind, UnresolvedReference } from '../types';
 import { goPackageReaderFor } from './go-package';
@@ -77,6 +77,8 @@ export interface SymbolReferences {
   unlinked: UnresolvedReference[];
   /** How many such references the index holds in all. */
   unlinkedTotal: number;
+  /** For a member: calls of its name on a value of another or unknown type, counted and not listed. */
+  otherSameName: number;
 }
 
 export interface ReferenceReadOptions {
@@ -672,19 +674,45 @@ export function collectReferenceSites(cg: GraphCall, def: Node, opts: ReferenceR
 
   let unlinked: UnresolvedReference[] = [];
   let unlinkedTotal = 0;
+  let otherSameName = 0;
   if (opts.unlinkedLimit > 0) {
     try {
       // One that is already a site (linked one way, parked another, or written
       // as this definition's) is not unlinked.
       // A same-named call in another language reaches no definition of this one.
-      const found = cg.getUnlinkedReferencesNamed(def.name, Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length),
+      const found = cg.getUnlinkedReferencesNamed(def.name,
+        container ? MAX_UNLINKED_READ : Math.min(MAX_UNLINKED_READ, opts.unlinkedLimit + sites.length),
         languageFamily(def.language));
       const isSite = (r: UnresolvedReference) => byLine.has(keyOf(r.filePath ?? '', r.line));
-      unlinked = found.refs.filter((r) => !isSite(r)).slice(0, opts.unlinkedLimit);
+      unlinked = found.refs.filter((r) => !isSite(r));
       unlinkedTotal = Math.max(unlinked.length, found.total - found.refs.filter(isSite).length);
+      // A few are quicker read than wondered about.
+      if (container && unlinkedTotal > FEW_SAME_NAME) {
+        const likely = unlinked.filter((r) => receiverIsLike(container, r.referenceName, def.name));
+        otherSameName = unlinkedTotal - likely.length;
+        unlinked = likely;
+        unlinkedTotal = likely.length;
+      }
+      unlinked = unlinked.slice(0, opts.unlinkedLimit);
     } catch { /* never fail an answer over the unlinked list */ }
   }
-  return { sites, unlinked, unlinkedTotal };
+  return { sites, unlinked, unlinkedTotal, otherSameName };
+}
+
+/** Up to this many calls of a member's name on a value of unknown type are listed, more are counted. */
+const FEW_SAME_NAME = 3;
+
+/**
+ * Whether `code` calls `member` on something named like `container`:
+ * `registry.add(…)` for `ShopRegistry.add`, and not `ids.add(…)`, which is as
+ * good as never this class's.
+ */
+export function receiverIsLike(container: Node, code: string, member: string): boolean {
+  const type = container.name.toLowerCase();
+  return [...code.matchAll(new RegExp(`([\\w$]+)(?:\\(\\))?\\s*(?:\\??\\.|\\??->|::)\\s*${escapeRegExp(member)}(?![\\w$])`, 'g'))].some((m) => {
+    const receiver = m[1]!.replace(/^[$_]+/, '').toLowerCase();
+    return receiver.length > 2 && (type.includes(receiver) || receiver.includes(type));
+  });
 }
 
 /** A project file's lines as they are on disk, read once; null when unreadable or outside the root. */

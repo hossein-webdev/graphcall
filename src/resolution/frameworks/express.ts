@@ -9,7 +9,7 @@ import { FrameworkResolver, UnresolvedRef, ResolvedRef, ResolutionContext } from
 import { REGEX_START_BEFORE, stripCommentsForRegex } from '../strip-comments';
 import { resolveImportPath } from '../import-resolver';
 import { dependsOn } from './package-deps';
-import { lineAt } from '../synth-utils';
+import { lineAt, placeAt } from '../synth-utils';
 import { escapeRegExp } from '../../utils';
 
 /** The languages a route file is read in here and by the Elysia resolver, which shares these readers. */
@@ -61,21 +61,24 @@ const RESERVED_CALLS = new Set([
   'Date', 'Math', 'JSON', 'Promise', 'require', 'fail', 'redirect',
 ]);
 
+/** Names of the noise that a project's own helper has too: `logger.error(…)`, `fail(500)`. */
+const OWN_HELPERS = new Set(['log', 'error', 'warn', 'info', 'fail']);
+
 // Keywords a `name(` scan over a handler body would otherwise read as calls.
 const JS_KEYWORDS = new Set([
   'if', 'for', 'while', 'switch', 'function', 'async', 'return', 'typeof', 'await', 'new', 'do', 'else', 'with', 'yield', 'void', 'delete', 'in', 'super', 'import',
 ]);
 
 /**
- * The calls an inline handler's body makes, each once, framework noise aside.
+ * The calls an inline handler's body makes and where each starts in it,
+ * framework noise aside.
  * A member call keeps its receiver (`userService.find`, `c.text`) so it
  * resolves as one: bare, hono's `c.text('…')` matched its client's
  * `ClientResponse.text` 423 times. A member of an expression (`a.b().c(`)
  * names nothing this can follow.
  */
-export function handlerCallNames(body: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
+export function handlerCalls(body: string): Array<{ name: string; at: number }> {
+  const out: Array<{ name: string; at: number }> = [];
   const callRe = /((?:[A-Za-z_$][\w$]*\s*\??\.\s*)*)([A-Za-z_$][\w$]*)\s*\(/g;
   let cm: RegExpExecArray | null;
   while ((cm = callRe.exec(body)) !== null) {
@@ -87,9 +90,8 @@ export function handlerCallNames(body: string): string[] {
     if (!receiver && JS_KEYWORDS.has(method)) continue;
     if (!receiver && /\bfunction\s*\*?\s*$/.test(body.slice(Math.max(0, cm.index - 12), cm.index))) continue;
     const name = receiver ? `${receiver}.${method}` : method;
-    if (seen.has(name) || RESERVED_CALLS.has(method)) continue;
-    seen.add(name);
-    out.push(name);
+    if (RESERVED_CALLS.has(method) && !(OWN_HELPERS.has(method) && receiver !== 'console')) continue;
+    out.push({ name, at: cm.index });
   }
   return out;
 }
@@ -113,8 +115,7 @@ function replyRefs(safe: string, bodyStart: number, bodyEnd: number, fromNodeId:
       fromNodeId,
       referenceName: `${m[1]}.${m[2]}`,
       referenceKind: 'calls',
-      line: lineAt(safe, at),
-      column: at - (safe.lastIndexOf('\n', at - 1) + 1),
+      ...placeAt(safe, at),
       filePath,
       language,
     });
@@ -847,8 +848,8 @@ export function handlerRefs(
   // Positions came from the blanked structure; the calls are read from `safe`
   // at the same offsets, so a call inside a template interpolation counts.
   const source = safe.slice(bodyStart, bodyStart + body.length);
-  const refs: UnresolvedRef[] = handlerCallNames(source).map((name) => (
-    { fromNodeId, referenceName: name, referenceKind: 'calls', line, column: 0, filePath, language }
+  const refs: UnresolvedRef[] = handlerCalls(source).map(({ name, at }) => (
+    { fromNodeId, referenceName: name, referenceKind: 'calls', ...placeAt(safe, bodyStart + at), filePath, language }
   ));
   refs.push(...replyRefs(safe, bodyStart, bodyStart + body.length, fromNodeId, filePath, language));
   return refs;

@@ -38,10 +38,10 @@ import type { Node } from '../../types';
 import type { FrameworkResolver, ResolutionContext, UnresolvedRef } from '../types';
 import { blankStringContents, stripCommentsForRegex } from '../strip-comments';
 import { resolveImportPath } from '../import-resolver';
-import { makeLineAt } from '../synth-utils';
+import { makeLineAt, placeAt } from '../synth-utils';
 import { isTestPath } from '../../search/query-utils';
 import { dependsOn } from './package-deps';
-import { closesOnLine, handlerCallNames, handlerRefs, joinPaths, scanCall, topLevelArgs, type ScriptLanguage } from './express';
+import { closesOnLine, handlerCalls, handlerRefs, joinPaths, scanCall, topLevelArgs, type ScriptLanguage } from './express';
 
 const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
@@ -610,7 +610,7 @@ function routeRefs(safe: string, code: string, site: RouteSite, fromNodeId: stri
       const braceAt = params ? safe.indexOf('{', params.close) : -1;
       const block = braceAt >= 0 && /^\s*(?::[^{]*)?$/.test(safe.slice(params!.close + 1, braceAt)) ? scanCall(safe, braceAt) : null;
       if (!block) continue;
-      const calls = handlerCallNames(code.slice(braceAt + 1, block.close)).map((name) => refOf(name, 'calls'));
+      const calls = handlerCalls(code.slice(braceAt + 1, block.close)).map((c) => ({ ...refOf(c.name, 'calls'), ...placeAt(code, braceAt + 1 + c.at) }));
       out.push(...unbound(calls, parameterNames(params!.structure)));
       SOCKET_CALLBACK.lastIndex = block.close - (handler.start + lead);
     } else {

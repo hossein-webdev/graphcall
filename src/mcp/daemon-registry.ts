@@ -280,6 +280,9 @@ const DAEMON_TERM_WAIT_MS = 3_000;
  */
 const DAEMON_SHUTDOWN_GRACE_MS = WORKER_START_SETTLE_MS + 2_000;
 
+/** How long a rebuild waits for a daemon that holds the lock to answer, before saying it is stuck. */
+const DAEMON_ANSWER_WAIT_MS = 10_000;
+
 async function waitForDeath(pid: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -310,7 +313,7 @@ export interface StopResult {
  */
 export async function stopDaemonAt(
   root: string,
-  options: { preserveUnverified?: boolean; shutdownGraceMs?: number } = {},
+  options: { preserveUnverified?: boolean; shutdownGraceMs?: number; answerWaitMs?: number } = {},
 ): Promise<StopResult> {
   let pid: number | null = null;
   let identity: DaemonLockInfo | null = null;
@@ -345,10 +348,18 @@ export async function stopDaemonAt(
   if (!identity || !canProbeDaemonIdentity(identity)) {
     return await clearForeignHolder(root, pid, lockContents) ?? { root, pid, outcome: 'unverified' };
   }
-  if (!await probeDaemonIdentity(identity)) {
-    if (options.preserveUnverified) {
-      return await clearForeignHolder(root, pid, lockContents) ?? { root, pid, outcome: 'unverified' };
+  let answers = await probeDaemonIdentity(identity);
+  if (!answers && options.preserveUnverified) {
+    const cleared = await clearForeignHolder(root, pid, lockContents);
+    if (cleared) return cleared;
+    // A daemon that has just started is busy reading the project and answers late.
+    for (const until = Date.now() + (options.answerWaitMs ?? DAEMON_ANSWER_WAIT_MS); !answers && Date.now() < until && isProcessAlive(pid);) {
+      await sleep(250);
+      answers = await probeDaemonIdentity(identity);
     }
+    if (!answers && isProcessAlive(pid)) return { root, pid, outcome: 'unverified' };
+  }
+  if (!answers) {
     const removed = cleanupDaemonArtifacts(root, lockContents);
     return { root, pid, outcome: removed ? 'not-running' : 'unverified' };
   }

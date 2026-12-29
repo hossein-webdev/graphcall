@@ -58,6 +58,7 @@ import { resolveAliasBinding } from './alias-binding';
 import { readCargoWorkspaceCrateMap } from './frameworks/cargo-workspace';
 import { detectFrameworks, getAllFrameworkResolvers, getResolvingFrameworks } from './frameworks';
 import { DATA_NODE_PREFIX } from './frameworks/wordpress';
+import { isWordPressCoreCall } from './wordpress-core';
 import { clearDeclaredDependencies } from './frameworks/package-deps';
 import { synthesizeCallbackEdges } from './callback-synthesizer';
 import { loadWebRoot, isProjectConfigFile, PROJECT_CONFIG_FILENAME, LEGACY_CONFIG_FILENAME } from '../project-config';
@@ -1953,6 +1954,11 @@ export class ReferenceResolver {
     ), ref, this.context), ref, this.context);
     // A WordPress option or meta key is data: code naming the same word does not mean it.
     if (resolved?.targetNodeId.startsWith(DATA_NODE_PREFIX)) return null;
+    // `is_admin()` in a WordPress plugin is core's, never a test tool's stand-in.
+    if (resolved && ref.language === 'php' && ref.referenceKind === 'calls' && this.frameworks.some((f) => f.name === 'wordpress')) {
+      const target = this.nodeById(resolved.targetNodeId);
+      if (target?.kind === 'function' && target.filePath !== ref.filePath && isWordPressCoreCall(target.name, target.filePath)) return null;
+    }
     // A Dart class whose field holds its own type (`class Node { Node? next; }`)
     // names itself: a self-edge that says nothing (#2327).
     if (resolved && ref.language === 'dart' && ref.referenceKind === 'references' &&

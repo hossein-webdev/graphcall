@@ -18,6 +18,16 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- The flow outline for a route or a hook now lists every main step before opening any of them, so the step that saves the data is never cut off. Steps are in the order they run, and handlers written inside the route are included. Run `graphcall index` to pick this up.
+- The flow outline now shows database reads and writes, through `$wpdb` or Prisma, and who may call a WordPress REST route, from its `permission_callback`.
+- Database tables a WordPress plugin uses through `$wpdb` or creates with `dbDelta` are now searchable by name, with what reads and writes each. Run `graphcall index` to pick this up.
+- WordPress hooks, options, REST routes and schedules named with a constant of the same file, such as `'wp_ajax_' . self::ACTION`, are now followed. Run `graphcall index` to pick this up.
+- `graphcall_explore` now answers a written text and a name asked together, a key such as `card:saved` without quotes, and an exact name followed by a few plain words with a short answer about those, instead of pages of loosely related code.
+- `graphcall_explore` accepts a route the way your framework writes it: `/shops/[id]`, `/shops/{id}` or `/shops/<id>`.
+- `graphcall_explore` says when a class has no such method and lists the ones it has, and for a class and method it only counts the unrelated calls that share the method's name.
+- `graphcall impact` and `graphcall affected` now list the nearest results first and say how far away each one is, and `graphcall query` finds a sentence where it is written.
+- `graphcall index` now waits for a server that has just started instead of telling you to stop it.
+- A plugin's call of a WordPress function such as `is_admin()` no longer links to a stand-in of that name in a test tool. Run `graphcall index` to pick this up.
 - JavaScript inside HTML pages is now indexed: `<script>` blocks and event attributes such as `onclick`, at their own line numbers. Re-index to pick it up.
 - Prisma models and SQL tables, views and routines are now symbols, and a call such as `prisma.user.create()` links to its model. Re-index to pick it up.
 - Stylesheets (CSS, SCSS, Sass, Less) are now covered by the text search, so asking for a class name finds its rules as well as where it is used. Minified CSS is skipped.

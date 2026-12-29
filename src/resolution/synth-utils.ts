@@ -18,8 +18,12 @@ export const FN_KINDS: ReadonlySet<string> = new Set(['method', 'function', 'com
  * never produce a match — then answers each call with a binary search.
  */
 export function makeLineAt(src: string, baseLine: number): (idx: number) => number {
+  return lineIndex(src, baseLine).at;
+}
+
+function lineIndex(src: string, baseLine: number): { at: (idx: number) => number; startOf: (line: number) => number } {
   let nl: number[] | null = null;
-  return (idx: number) => {
+  const at = (idx: number): number => {
     if (!nl) {
       nl = [];
       for (let i = src.indexOf('\n'); i !== -1; i = src.indexOf('\n', i + 1)) nl.push(i);
@@ -34,10 +38,13 @@ export function makeLineAt(src: string, baseLine: number): (idx: number) => numb
     }
     return baseLine + lo;
   };
+  // Asked only about a line `at` gave, so `nl` is read.
+  return { at, startOf: (line) => (line > baseLine ? nl![line - baseLine - 1]! + 1 : 0) };
 }
 
 /** The last few long texts lineAt was asked about, each with its resolver; the most recent last. */
-const LINE_AT_TEXTS: Array<{ text: string; at: (idx: number) => number }> = [];
+const LINE_AT_TEXTS: LineAtEntry[] = [];
+interface LineAtEntry { text: string; at: (idx: number) => number; startOf: (line: number) => number }
 /** How many it keeps: a scan reads one text, or one and what it was stripped from. */
 const LINE_AT_KEEP = 4;
 /** Below this length counting a text's lines outright is as quick as looking them up. */
@@ -57,7 +64,7 @@ export function lineAt(text: string, idx: number): number {
   if (text.length < LINE_AT_SHORT || !(idx >= 0)) return text.slice(0, idx).split('\n').length;
   let known = LINE_AT_TEXTS.length - 1;
   while (known >= 0 && LINE_AT_TEXTS[known]!.text !== text) known--;
-  let entry: { text: string; at: (idx: number) => number };
+  let entry: LineAtEntry;
   if (known >= 0) {
     entry = LINE_AT_TEXTS[known]!;
     if (known !== LINE_AT_TEXTS.length - 1) {
@@ -65,11 +72,18 @@ export function lineAt(text: string, idx: number): number {
       LINE_AT_TEXTS.push(entry);
     }
   } else {
-    entry = { text, at: makeLineAt(text, 1) };
+    entry = { text, ...lineIndex(text, 1) };
     if (LINE_AT_TEXTS.length >= LINE_AT_KEEP) LINE_AT_TEXTS.shift();
     LINE_AT_TEXTS.push(entry);
   }
   return entry.at(idx);
+}
+
+/** The line and the column of a position, the column counted from the start of its line. Never a scan back to that start: a minified file is one line. */
+export function placeAt(text: string, idx: number): { line: number; column: number } {
+  if (text.length < LINE_AT_SHORT) return { line: lineAt(text, idx), column: idx - (idx > 0 ? text.lastIndexOf('\n', idx - 1) + 1 : 0) };
+  const line = lineAt(text, idx);
+  return { line, column: idx - LINE_AT_TEXTS[LINE_AT_TEXTS.length - 1]!.startOf(line) };
 }
 
 /** The last few long texts linesOf split, each with its lines; the most recent last. */

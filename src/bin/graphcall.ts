@@ -1915,6 +1915,21 @@ program
     }
   });
 
+/** Where the indexed files write `text`, as `file:line`; files of config keys left out (#383). */
+async function linesWriting(cg: Awaited<ReturnType<typeof openIndexToRead>>, projectPath: string, text: string): Promise<string[]> {
+  const { findTextMentions } = await import('../graph/symbol-references');
+  const { isConfigLeafNode, validatePathWithinRoot } = await import('../utils');
+  const { hits } = findTextMentions(cg.getFiles(), (filePath) => {
+    try {
+      const abs = validatePathWithinRoot(projectPath, filePath);
+      return abs ? fs.readFileSync(abs, 'utf-8') : null;
+    } catch {
+      return null;
+    }
+  }, text);
+  return hits.filter((h) => !cg.getNodesInFile(h.filePath).some(isConfigLeafNode)).map((h) => `${h.filePath}:${h.line}`);
+}
+
 /**
  * graphcall query <search>
  */
@@ -1964,7 +1979,13 @@ program
         console.log(JSON.stringify(results, null, 2));
         if (truncated) console.error(truncationMessage);
       } else {
-        if (results.length === 0) {
+        // A sentence is a text someone wrote, not a symbol's name.
+        const written = /\S\s+\S/.test(search.trim()) ? await linesWriting(cg, projectPath, search.trim()) : [];
+        if (written.length > 0) {
+          console.log(chalk.bold(`\nWritten in ${written.length} ${written.length === 1 ? 'place' : 'places'}:\n`));
+          for (const line of written.slice(0, limit)) console.log(chalk.dim('  ') + line);
+          if (written.length > limit) console.log(chalk.dim(truncationMessage));
+        } else if (results.length === 0) {
           info(`No results found for "${search}"`);
         } else {
           console.log(chalk.bold(`\nSearch Results for "${search}":\n`));
@@ -3280,7 +3301,7 @@ program
           if (ambiguous) {
             console.log(chalk.bold(`\nImpact of changing "${symbol}" — ${groups.length} distinct definitions (each with its own blast radius; narrow with --file):`));
           }
-          for (const { group, nodes } of collected) {
+          for (const { group, nodes, edges } of collected) {
             if (ambiguous) {
               console.log(chalk.bold(`\n${describeSymbolNode(group[0]!)} — ${nodes.size} affected symbols:\n`));
             } else {
@@ -3293,11 +3314,18 @@ program
               list.push(node);
               byFile.set(node.filePath, list);
             }
-            for (const [file, affected] of byFile) {
+            // Nearest first, each with the link that brought it in: what calls the
+            // symbol is read before a file that only imports one of those.
+            const near = impactDistances(group, [...edges.values()]);
+            const steps = (node: Node): number => near.get(node.id)?.steps ?? Infinity;
+            const nearest = (list: Node[]): number => Math.min(...list.map(steps));
+            for (const [file, affected] of [...byFile].sort((a, b) => nearest(a[1]) - nearest(b[1]) || a[0].localeCompare(b[0]))) {
               console.log(chalk.cyan(file));
-              for (const node of affected) {
+              for (const node of affected.sort((a, b) => steps(a) - steps(b))) {
                 const loc = node.startLine ? `:${node.startLine}` : '';
-                console.log(`  ${chalk.dim(node.kind.padEnd(12))}${node.name}${chalk.dim(loc)}`);
+                const link = near.get(node.id);
+                const why = link?.steps ? `  ${link.steps === 1 ? 'direct' : `${link.steps} steps`}, ${link.kind}` : '';
+                console.log(`  ${chalk.dim(node.kind.padEnd(12))}${node.name}${chalk.dim(loc + why)}`);
               }
               console.log();
             }
@@ -3313,6 +3341,25 @@ program
       process.exit(1);
     }
   });
+
+/** How many links each symbol is from the changed ones, and the kind of the last one. */
+function impactDistances(changed: readonly Node[], edges: readonly Edge[]): Map<string, { steps: number; kind: string }> {
+  const near = new Map(changed.map((node) => [node.id, { steps: 0, kind: '' }]));
+  const into = new Map<string, Edge[]>();
+  for (const edge of edges) {
+    // A member of a changed class changes with it.
+    if (edge.kind === 'contains') { if (near.has(edge.source)) near.set(edge.target, { steps: 0, kind: '' }); continue; }
+    const list = into.get(edge.target);
+    if (list) list.push(edge);
+    else into.set(edge.target, [edge]);
+  }
+  for (const id of near.keys()) {
+    for (const edge of into.get(id) ?? []) {
+      if (!near.has(edge.source)) near.set(edge.source, { steps: near.get(id)!.steps + 1, kind: edge.kind });
+    }
+  }
+  return near;
+}
 
 // The matcher for `affected --filter <glob>`, tested against the
 // project-relative, forward-slash paths the index stores (#1273).
@@ -3532,13 +3579,17 @@ program
       }
 
       // BFS to find all transitive dependents of changed files, filtered to test files
-      const affectedTests = new Set<string>();
+      /** Each test, with how many files away the change is. */
+      const affectedTests = new Map<string, number>();
+      const reach = (test: string, steps: number): void => {
+        affectedTests.set(test, Math.min(steps, affectedTests.get(test) ?? Infinity));
+      };
       const allDependents = new Set<string>();
 
       for (const file of changedFiles) {
         // If the changed file is itself a test file, include it
         if (isTestFile(file)) {
-          affectedTests.add(file);
+          reach(file, 0);
           continue;
         }
 
@@ -3560,7 +3611,7 @@ program
             allDependents.add(dep);
 
             if (isTestFile(dep)) {
-              affectedTests.add(dep);
+              reach(dep, current.depth + 1);
             } else {
               queue.push({ file: dep, depth: current.depth + 1 });
             }
@@ -3568,7 +3619,7 @@ program
         }
       }
 
-      const sortedTests = Array.from(affectedTests).sort();
+      const sortedTests = Array.from(affectedTests.keys()).sort();
 
       // Output
       if (options.json) {
@@ -3584,7 +3635,13 @@ program
           info('No test files affected by the changed files.');
         } else {
           console.log(chalk.bold(`\nAffected test files (${sortedTests.length}):\n`));
-          for (const t of sortedTests) {
+          // Nearest first: the ones to run when not all of them will be.
+          const byDistance = [...sortedTests].sort((a, b) => affectedTests.get(a)! - affectedTests.get(b)!);
+          let shown = -1;
+          for (const t of byDistance) {
+            const steps = affectedTests.get(t)!;
+            if (steps !== shown) console.log(chalk.dim(steps === 0 ? 'Changed itself:' : steps === 1 ? 'Uses a changed file:' : `${steps} files away:`));
+            shown = steps;
             console.log('  ' + chalk.cyan(t));
           }
           console.log();

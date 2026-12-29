@@ -1,18 +1,27 @@
 /**
  * The story that starts at a route or a WordPress hook, as a short outline:
- * what handles it, what that calls, the hooks it fires and their listeners,
- * the keys it reads and writes, and where the graph stops. No source.
+ * who may call it, what handles it, what that calls, the hooks it fires and
+ * their listeners, the keys and tables it reads and writes, and where the graph
+ * stops. No source.
+ *
+ * The steps of the handler, or the listeners of the hook, are all listed; what
+ * happens inside them is listed level by level while there is room.
  */
+import * as fs from 'fs';
 import * as path from 'path';
 import type { GraphCall } from '../index';
 import type { Edge, Node } from '../types';
-import { guardLabel, guardsForFile, siteKey } from './branch-guards';
+import { callSpansForFile, guardLabel, guardsForFile, siteKey, type CallSite, type CallSpan } from './branch-guards';
+import { classifyEffect } from '../ui-server/api/effects';
 import { findDynamicBoundaries } from './dynamic-boundary-report';
 
 const MAX_DEPTH = 6;
-const MAX_LINES = 40;
-const MAX_CHILDREN = 8;
+export const MAX_FLOW_LINES = 60;
+/** Steps listed inside a step below the first ones; one with more says how many. */
+const MAX_INSIDE = 12;
 const MAX_CALLERS = 5;
+/** A condition this long is not printed again on the next line. */
+const LONG_CONDITION = 24;
 const HTTP_HOPS = new Set(['http-client', 'wp-ajax', 'wp-rest']);
 
 const meta = (edge: Edge): Record<string, unknown> => (edge.metadata ?? {}) as Record<string, unknown>;
@@ -22,17 +31,25 @@ const isCallable = (node: Node): boolean => node.kind === 'function' || node.kin
 const label = (node: Node): string =>
   node.kind === 'method' ? node.qualifiedName.split('::').slice(-2).join('::') : node.kind === 'file' ? `code in ${node.name}` : node.name;
 
+/**
+ * A route's parameters written one way: `/item/(?P<id>\\d+)` (WordPress),
+ * `/item/[id]`, `/item/[...id]`, `/item/{id}` and `/item/<int:id>` are `/item/:id`.
+ */
+const plainRoute = (route: string): string =>
+  route
+    .replace(/\(\?P?<(\w+)>[^)]*\)/g, ':$1')
+    .replace(/\[\[?(?:\.\.\.)?([\w-]+)\]?\]|\{(?:\.\.\.)?([\w-]+)[^}/]*\}|<(?:\w+:)?([\w-]+)>|:([\w-]+)[*+?]?/g, (_, a, b, c, d) => `:${a ?? b ?? c ?? d}`);
+
 /** The route or hook `query` names, when it names exactly one and nothing else. */
 export function flowEntry(cg: GraphCall, query: string): Node | null {
-  // `/item/(?P<id>\\d+)`, as WordPress code writes it, is the route `/item/:id`.
-  const text = query.trim().replace(/^["'`]|["'`]$/g, '').replace(/\(\?P?<(\w+)>[^)]*\)/g, ':$1');
+  const text = plainRoute(query.trim().replace(/^["'`]|["'`]$/g, ''));
   const request = /^(?:(GET|POST|PUT|PATCH|DELETE|ANY)\s+)?(\/\S*)$/i.exec(text);
   let found: Node[] = [];
   if (request) {
     const [, method, route] = request;
     found = cg.getNodesByKind('route').filter((n) => {
       const space = n.name.indexOf(' ');
-      return n.name.slice(space + 1) === route && (!method || n.name.slice(0, space) === method.toUpperCase());
+      return plainRoute(n.name.slice(space + 1)) === route && (!method || n.name.slice(0, space) === method.toUpperCase());
     });
   } else if (/^[\w/.:\\-]+$/.test(text)) {
     const named = cg.getNodesByName(text);
@@ -46,63 +63,205 @@ interface Step {
   /** The symbol to walk into; absent for a leaf such as a key read. */
   node?: Node;
   text: string;
-  /** The call site, for its condition. */
-  site?: { file: string; line: number; column: number | null; callee: string };
+  /** The conditions it runs under, whole; '' when none or when its calls differ. */
+  when: string;
+  /** The nearest two of them, as printed. */
+  shown: string;
 }
 
-/** What happens next from `node`, in the order it is written. */
-function stepsFrom(cg: GraphCall, node: Node): Step[] {
+/** One place a step happens, before it is put in order. */
+interface Site {
+  /** What happens, so a second call of one helper is not a second step. */
+  key: string;
+  node?: Node;
+  text: string;
+  line: number;
+  column: number | null;
+  /** The name called there: a site whose call has another name is not placed. */
+  callee: string;
+  /** Reads the text from the call as written; null drops the site. */
+  read?: (call: string) => string | null;
+}
+
+/** Objects whose calls reach a database, when nothing in the index says which table. */
+const DATABASE = /^(?:await\s+)?(?:this\.)?(?:\w*[pP]risma\w*|db|knex|sequelize|pool|pgClient|entityManager|\w+(?:Repository|Repo))\b/;
+
+/** `writes table User` for `prisma.user.create({…})`; null when the call neither reads nor writes. */
+function databaseUse(call: string, table: string | null): string | null {
+  const written = call.replace(/\([\s\S]*$/, '').replace(/\s+/g, '');
+  const effect = classifyEffect({ text: written, kind: 'calls', language: 'typescript' });
+  if (effect?.category !== 'database' || !effect.access || /\$(?:transaction|connect|disconnect)$/.test(written)) return null;
+  const name = table ?? effect.model;
+  return `${effect.access}s ${name ? `table ${name}` : `the database (${written})`}`;
+}
+
+function sitesOf(cg: GraphCall, node: Node, lines: readonly string[]): Site[] {
+  const route = node.kind === 'route';
+  /** A key's edge has a line and no column: the name on that line is where it is used. */
+  const placed = (line: number, name: string): Pick<Site, 'line' | 'column'> => {
+    const text = lines[line - 1] ?? '';
+    const named = text.indexOf(name);
+    const column = named < 0 ? text.indexOf('wpdb->') : named;
+    return { line, column: column < 0 ? null : column };
+  };
+  const sites = cg
+    .getOutgoingEdges(node.id)
+    .filter((e) => e.kind === 'calls' || e.kind === 'references' || e.kind === 'instantiates')
+    .flatMap((e): Site[] => {
+      const target = cg.getNode(e.target);
+      const by = meta(e).synthesizedBy;
+      // A `wp-hook` edge repeats what walking the hook itself shows.
+      if (!target || by === 'wp-hook') return [];
+      const line = e.line ?? node.startLine;
+      if (isHook(target)) {
+        const access = meta(e).access;
+        if (access !== 'fires' && access !== 'schedules') return [];
+        return [{ key: target.id, node: target, text: `${access} hook ${target.name}  ${at(node.filePath, line)}`, ...placed(line, target.name), callee: '' }];
+      }
+      if (by === 'wp-data') {
+        const uses = (meta(e).uses as Array<[number, string]> | undefined) ?? [[line, String(meta(e).access)]];
+        return uses.map(([used, access]) => ({
+          key: `${access} ${target.id}`,
+          text: `${access} ${String(meta(e).store)} ${target.name}  ${at(node.filePath, used)}`,
+          ...placed(used, target.name),
+          callee: '',
+        }));
+      }
+      const place = { line, column: e.column ?? null };
+      const refName = String(meta(e).refName ?? '');
+      if (target.language === 'prisma' || target.language === 'sql') {
+        return [{ key: `${refName} ${target.id}`, text: `  ${at(node.filePath, line)}`, ...place, callee: refName.split('.').pop()!, read: (call) => databaseUse(call, target.name) }];
+      }
+      if (!isCallable(target) || e.kind === 'instantiates' || (e.kind !== 'calls' && !route && by === undefined)) return [];
+      return [{ key: target.id, node: target, text: `${label(target)}  ${at(target.filePath, target.startLine)}`, ...place, callee: refName.split(/[.:>]/).pop() || target.name }];
+    });
+  // A library call has no node to point at; one to a database is a step all the same.
+  for (const ref of cg.getUnresolvedReferencesFrom(node.id)) {
+    if (ref.referenceKind !== 'calls' || !DATABASE.test(ref.referenceName)) continue;
+    sites.push({
+      key: ref.referenceName, text: `  ${at(node.filePath, ref.line)}`, line: ref.line, column: ref.column,
+      callee: ref.referenceName.split('.').pop()!, read: (call) => databaseUse(call, null),
+    });
+  }
+  return sites;
+}
+
+/**
+ * Sites in the order they run: as written, except that a call made as an
+ * argument runs before the call it is passed to. One inside a callback does not.
+ */
+function inOrder<T extends { line: number; column: number | null; span?: CallSpan }>(sites: T[]): T[] {
+  const sorted = [...sites].sort((a, b) => a.line - b.line || (a.column ?? -1) - (b.column ?? -1) || (b.span?.end ?? 0) - (a.span?.end ?? 0));
+  const out: T[] = [];
+  const emit = (from: number, end: number): number => {
+    let i = from;
+    while (i < sorted.length) {
+      const site = sorted[i]!;
+      if (site.span ? site.span.start >= end : end !== Infinity) break;
+      if (!site.span) { out.push(site); i++; continue; }
+      const mark = out.length;
+      i = emit(i + 1, site.span.end);
+      const inside = out.splice(mark);
+      const first = inside.filter((s) => s.span?.scope === site.span!.scope);
+      out.push(...first, site, ...inside.filter((s) => !first.includes(s)));
+    }
+    return i;
+  };
+  emit(0, Infinity);
+  return out;
+}
+
+const readLines = (cg: GraphCall, file: string): string[] => {
+  try {
+    return fs.readFileSync(path.join(cg.getProjectRoot(), file), 'utf8').split(/\r?\n/);
+  } catch {
+    return [];
+  }
+};
+
+/** Who may call a WordPress REST route, as its registration says. */
+async function accessCheck(route: Node, lines: readonly string[]): Promise<{ text: string; written: string } | null> {
+  if (route.language !== 'php' || !route.name.includes(' /wp-json/')) return null;
+  const { restRoutes } = await import('../resolution/frameworks/wordpress');
+  const { stripCommentsForRegex } = await import('../resolution/strip-comments');
+  const found = restRoutes(stripCommentsForRegex(lines.join('\n'), 'php')).find((r) => r.line === route.startLine && `${r.method} ${r.path}` === route.name);
+  if (!found) return null;
+  const written = found.permission;
+  if (!written) return { text: `access check: none written  ${at(route.filePath, route.startLine)}`, written: '' };
+  const first = written.split('\n')[0]!.trim();
+  const key = lines.findIndex((l, i) => i >= route.startLine - 1 && l.includes('permission_callback') && l.includes(first));
+  const where = at(route.filePath, key < 0 ? route.startLine : key + 1);
+  if (/^['"]__return_true['"]$/.test(written)) return { text: `access check: none, open to everyone (__return_true)  ${where}`, written };
+  const inline = /^(?:static\s+)?(?:function|fn)\b/.test(written);
+  const answer = inline ? /(?:\breturn\s+|=>\s*)([^;{}]+?)\s*;?\s*\}?$/.exec(written)?.[1]?.replace(/\s+/g, ' ') : written.replace(/\s+/g, ' ');
+  return { text: `access check: ${answer && answer.length <= 120 ? answer : 'written inline'}  ${where}`, written };
+}
+
+/** What happens next from `node`, in the order it runs. */
+async function stepsFrom(cg: GraphCall, node: Node): Promise<Step[]> {
   if (isHook(node)) {
     return cg
       .getIncomingEdges(node.id)
       .filter((e) => meta(e).access === 'listens to')
-      .flatMap((e): Step[] => {
+      .flatMap((e) => {
         const listener = cg.getNode(e.source);
-        if (!listener) return [];
-        const where = isCallable(listener) ? at(listener.filePath, listener.startLine) : String(meta(e).registeredAt ?? listener.filePath);
-        return [{ node: isCallable(listener) ? listener : undefined, text: `${isCallable(listener) ? label(listener) : 'closure'}  ${where}` }];
-      });
+        return listener ? [{ e, listener, place: String(meta(e).registeredAt ?? listener.filePath) }] : [];
+      })
+      .sort((a, b) => a.place.localeCompare(b.place, 'en', { numeric: true }))
+      .map(({ listener, place }) => ({
+        node: isCallable(listener) ? listener : undefined,
+        text: isCallable(listener) ? `${label(listener)}  ${at(listener.filePath, listener.startLine)}` : `closure  ${place}`,
+        when: '', shown: '',
+      }));
   }
-  const route = node.kind === 'route';
-  const seen = new Set<string>();
-  return cg
-    .getOutgoingEdges(node.id)
-    .filter((e) => e.kind === 'calls' || e.kind === 'references')
-    // A key read carries no column, and is usually the condition of what follows it.
-    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || (a.column ?? -1) - (b.column ?? -1))
-    .flatMap((e): Step[] => {
-      const target = cg.getNode(e.target);
-      const by = meta(e).synthesizedBy;
-      // A `wp-hook` edge repeats what walking the hook itself shows.
-      if (!target || by === 'wp-hook' || seen.has(target.id)) return [];
-      const line = at(node.filePath, e.line);
-      let step: Step | null = null;
-      if (isHook(target)) {
-        const access = meta(e).access;
-        if (access === 'fires' || access === 'schedules') step = { node: target, text: `${access} hook ${target.name}  ${line}` };
-      } else if (by === 'wp-data') {
-        step = { text: `${String(meta(e).access)} ${String(meta(e).store)} ${target.name}  ${line}` };
-      } else if (isCallable(target) && (e.kind === 'calls' || route || by !== undefined)) {
-        step = { node: target, text: `${label(target)}  ${at(target.filePath, target.startLine)}` };
-      }
-      if (!step) return [];
-      seen.add(target.id);
-      if (step.node && e.line && !route) step.site = { file: node.filePath, line: e.line, column: e.column ?? null, callee: target.name };
-      return [step];
-    });
+  const file = path.join(cg.getProjectRoot(), node.filePath);
+  const lines = readLines(cg, node.filePath);
+  const found = sitesOf(cg, node, lines);
+  const asSite = (s: Site): CallSite => ({ line: s.line, column: s.column, ...(s.callee ? { callee: s.callee } : {}) });
+  const spans = await callSpansForFile(file, node.language, found.map(asSite));
+  const sites = inOrder(found.flatMap((site) => {
+    const span = spans.get(siteKey(asSite(site)));
+    if (!site.read) return [{ ...site, span }];
+    const use = site.read(span?.text ?? '');
+    return use ? [{ ...site, key: use, text: use + site.text, span }] : [];
+  }));
+  // The line of a site whose call could not be found there says nothing about when it runs.
+  const guarded = sites.filter((s) => s.column !== null && (s.span || !s.callee));
+  const guards = await guardsForFile(file, node.language, guarded.map(({ line, column }) => ({ line, column })));
+
+  const steps = new Map<string, Step & { calls: number }>();
+  for (const site of sites) {
+    const own = guarded.includes(site) ? guards.get(siteKey({ line: site.line, column: site.column })) ?? [] : [];
+    const when = guardLabel(own);
+    const before = steps.get(site.key);
+    if (!before) {
+      steps.set(site.key, { node: site.node, text: site.text, when, shown: `${own.length > 2 ? '… && ' : ''}${guardLabel(own.slice(-2))}`, calls: 1 });
+      continue;
+    }
+    // A helper called on every exit does not run only when its first call does.
+    before.calls++;
+    if (before.when !== when) before.when = before.shown = '';
+  }
+  const out = [...steps.values()].map((s) => (s.calls > 1 ? { ...s, text: s.text.replace(/  /, ` (${s.calls} calls)  `) } : s));
+
+  const check = node.kind === 'route' ? await accessCheck(node, lines) : null;
+  if (!check) return out;
+  // The project's own check is a step to walk into; anything else is a line of text.
+  const own = out.find((s) => s.node && new RegExp(`\\b${s.node.name}\\b['"]`).test(check.written));
+  return [own ? { ...own, text: `access check: ${own.text}` } : { text: check.text, when: '', shown: '' }, ...out.filter((s) => s !== own)];
 }
 
-async function conditionOf(cg: GraphCall, from: Node, step: Step): Promise<string> {
-  const site = step.site;
-  if (!site) return '';
-  const callSite = { line: site.line, column: site.column };
-  const guards = (await guardsForFile(path.join(cg.getProjectRoot(), site.file), from.language, [callSite])).get(siteKey(callSite));
-  if (!guards?.length) return '';
-  // The two nearest conditions; a function's run of early returns repeats on every line.
-  return `  only if ${guards.length > 2 ? '… && ' : ''}${guardLabel(guards.slice(-2))}`;
+interface Item {
+  step: Step;
+  depth: number;
+  inside: Item[];
+  /** Steps that did not fit: how many. */
+  left: number;
+  /** Walked at another place of the outline. */
+  again: boolean;
 }
 
-export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<string> {
+export async function buildFlowOutline(cg: GraphCall, entry: Node, maxLines = MAX_FLOW_LINES): Promise<string> {
   const lines: string[] = [`**Flow from \`${entry.name}\`** (${at(entry.filePath, entry.startLine)})`];
 
   const callers = cg
@@ -118,42 +277,72 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node): Promise<stri
   }
   lines.push('');
 
-  const shown = new Set<string>([entry.id]);
+  const asItems = (steps: Step[], depth: number): Item[] => steps.map((step) => ({ step, depth, inside: [], left: 0, again: false }));
+  const top = asItems(await stepsFrom(cg, entry), 0);
+  const dropped = Math.max(0, top.length - maxLines);
+  top.length -= dropped;
+  // A route's own steps are its handler's; a hook's are its listeners.
+  const own = entry.kind === 'route' ? 1 : 0;
   const walked: Node[] = [];
-  let cut = false;
-  let file = '';
+  const seen = new Set<string>([entry.id]);
+  let room = maxLines - top.length;
+  for (let level = top; level.length; level = level.flatMap((item) => item.inside)) {
+    for (const item of level) {
+      const node = item.step.node;
+      if (!node) continue;
+      if (seen.has(node.id)) {
+        item.again = true;
+        continue;
+      }
+      seen.add(node.id);
+      if (isCallable(node)) walked.push(node);
+      const steps = await stepsFrom(cg, node);
+      const whole = item.depth < own ? room : item.depth + 1 < MAX_DEPTH && steps.length <= Math.min(room, MAX_INSIDE) ? steps.length : 0;
+      item.inside = asItems(steps.slice(0, whole), item.depth + 1);
+      item.left = steps.length - item.inside.length;
+      room -= item.inside.length;
+    }
+  }
+
   // The file is named when it changes: `:27` is a line of the last one named.
+  let file = '';
   const placed = (text: string): string => text.replace(/  (\S.*?)(:\d+)$/, (whole, name: string, line: string) => {
     if (name === file) return `  ${line}`;
     file = name;
     return whole;
   });
-  const walk = async (node: Node, depth: number): Promise<void> => {
-    const steps = stepsFrom(cg, node);
-    for (const step of steps.slice(0, MAX_CHILDREN)) {
-      if (lines.length >= MAX_LINES) {
-        cut = true;
-        return;
+  const printed = new Set<string>();
+  let more = dropped > 0;
+  const print = (items: readonly Item[]): void => {
+    let last = '';
+    const repeated: string[] = [];
+    for (const { step, depth, inside, left, again } of items) {
+      // A logger called by every step is one line, not one for each.
+      if (again && depth > own) {
+        repeated.push(step.text.replace(/  .*$/, ''));
+        continue;
       }
-      const again = step.node && shown.has(step.node.id);
-      lines.push(`${'  '.repeat(depth)}- ${placed(step.text)}${await conditionOf(cg, node, step)}${again ? '  (shown above)' : ''}`);
-      if (!step.node || again) continue;
-      shown.add(step.node.id);
-      if (isCallable(step.node)) walked.push(step.node);
-      if (depth + 1 < MAX_DEPTH) await walk(step.node, depth + 1);
-      else if (stepsFrom(cg, step.node).length) cut = true;
+      const when = !step.when ? '' : step.when === last && step.when.length > LONG_CONDITION ? '  (same condition)' : `  only if ${step.shown}`;
+      last = step.when;
+      const note = again ? `  (its steps are ${printed.has(step.node!.id) ? 'above' : 'below'})` : left && !inside.length ? `  (${left} ${left === 1 ? 'step' : 'steps'} inside)` : '';
+      lines.push(`${'  '.repeat(depth)}- ${placed(step.text)}${when}${note}`);
+      if (step.node) printed.add(step.node.id);
+      print(inside);
+      if (left && inside.length) lines.push(`${'  '.repeat(depth + 1)}- +${left} more`);
+      if (left) more = true;
     }
-    if (steps.length > MAX_CHILDREN) lines.push(`${'  '.repeat(depth)}- +${steps.length - MAX_CHILDREN} more`);
+    if (repeated.length) lines.push(`${'  '.repeat(items[0]!.depth)}- also ${repeated.join(', ')}  (listed elsewhere here)`);
   };
-  await walk(entry, 0);
-  if (lines[lines.length - 1] === '') lines.push('- nothing in the index follows from here');
+  print(top);
+  if (dropped) lines.push(`- +${dropped} more`);
+  if (!top.length) lines.push('- nothing in the index follows from here');
 
   // A dispatch nobody could resolve is where the outline ends, not the flow.
   const stops = findDynamicBoundaries(cg, walked)
     .flatMap((b) => b.sites.map((s) => `- ${at(b.node.filePath, s.line)}  ${s.snippet}  (${s.label}, decided at run time)`))
     .slice(0, MAX_CALLERS);
   if (stops.length) lines.push('', 'The graph stops here:', ...stops);
-  if (cut) lines.push('', 'Cut short. Ask for one of the names above to go further.');
+  if (more) lines.push('', 'Not every step is opened. Ask for a name above to see inside it.');
   lines.push('', 'No code shown; ask for any name above to get its source. `:27` is a line of the file named last.');
   return lines.join('\n');
 }

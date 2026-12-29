@@ -22,6 +22,7 @@ import { findAllSymbols } from '../graph/named-symbol-flow';
 import {
   collectReferenceSites,
   memberContainer,
+  receiverIsLike,
   MEMBER_CONTAINER_KINDS,
   type ReferenceRelation,
   type ReferenceSite,
@@ -140,6 +141,43 @@ export function writtenNameQuery(query: string): string | null {
   const name = names.length === 1 ? names[0]! : null;
   if (!name || stray > MAX_STRAY_WORDS || (stray > 0 && !selector && /^\p{L}+(?:-\p{L}+)+$/u.test(name))) return null;
   return name;
+}
+
+/**
+ * A query with text to find in it and something beside it: the quoted strings
+ * and `area:action` keys as written, and the rest of the query. Null when there
+ * is no such text, or nothing else.
+ */
+export function textBesideQuery(query: string): { texts: string[]; rest: string } | null {
+  const texts: string[] = [];
+  const rest = query
+    .replace(/(["'`])([^"'`\n]{3,}?)\1(?=[\s,;:.?!)]|$)/g, (_, _quote, text: string) => { texts.push(text.trim()); return ' '; })
+    .replace(/(?<![\w:./-])[a-z][\w-]*(?::[a-z][\w-]*)+(?![\w:/(])/g, (key) => { texts.push(key); return ' '; })
+    .replace(/\s+/g, ' ').trim();
+  const left = rest.split(/[\s,;:?!.]+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
+  return texts.length > 0 && left.length > 0 ? { texts: [...new Set(texts)], rest: left.join(' ') } : null;
+}
+
+/**
+ * `ShopRegistry remove` where the type has no `remove` and other types do: the
+ * type and the name asked for. Null when it has one, when nothing has (the name
+ * is then a word beside the type's), or when the other name is a symbol of its
+ * own: no member of anything, or written like code and defined in a place or
+ * two (`ShopRegistry openDrawer`). Both are asked for then.
+ */
+export function missingMember(cg: GraphCall, query: string): { type: Node; member: string; elsewhere: Node[] } | null {
+  const tokens = queryNameTokens(query).filter((t) => !(t === t.toLowerCase() && QUESTION_WORDS.has(t)));
+  if (tokens.length !== 2) return null;
+  for (const [typeName, member] of [tokens, [...tokens].reverse()] as [string, string][]) {
+    const types = cg.getNodesByName(typeName).filter((n) => MEMBER_CONTAINER_KINDS.has(n.kind));
+    if (types.length !== 1 || !/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(member)) continue;
+    const elsewhere = cg.getNodesByName(member).filter((n) => DEFINITION_KINDS.has(n.kind));
+    if (elsewhere.length === 0 || elsewhere.some((n) => memberContainer(cg, n) === null)
+      || ((WRITTEN_AS_CODE.test(member) || CODE_ONLY.test(member)) && elsewhere.length <= 3)
+      || cg.getChildren(types[0]!.id).some((n) => n.name === member)) return null;
+    return { type: types[0]!, member, elsewhere };
+  }
+  return null;
 }
 
 /** A query that asks a question, rather than listing names. */
@@ -283,6 +321,8 @@ export interface LoneName {
 
 /** Plain words beside a name past which a query is describing something. */
 const MAX_STRAY_WORDS = 2;
+/** The same for a query that lists words after an exact name and asks no question. */
+const MAX_LISTED_WORDS = 6;
 
 /**
  * `renderPanel shortcode`, `noSuchName sendRoute`: one name only code writes
@@ -305,7 +345,7 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
     else if (cg.getNodesByName(token).length === 0 && isMissing(token)) missing.push(token);
     else return null;
   }
-  if (names.length !== 1 || words.length > MAX_STRAY_WORDS) return null;
+  if (names.length !== 1 || words.length > (SENTENCE.test(query) ? MAX_STRAY_WORDS : MAX_LISTED_WORDS)) return null;
   let stray = 0;
   for (const word of words) {
     const found = oneSymbolDefinitions(cg, word);
@@ -627,7 +667,7 @@ function renderBody(
   const span = end > def.startLine ? `${def.startLine}-${end}` : `${def.startLine}`;
 
   const kindLabel = isHookNode(def) ? 'WordPress hook' : def.kind.replace(/_/g, ' ');
-  const { tests, usageSites } = splitSites(refs ?? { sites: [], unlinked: [], unlinkedTotal: 0 }, isTestSiteOf(ctx));
+  const { tests, usageSites } = splitSites(refs ?? { sites: [], unlinked: [], unlinkedTotal: 0, otherSameName: 0 }, isTestSiteOf(ctx));
   const usageFiles = new Set(usageSites.map((s) => s.filePath));
   const off = refs && usageSites.length + tests.length === 0 ? commentedRegistrationNote(cg, [def]) : undefined;
   const summary = !refs
@@ -640,7 +680,7 @@ function renderBody(
       ? `no references outside tests; ${plural(tests.length, 'site')} in tests`
       : refs.unlinkedTotal > 0
         ? `no reference the index could tie to it; same-named ones it could not tie to any definition are listed below`
-        : 'nothing in the index refers to it';
+        : 'nothing in the index is linked to it';
   if (!compact) out.push(`**\`${displayName(def)}\`** (${kindLabel}) — defined at \`${def.filePath}:${def.startLine}\`; ${summary}.`, '');
 
   // A hook has no source of its own: the lines that fire it and listen are below.
@@ -697,7 +737,9 @@ function renderDependents(
     for (const site of listening.slice(0, caps.sites)) {
       files.add(site.filePath);
       const who = site.owner && site.owner.kind !== 'file' ? `${relatedLine(site.owner)}, registered at ` : '';
-      out.push(`- ${who}\`${site.filePath}:${site.line}\``);
+      // The site is in the listener's file; the `add_action` may be in another.
+      const registered = site.edge?.metadata?.registeredAt;
+      out.push(`- ${who}\`${typeof registered === 'string' ? registered : `${site.filePath}:${site.line}`}\``);
     }
     if (listening.length > caps.sites) {
       cut = true;
@@ -715,7 +757,7 @@ function renderDependents(
     if (group.length === 0) continue;
     const total = sited.filter((s) => s.relation === relation).length;
     const groupFiles = new Set(sited.filter((s) => s.relation === relation).map((s) => s.filePath)).size;
-    out.push(`**${RELATION_TITLE[relation]}** (${plural(total, 'site')}, ${plural(groupFiles, 'file')})`);
+    out.push(`**${relation === 'instantiates' && def.language === 'prisma' ? 'Queried by' : RELATION_TITLE[relation]}** (${plural(total, 'site')}, ${plural(groupFiles, 'file')})`);
     for (const site of group) {
       files.add(site.filePath);
       out.push(`- ${siteLine(ctx, site, bare || holdsSecrets(ctx, memo, site.filePath))}${redefinedNote(cg, site, memberNames)}`);
@@ -793,6 +835,9 @@ function renderDependents(
   if (refs.unlinked.length > 0) {
     renderUnlinked(ctx, def, refs.unlinked, refs.unlinkedTotal, caps.unlinked, out, files);
   }
+  if (refs.otherSameName > 0) {
+    out.push(`${plural(refs.otherSameName, 'other call')} of a method named \`${def.name}\` ${refs.otherSameName === 1 ? 'is' : 'are'} on a value of another or unknown type: not listed.`, '');
+  }
 
   // What it calls.
   if (CALLABLE_KINDS.has(def.kind)) {
@@ -864,22 +909,30 @@ function renderFooter(
     .filter((n): n is Node => n !== null && n.kind !== 'file' && n.kind !== 'module');
   // Another language's code (`m.get(` for a PHP `get`) is another name; its strings may name this one.
   const family = languageFamily(def.language);
+  // A method's name alone (`.add(`) is written for every other type's method too.
+  const own = memberContainer(ctx.cg, def);
+  const names = (h: TextMentions['hits'][number]): boolean =>
+    own === null || h.quoted || receiverIsLike(own, ctx.readLines(h.filePath)?.[h.line - 1] ?? '', def.name);
   const others = mentions.hits.filter((h) => !h.comment && (h.quoted || family.includes(h.language)) && !known.has(`${h.filePath}\0${h.line}`)
-    && !listed.some((n) => n.filePath === h.filePath && n.startLine <= h.line && h.line <= (n.endLine ?? n.startLine)));
+    && !listed.some((n) => n.filePath === h.filePath && n.startLine <= h.line && h.line <= (n.endLine ?? n.startLine)) && names(h));
   const unlinkedPart = refs.unlinkedTotal > 0 ? ', plus the same-named references it could not tie to a definition' : '';
   const elsewhere = others.length === 0 ? '' : ` The name is also written on these lines, with no link in the index (a string, or code it could not tie): ${
-    others.slice(0, MAX_MENTIONS_LISTED).map((h) => `\`${h.filePath}:${h.line}\``).join(', ')}${
+    others.slice(0, MAX_MENTIONS_LISTED).map((h) => `\`${h.filePath}:${h.line}\`${
+      // Raw SQL is the one way to see who writes a table.
+      def.language === 'sql' || def.language === 'prisma' ? ` ${inlineCode(siteText(ctx.readLines(h.filePath), h.line) ?? '')}` : ''}`).join(', ')}${
     others.length > MAX_MENTIONS_LISTED ? `, +${others.length - MAX_MENTIONS_LISTED} more` : ''}.`;
   const unsearched = mentions.searched ? '' : ' Not every indexed file was searched for other mentions of the name.';
   const complete = others.length === 0 && mentions.searched;
-  const held = total === 0 && refs.unlinkedTotal === 0
-    ? `The index holds no reference to ${name} anywhere in the code.`
+  const held = total === 0
+    ? refs.unlinkedTotal > 0 ? `No reference to ${name} is linked to this definition; the ones it could not tie to one are listed above.`
+      : others.length > 0 || refs.otherSameName > 0 ? `The index links nothing to ${name}.`
+      : `The index holds no reference to ${name} anywhere in the code.`
     : total === 1
       ? `This is the one place the index ${complete ? 'holds that refers to' : 'links to'} ${name}, with its line${unlinkedPart}.`
       : complete
         ? `These are all ${total} places the index holds that refer to ${name}, each with its line${unlinkedPart}.`
         : `These are the ${total} places the index links to ${name}, each with its line${unlinkedPart}.`;
-  const advice = complete && total > 0 ? ` Treat this as the grep for the name and a Read of ${total === 1 ? 'the' : 'every'} site.` : '';
+  const advice = complete && total > 0 && refs.otherSameName === 0 ? ` Treat this as the grep for the name and a Read of ${total === 1 ? 'the' : 'every'} site.` : '';
   out.push(`> ${held}${advice}${elsewhere}${unsearched}`, '');
 }
 
