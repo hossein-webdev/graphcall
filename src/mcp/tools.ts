@@ -37,7 +37,7 @@ import {
 import type { PendingFile } from '../sync';
 import type { Node, Edge, SearchResult, Subgraph, NodeKind, Language } from '../types';
 import { isTestFile, isTestPath, normalizeNameToken, splitAtCjkSwitches, isQueryNameToken } from '../search/query-utils';
-import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, qualifiedSymbolMatches } from '../graph/symbol-lookup';
+import { groupDefinitions, isQualifiedSymbol, lastQualifierPart, matchesSymbol, otherCaseName, otherCaseNote, qualifiedSymbolMatches } from '../graph/symbol-lookup';
 import { goPackageReaderFor } from '../graph/go-package';
 import {
   extractQueryPaths,
@@ -3682,14 +3682,30 @@ export class ToolHandler {
   private async dispatchTool(toolName: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (toolName) {
       case 'graphcall_search': return await this.handleSearch(args);
-      case 'graphcall_callers': return await this.handleCallers(args);
-      case 'graphcall_callees': return await this.handleCallees(args);
-      case 'graphcall_impact': return await this.handleImpact(args);
+      case 'graphcall_callers': return await this.answeringOtherCase(args, (a) => this.handleCallers(a));
+      case 'graphcall_callees': return await this.answeringOtherCase(args, (a) => this.handleCallees(a));
+      case 'graphcall_impact': return await this.answeringOtherCase(args, (a) => this.handleImpact(a));
       case 'graphcall_explore': return await this.handleExplore(args);
       case 'graphcall_node': return await this.handleNode(args);
       case 'graphcall_files': return await this.handleFiles(args);
       default: return this.errorResult(`Unknown tool: ${toolName}`);
     }
+  }
+
+  /** callers/callees/impact answer the one name that differs only in case, and say so. */
+  private async answeringOtherCase(
+    args: Record<string, unknown>,
+    handle: (args: Record<string, unknown>) => Promise<ToolResult>,
+  ): Promise<ToolResult> {
+    const symbol = this.validateString(args.symbol, 'symbol');
+    if (typeof symbol !== 'string') return symbol;
+    const cg = this.getGraphCall(args.projectPath as string | undefined);
+    const other = this.findAllSymbols(cg, symbol).nodes.length === 0 ? otherCaseName(cg, symbol) : null;
+    if (!other) return handle(args);
+    const result = await handle({ ...args, symbol: other });
+    const first = result.content[0];
+    if (first) first.text = `${otherCaseNote(symbol, other)}\n\n${first.text}`;
+    return result;
   }
 
   /**
@@ -8805,9 +8821,14 @@ export class ToolHandler {
       if (narrowed.length > 0) matches = narrowed;
     }
 
+    // Nothing is spelled as asked: the answer is for another name, so say which.
+    const note = matches.some((n) => n.name === symbol) || /[.\/]|::/.test(symbol)
+      ? ''
+      : `${otherCaseNote(symbol, matches[0]!.name)}\n\n`;
+
     // Single definition — the common case.
     if (matches.length === 1) {
-      return this.textResult(this.truncateOutput(await this.renderNodeSection(cg, matches[0]!, includeCode)));
+      return this.textResult(note + this.truncateOutput(await this.renderNodeSection(cg, matches[0]!, includeCode)));
     }
 
     // Multiple definitions share this name — overloads, or same-named methods on
@@ -8860,7 +8881,7 @@ export class ToolHandler {
         }
         list = [...inIndexOrder(shown, (n) => n).map(listLine), omittedLine(capOrder.slice(shown.length))];
       }
-      return this.textResult(this.truncateOutput([...prefix, ...list].join('\n')));
+      return this.textResult(note + this.truncateOutput([...prefix, ...list].join('\n')));
     }
 
     const BODY_BUDGET = 12000; // leaves room under MAX_OUTPUT_LENGTH for the header + list
@@ -8868,7 +8889,9 @@ export class ToolHandler {
     // SHORT overloads (Alamofire's 10 `validate` variants, each a few lines) all
     // render in full rather than relegating the one the agent wanted to a
     // bodiless list. Only a set of many LARGE bodies hits the char budget first.
-    const HARD_CAP = 16;
+    // A common name (more than ten definitions) is a list of locations with a
+    // few bodies: sixteen bodies of `get` answer no question.
+    const HARD_CAP = matches.length > 10 ? 3 : 16;
     const driftCache = new Map<string, boolean>();
     type Body = { node: Node; section: string };
     let rendered: Body[] = [];
@@ -8926,7 +8949,7 @@ export class ToolHandler {
         notRendered = rest;
       }
     }
-    return this.textResult(this.truncateOutput(compose(rendered, notRendered)));
+    return this.textResult(note + this.truncateOutput(compose(rendered, notRendered)));
   }
 
   /**
@@ -9668,8 +9691,11 @@ export class ToolHandler {
       const lower = symbol.toLowerCase();
       const listed = cg.findObjectMembers(symbol, { limit: 10 }).map((r) => r.node).filter((n) => n.name.toLowerCase() === lower);
       if (listed.length > 0) return listed;
-      // No exact match — use the single top fuzzy result (e.g. a file basename).
+      // No exact match — the same name in another case, else the single top
+      // fuzzy result (e.g. a file basename). The answer says which it shows.
       const fuzzy = cg.searchNodes(symbol, { limit: 10 });
+      const otherCase = fuzzy.map((r) => r.node).filter((n) => n.name.toLowerCase() === lower && n.kind !== 'import');
+      if (otherCase.length > 0) return otherCase;
       return fuzzy[0] ? [fuzzy[0].node] : [];
     }
 

@@ -65,16 +65,15 @@ describe('graphcall_node: definitions past the caps (#1657)', () => {
   it('renders the only Python definition beside the TypeScript overloads that fit', async () => {
     const text = await nodeText(handler, { symbol: 'num', includeCode: true });
     expect(text).toContain('**402 definitions named "num"**');
-    expect(text).toContain('Returning 17 in full; 385 more listed below');
+    // A name with more than ten definitions gets three bodies (and one per
+    // further language) over the list; it used to get sixteen.
+    expect(text).toContain('Returning 4 in full; 398 more listed below');
     // main: the Python body, and the file, appeared nowhere.
     expect(text).toContain('**Location:** zzz_server/format.py:1');
     expect(text).toContain('def num(value):');
-    // The same sixteen TypeScript bodies as before still render, in index order.
+    // The first TypeScript bodies render, in index order.
     const tsBodies = [...text.matchAll(/^\*\*Location:\*\* (aaa_client\/\S+)/gm)].map((m) => m[1]);
-    expect(tsBodies).toEqual([
-      ...Array.from({ length: 10 }, (_, c) => `aaa_client/m00.ts:${2 + 6 * c}`),
-      ...Array.from({ length: 6 }, (_, c) => `aaa_client/m01.ts:${2 + 6 * c}`),
-    ]);
+    expect(tsBodies).toEqual(Array.from({ length: 3 }, (_, c) => `aaa_client/m00.ts:${2 + 6 * c}`));
     expect(text.length).toBeLessThanOrEqual(MAX_OUTPUT_LENGTH);
   });
 
@@ -84,7 +83,7 @@ describe('graphcall_node: definitions past the caps (#1657)', () => {
     expect(listed).toHaveLength(20);
     // main: bbb_lib/helper.ts was behind a bare "- … +365 more".
     expect(listed).toContain('bbb_lib/helper.ts:1');
-    expect(text).toContain('- … +365 more: 365 typescript in aaa_client/');
+    expect(text).toContain('- … +378 more: 378 typescript in aaa_client/');
     expect(text).not.toMatch(/^- … \+\d+ more$/m);
   });
 
