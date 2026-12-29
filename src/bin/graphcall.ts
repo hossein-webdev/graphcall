@@ -43,10 +43,24 @@ import { requestedViewerCommand, viewerEnabled } from './viewer-gate';
   }
 }
 
+// Printing the version needs neither the app nor the relaunch below.
+if (process.argv.length === 3 && ['-v', '-V', '-version', '--version', 'version'].includes(process.argv[2]!)) {
+  console.log((require('../../package.json') as { version: string }).version);
+  process.exit(0);
+}
+
 // Persist V8 compile artifacts across runs. Every invocation — and every worker
 // thread, which re-requires the whole extraction module graph — skips
 // recompiling unchanged sources.
 import '../compile-cache';
+
+import { relaunchWithWasmRuntimeFlagsIfNeeded } from '../extraction/wasm-runtime-flags';
+// Re-exec, before the app loads so it loads only once, with V8's `--liftoff-only` if it isn't already set, so tree-sitter's
+// large WASM grammars never hit the turboshaft Zone OOM (`Fatal process out of
+// memory: Zone`) on Node >= 22. No-op under the bundled launcher, which already
+// passes the flag. Must run before any grammar (in the parse worker, which
+// inherits this process's flags) is compiled. See ../extraction/wasm-runtime-flags.
+relaunchWithWasmRuntimeFlagsIfNeeded(__filename);
 
 import { Command } from 'commander';
 import * as path from 'path';
@@ -62,7 +76,6 @@ import { ansiColorsEnabled } from '../ui/color';
 
 import { buildNode25BlockBanner, buildNodeTooOldBanner, MIN_NODE_MAJOR } from './node-version-check';
 import { installFatalHandlers } from './fatal-handler';
-import { relaunchWithWasmRuntimeFlagsIfNeeded } from '../extraction/wasm-runtime-flags';
 import { installCommandSupervision, watchParent } from './command-supervision';
 import { canAskInTerminal, offerReindex, type ReindexReason } from './reindex-offer';
 import { EXTRACTION_VERSION } from '../extraction/extraction-version';
@@ -133,13 +146,6 @@ if (nodeMajor < MIN_NODE_MAJOR) {
   }
   // Override active — banner shown for visibility, continuing.
 }
-
-// Re-exec with V8's `--liftoff-only` if it isn't already set, so tree-sitter's
-// large WASM grammars never hit the turboshaft Zone OOM (`Fatal process out of
-// memory: Zone`) on Node >= 22. No-op under the bundled launcher, which already
-// passes the flag. Must run before any grammar (in the parse worker, which
-// inherits this process's flags) is compiled. See ../extraction/wasm-runtime-flags.
-relaunchWithWasmRuntimeFlagsIfNeeded(__filename);
 
 // Last-resort fatal handlers: log a bounded line and exit non-zero. A fault
 // that reaches here escaped every boundary, so the process is in an undefined
