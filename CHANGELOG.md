@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- In PHP, a call on a parameter typed with a leading backslash, such as `run(\App\Services\FooService $foo)`, now links to that class's method.
 - A `window.openCart = function () {}` written inside an IIFE or a ready callback is now indexed by name. Run `graphcall index` to pick this up.
 - In Python, a module constant read as `settings.FEATURE_X`, or patched by name in a test, now counts in `callers` and `impact`. Run `graphcall index` to pick this up.
 - Laravel keys written as plain strings are searchable: `graphcall callers services.stripe.key` shows what reads and writes a `config`, `env` or `Cache` key, and `keyMethods` in `graphcall.json` names your own readers and writers, such as `SettingsService::get`. Only keys are stored, never values. Run `graphcall index` to pick this up.
