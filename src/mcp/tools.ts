@@ -1402,6 +1402,9 @@ export function joinPartsWithNamedGaps(
   return out;
 }
 
+/** A header label made from an edge (`name(calls)`), not from a definition. */
+const EDGE_LABEL = /\((?:calls|imports|exports|extends|implements|references|type_of|returns|instantiates|overrides|decorates)\)$/;
+
 /**
  * Prefer symbols the trim dropped when filling the per-file header's named
  * slots, so `+N more` is less likely to hide the answer (#1711). Frequency
@@ -1430,6 +1433,20 @@ export function biasHeaderSymbols(
     elidedRank.set(`${s.name}(${s.kind})`, i);
     if (!elidedRank.has(s.name)) elidedRank.set(s.name, i);
   });
+  // A header lists each name once. A line that only refers to a symbol is
+  // labelled with its edge kind (`db(calls)`, `db(imports)`): it adds nothing
+  // beside the name's definition or another such line, and neither does a line
+  // whose target has no name here, or the file itself.
+  const nameOf = (label: string) => label.replace(/\([^()]*\)$/, '');
+  const defined = new Set([...counts.keys()].filter((label) => !EDGE_LABEL.test(label)).map(nameOf));
+  const referred = new Set<string>();
+  for (const label of [...counts.keys()]) {
+    const name = nameOf(label);
+    const edge = EDGE_LABEL.test(label);
+    if (name && !label.endsWith('(file)') && !(edge && (defined.has(name) || referred.has(name)))) {
+      if (edge) referred.add(name);
+    } else counts.delete(label);
+  }
   const score = (label: string): [number, number, number] => {
     const name = label.replace(/\(.*\)$/, '');
     const preferred = elidedSet.has(label) || elidedNames.has(name) ? 1 : 0;
