@@ -7403,9 +7403,9 @@ export class ToolHandler {
           const key = `${edge.line}:${edge.target}`;
           if (edgeLines.has(key)) continue;
           edgeLines.add(key);
-          // Look up target name from subgraph first, fall back to edge kind
-          const targetNode = subgraph.nodes.get(edge.target);
-          const targetName = targetNode?.name ?? edge.kind;
+          // A target the gather does not hold has no name here: its line is
+          // still shown, and nothing is listed for it (an edge kind is no symbol).
+          const targetName = subgraph.nodes.get(edge.target)?.name ?? '';
           ranges.push({ start: edge.line, end: edge.line, name: targetName, kind: edge.kind, importance: 2, spine: false });
         }
       }
@@ -7436,10 +7436,11 @@ export class ToolHandler {
         members: ExploreRange[];
       };
       const clusters: ExploreCluster[] = [];
+      const labelOf = (r: ExploreRange): string[] => (r.name ? [`${r.name}(${r.kind})`] : []);
       let current: ExploreCluster = {
         start: ranges[0]!.start,
         end: ranges[0]!.end,
-        symbols: [`${ranges[0]!.name}(${ranges[0]!.kind})`],
+        symbols: labelOf(ranges[0]!),
         score: ranges[0]!.importance,
         maxImportance: ranges[0]!.importance,
         hasSpine: ranges[0]!.spine,
@@ -7451,7 +7452,7 @@ export class ToolHandler {
         const r = ranges[i]!;
         if (r.start <= current.end + gapThreshold) {
           current.end = Math.max(current.end, r.end);
-          current.symbols.push(`${r.name}(${r.kind})`);
+          current.symbols.push(...labelOf(r));
           current.score += r.importance;
           current.maxImportance = Math.max(current.maxImportance, r.importance);
           current.hasSpine = current.hasSpine || r.spine;
@@ -7462,7 +7463,7 @@ export class ToolHandler {
           current = {
             start: r.start,
             end: r.end,
-            symbols: [`${r.name}(${r.kind})`],
+            symbols: labelOf(r),
             score: r.importance,
             maxImportance: r.importance,
             hasSpine: r.spine,
@@ -8309,7 +8310,7 @@ export class ToolHandler {
         clipped: chosenNow.size < clusters.length || anyClusterShrunk,
         // Every member of every cluster, chosen or not: a dropped cluster, a
         // shrunk one and a windowed spine all leave a member short.
-        wanted: ranges,
+        wanted: ranges.filter((r) => r.name),
         fullBody: sectionText(fullClusterParts),
         fullRanges: fullClusterParts.map((p) => p.range),
       });
