@@ -24,6 +24,8 @@ describe('file stems and written strings', () => {
     write('other.py', Array.from({ length: 30 }, (_, i) =>
       `def release_retry_${i}(queue):\n    return queue.undo(${i})\n`).join('\n'));
     write('cases.ts', "export const CASE_LIST = [\n  'CASE-01-open',\n  'CASE-02-pending',\n];\n");
+    write('shop.css', '.shop-card-title { color: red; }\n.shop-card {\n  color: var(--shop-brand);\n  margin: 0;\n}\n');
+    write('card.js', "export function drawCard(el) {\n  el.className = 'shop-card';\n  el.title = 'Could not save the card.';\n}\n");
     write('note.ts', '// see zebraQueueName before changing this\nexport const pause = 5;\n');
     cg = GraphCall.initSync(dir);
     await cg.indexAll();
@@ -50,6 +52,23 @@ describe('file stems and written strings', () => {
   it('says a name is only in a comment, and stays short', async () => {
     const text = await explore('where is zebraQueueName used');
     expect(text).toContain('`note.ts:1` (comment)');
+    expect(text.length).toBeLessThan(600);
+  });
+
+  it('gives the rule of a CSS class, then who writes the class, not longer names', async () => {
+    for (const query of ['.shop-card', 'shop-card', 'where is the shop-card css class used']) {
+      const text = await explore(query);
+      expect(text, query).toContain('`shop.css:2`: `.shop-card { color: var(--shop-brand); margin: 0; }`');
+      expect(text, query).toContain('`card.js:2` in `drawCard`');
+      expect(text, query).not.toContain('shop-card-title');
+      expect(text.length, query).toBeLessThan(600);
+    }
+    expect(await explore('--shop-brand')).toContain('`shop.css:2`'.replace('2', '3'));
+  });
+
+  it('finds a quoted sentence as written', async () => {
+    const text = await explore('where is "Could not save the card" shown');
+    expect(text).toContain('`card.js:3` in `drawCard`');
     expect(text.length).toBeLessThan(600);
   });
 });

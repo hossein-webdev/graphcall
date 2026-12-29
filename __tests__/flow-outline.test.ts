@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { GraphCall } from '../src';
 import { buildFlowOutline, flowEntry } from '../src/graph/flow-outline';
+import { ToolHandler } from '../src/mcp/tools';
 import { wordpressFixture } from './wordpress-fixture';
 
 describe('flow outline', () => {
@@ -59,5 +60,22 @@ function demo_push($id) {}
     expect(flowEntry(cg, 'demo_create')).toBeNull();
     expect(flowEntry(cg, 'how does demo_order_placed work')).toBeNull();
     cg.close();
+  });
+
+  it('is what explore answers for a route or a hook alone, and only then', async () => {
+    const cg = await open();
+    try {
+      const explore = async (query: string) =>
+        (await new ToolHandler(cg).execute('graphcall_explore', { query })).content?.[0]?.text ?? '';
+      for (const query of ['POST /wp-json/demo/v1/order', '/wp-json/demo/v1/order', 'demo_order_placed']) {
+        const text = await explore(query);
+        expect(text, query).toContain('demo_push');
+        expect(text, query).toContain('only if');
+        expect(text, query).toContain('No code shown');
+      }
+      expect(await explore('demo_queue demo_push')).not.toContain('No code shown');
+    } finally {
+      cg.close();
+    }
   });
 });

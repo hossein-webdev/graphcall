@@ -108,22 +108,37 @@ export function codeOnlyQueryNames(query: string): string[] | null {
   return names.length > 0 && names.length <= 16 ? names : null;
 }
 
+/** Words that say a name is a stylesheet's. */
+const STYLE_WORDS = /^(?:css|class|classes|styles?|styled|styling|selectors?|stylesheet)$/i;
+
 /**
  * The one name a query asks about that may be no symbol's but a string's
  * (`CASE-02-pending`) or a comment's: one code name, at most a plain word or two
  * beside it. Words joined by hyphens (`real-time`) are English beside others.
  */
 export function writtenNameQuery(query: string): string | null {
+  // A quoted sentence is text to find as written: `"Could not save the card"`.
+  const phrase = /(["'`])(\S+(?: \S+)+)\1/.exec(query);
+  if (phrase) {
+    const beside = query.replace(phrase[0], ' ').split(/[\s,;:?!.]+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
+    return beside.length <= MAX_STRAY_WORDS ? phrase[2]! : null;
+  }
   const names: string[] = [];
   let stray = 0;
+  let selector = false;
   for (const raw of query.split(/[\s,;?!]+/)) {
     const token = raw.replace(/^[`'"([{<]+/, '').replace(/(?:\(\))?[`'")\]}>.:]*$/, '').replace(/\(\)$/, '');
-    if (!token || (token === token.toLowerCase() && QUESTION_WORDS.has(token))) continue;
-    if (!CODE_ONLY.test(token) || hasCjk(token)) stray++;
+    if (!token || (token === token.toLowerCase() && QUESTION_WORDS.has(token)) || STYLE_WORDS.test(token)) continue;
+    // `.shop-card` in a stylesheet is `shop-card` in the markup.
+    if (/^(?:\.|--)[\p{L}_][\w-]*$/u.test(token)) {
+      selector = true;
+      const name = token.replace(/^\./, '');
+      if (!names.includes(name)) names.push(name);
+    } else if (!CODE_ONLY.test(token) || hasCjk(token)) stray++;
     else if (!names.includes(token)) names.push(token);
   }
   const name = names.length === 1 ? names[0]! : null;
-  if (!name || stray > MAX_STRAY_WORDS || (stray > 0 && /^\p{L}+(?:-\p{L}+)+$/u.test(name))) return null;
+  if (!name || stray > MAX_STRAY_WORDS || (stray > 0 && !selector && /^\p{L}+(?:-\p{L}+)+$/u.test(name))) return null;
   return name;
 }
 

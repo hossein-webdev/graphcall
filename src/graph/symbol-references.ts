@@ -228,10 +228,11 @@ function codeOf(line: string, syntax: Syntax, state: { close: string | null }, k
   return out;
 }
 
-/** `name` as a whole word: not inside a longer identifier, in any script. */
+/** `name` as a whole word: not inside a longer identifier, in any script (`shop-card` not in `shop-card-title`). */
 export function wholeNamePattern(name: string): RegExp {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'u');
+  const inName = name.includes('-') && !/\s/.test(name) ? '\\p{L}\\p{N}_$\\-' : '\\p{L}\\p{N}_$';
+  return new RegExp(`(?<![${inName}])${escaped}(?![${inName}])`, 'u');
 }
 
 /** Most indexed files, and bytes of them, searched for unlinked mentions of a name. */

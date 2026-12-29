@@ -21,6 +21,8 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 - JavaScript inside HTML pages is now indexed: `<script>` blocks and event attributes such as `onclick`, at their own line numbers. Re-index to pick it up.
 - Prisma models and SQL tables, views and routines are now symbols, and a call such as `prisma.user.create()` links to its model. Re-index to pick it up.
 - Stylesheets (CSS, SCSS, Sass, Less) are now covered by the text search, so asking for a class name finds its rules as well as where it is used. Minified CSS is skipped.
+- `graphcall_explore` answers a route (`POST /wp-json/shop/v1/order`) or a hook name with the whole flow as a short outline: each step in order, the condition it runs under, the hooks it fires, the data it reads and writes, and where the chain can't be followed. No source is sent until you ask for a name.
+- `graphcall_explore` finds a quoted sentence such as an error message where it is written, and answers a CSS class with its rule first and then the places that use it.
 - PHP code now shows the condition under which a call runs (`if`, `elseif`, `else`, `switch` and early returns), so flows and screens say “only if …” for WordPress and Laravel projects.
 - `graphcall wp-report` no longer lists as unused a method registered from a literal array in a loop, or a public method of a class or object given to `WP_CLI::add_command`.
 - An `add_action`, `add_filter` or `do_action` written inside a PHP string or heredoc, such as the source of a file a test writes, is no longer counted.

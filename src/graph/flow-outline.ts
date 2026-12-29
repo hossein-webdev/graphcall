@@ -34,7 +34,9 @@ export function flowEntry(cg: GraphCall, query: string): Node | null {
       return n.name.slice(space + 1) === route && (!method || n.name.slice(0, space) === method.toUpperCase());
     });
   } else if (/^[\w/.:\\-]+$/.test(text)) {
-    found = cg.getNodesByName(text).filter(isHook);
+    const named = cg.getNodesByName(text);
+    // `init` is a hook and may be a function too: the function's source is the likelier ask.
+    if (!named.some(isCallable)) found = named.filter(isHook);
   }
   return found.length === 1 ? found[0]! : null;
 }

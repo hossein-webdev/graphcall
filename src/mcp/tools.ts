@@ -115,6 +115,7 @@ import {
   type OneSymbolContext,
 } from './explore-one-symbol';
 import { findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
+import { buildFlowOutline, flowEntry } from '../graph/flow-outline';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -4916,6 +4917,19 @@ export class ToolHandler {
     // seeding tokenizer (splits on brackets → `runId` seeded as a "named
     // symbol") and by FTS (`page`/`runs` fragments admitted every sibling
     // `+page.svelte`), starving the very files the agent asked for.
+    // A route or a hook and nothing else: the story that starts there, without
+    // source. Before paths are read out of the query, since a route looks like one.
+    try {
+      const entry = flowEntry(cg, rawQuery.split(/\s+/).filter((w) => !QUESTION_WORDS.has(w.toLowerCase())).join(' '));
+      const outline = entry && await buildFlowOutline(cg, entry);
+      if (outline && /^\s*- /m.test(outline)) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('flow outline');
+        return { ...this.textResult(outline), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: outline.length,
+        } };
+      }
+    } catch { /* never fail an explore call */ }
+
     let pinnedFiles: string[] = [];
     let unresolvedPathSpans: string[] = [];
     let lineAnchors: QueryLineAnchor[] = [];
@@ -8815,7 +8829,10 @@ export class ToolHandler {
       const { hits, searched } = this.textMentions(cg, projectRoot, name);
       if (hits.length === 0) return null;
       const files = new Map<string, { nodes: Node[]; lines: string[] }>();
-      const listed = hits.slice(0, MAX_WRITTEN_LINES).map(({ filePath, line, comment }) => {
+      // The rule of a class first, then who writes the class.
+      const rules = hits.filter((h) => h.language === 'css').slice(0, 4);
+      const ordered = [...rules, ...hits.filter((h) => !rules.includes(h))];
+      const listed = ordered.slice(0, MAX_WRITTEN_LINES).map(({ filePath, line, comment, language }) => {
         let file = files.get(filePath);
         if (!file) {
           const nodes = cg.getNodesInFile(filePath);
@@ -8829,7 +8846,12 @@ export class ToolHandler {
           if (node.kind === 'file' || node.kind === 'import' || node.startLine > line || node.endLine < line) continue;
           if (!holder || node.endLine - node.startLine < holder.endLine - holder.startLine) holder = node;
         }
-        const text = (file.lines[line - 1] ?? '').trim().slice(0, 160);
+        let text = (file.lines[line - 1] ?? '').trim().slice(0, 160);
+        if (language === 'css' && text.includes('{') && !text.includes('}')) {
+          const rest = file.lines.slice(line, line + 15);
+          const end = rest.findIndex((l) => l.includes('}'));
+          text = [text, ...rest.slice(0, end < 0 ? rest.length : end + 1)].map((l) => l.trim()).join(' ').slice(0, 300);
+        }
         return `- \`${filePath}:${line}\``
           + (holder && !isConfigLeafNode(holder) ? ` in \`${holder.name}\` (${holder.kind})` : '')
           + (comment ? ' (comment)' : '')
