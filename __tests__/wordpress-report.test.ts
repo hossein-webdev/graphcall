@@ -103,6 +103,21 @@ add_action('rest_api_init', 'demo_routes');
     expect(report.ownPrefixes).toEqual(['demo']);
   });
 
+  it('narrows the lists to a folder of the project, and says so', async () => {
+    fx.write('one/a.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_in_one() {}\n");
+    fx.write('two/b.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_in_two() {}\n");
+    const cg = await GraphCall.init(fx.dir(), { silent: true });
+    await cg.indexAll();
+    cg.close();
+    const out = execFileSync(process.execPath, [BIN, 'wp-report', path.join(fx.dir(), 'one')], {
+      encoding: 'utf-8',
+      env: { ...process.env, GRAPHCALL_NO_DAEMON: '1', GRAPHCALL_WASM_RELAUNCHED: '1' },
+    });
+    expect(out).toContain('Only what is under one is listed');
+    expect(out).toContain('demo_in_one');
+    expect(out).not.toContain('demo_in_two');
+  });
+
   it('judges a file WordPress loads, though nothing includes it', async () => {
     fx.write('main.php', "<?php\ndefined('ABSPATH') || exit;\nfunction demo_forgotten() {}\n");
     fx.write('script.php', '<?php\nfunction demo_run_by_hand() {}\n');

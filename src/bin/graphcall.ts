@@ -3638,7 +3638,17 @@ program
       const cg = await openIndexToRead(projectPath);
       try {
         const { buildWpReport } = await import('../graph/wp-report');
-        const report = buildWpReport(cg, { prefixes: options.prefix?.split(',') });
+        // A folder inside an indexed project narrows the lists to it. `.native` gives the on-disk case.
+        let within = '';
+        if (pathArg) {
+          const asked = path.resolve(pathArg);
+          if (!fs.existsSync(asked)) {
+            error(`No such file or folder: ${asked}`);
+            process.exit(1);
+          }
+          within = path.relative(fs.realpathSync.native(projectPath), fs.realpathSync.native(asked)).replace(/\\/g, '/');
+        }
+        const report = buildWpReport(cg, { prefixes: options.prefix?.split(','), within });
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
@@ -3653,6 +3663,7 @@ program
           }
         };
         console.log('Candidates to check, not certainties: WordPress can call code by names the source does not contain.');
+        if (within) console.log(chalk.yellow(`Only what is under ${within} is listed. Hooks are still matched across the whole project at ${projectPath}.`));
         section('Possibly unused functions and methods', report.unreferenced);
         if (report.hooksChecked) {
           section('Your hooks registered but never fired here', report.unfiredHooks);

@@ -158,6 +158,8 @@ const hasPrefix = (hook: string, prefix: string): boolean => {
 export interface WpReportOptions {
   /** The project's own hook prefixes, in place of the ones read from its names. */
   prefixes?: string[];
+  /** List only findings in this folder or file, relative to the project; hooks still match project-wide. */
+  within?: string;
 }
 
 export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpReport {
@@ -253,11 +255,14 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
     .map(({ node }) => ({ name: node.qualifiedName.split('::').slice(-2).join('::'), file: node.filePath, line: node.startLine }));
 
   const byPlace = (a: WpFinding, b: WpFinding): number => a.file.localeCompare(b.file) || a.line - b.line;
+  const { within } = options;
+  const listed = <T extends WpFinding>(rows: T[]): T[] =>
+    rows.filter((r) => !within || r.file === within || r.file.startsWith(`${within}/`)).sort(byPlace);
   return {
-    unreferenced: unreferenced.sort(byPlace),
-    unfiredHooks: unfiredHooks.sort(byPlace),
-    unheardHooks: unheardHooks.sort(byPlace),
-    openRoutes: openRoutes.sort(byPlace),
+    unreferenced: listed(unreferenced),
+    unfiredHooks: listed(unfiredHooks),
+    unheardHooks: listed(unheardHooks),
+    openRoutes: listed(openRoutes),
     ownPrefixes: [...prefixes].sort(),
     hooksChecked: prefixes.length > 0,
     wordpressRoots: roots,
