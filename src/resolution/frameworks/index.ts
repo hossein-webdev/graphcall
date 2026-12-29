@@ -40,6 +40,7 @@ import { expoRouterResolver } from './expo-router';
 import { fabricViewResolver } from './fabric';
 import { cicsResolver } from './cics';
 import { terraformResolver } from './terraform';
+import { schemaResolver } from './schema';
 
 /**
  * All registered framework resolvers
@@ -53,6 +54,8 @@ const FRAMEWORK_RESOLVERS: FrameworkResolver[] = [
   wordpressResolver,
   // Laravel — `config('a.b')`, `env('X')`, `Cache::get('k')` → key nodes
   laravelKeysResolver,
+  // Prisma / SQL — `prisma.user.create()` → `model User`, a foreign key → its table
+  schemaResolver,
   // JavaScript/TypeScript
   expressResolver,
   // Elysia (Bun) — chained `.get('/x', …)` on `new Elysia({ prefix })`, `.group()`, `.use(plugin)` → route nodes

@@ -125,6 +125,10 @@ export const LANGUAGES = [
   'vbnet',
   'erlang',
   'terraform',
+  'html',
+  'css',
+  'prisma',
+  'sql',
   'unknown',
 ] as const;
 

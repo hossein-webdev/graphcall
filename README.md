@@ -61,7 +61,7 @@ Hook names, routes, template paths and data keys must be plain strings; names bu
 
 ## Languages
 
-TypeScript, JavaScript, ArkTS, Python, Go, Rust, Java, C#, VB.NET, PHP, Ruby, C, C++, Objective-C, Metal, CUDA, Swift, Kotlin, Scala, Dart, Svelte, Vue, Astro, Liquid, Pascal/Delphi, Lua, Luau, R, CFML, COBOL, Erlang, Solidity, Terraform/OpenTofu and Nix.
+TypeScript, JavaScript, ArkTS, Python, Go, Rust, Java, C#, VB.NET, PHP, Ruby, C, C++, Objective-C, Metal, CUDA, Swift, Kotlin, Scala, Dart, Svelte, Vue, Astro, Liquid, Pascal/Delphi, Lua, Luau, R, CFML, COBOL, Erlang, Solidity, Terraform/OpenTofu, Nix, Prisma and SQL. JavaScript inside HTML pages is read too, and stylesheets are covered by the text search.
 
 ## Credits and license
 

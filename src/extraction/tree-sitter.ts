@@ -33,6 +33,8 @@ import {
 } from './languages/dart';
 import { cfmlConstructedComponent, cfmlCreatedComponent, isCfIncludeCall } from './languages/cfscript';
 import { LiquidExtractor } from './liquid-extractor';
+import { extractSchema, htmlScripts } from './schema-extractor';
+import { sfcFileNode } from './sfc-script';
 import { RazorExtractor } from './razor-extractor';
 import { SvelteExtractor } from './svelte-extractor';
 import { AstroExtractor } from './astro-extractor';
@@ -11120,6 +11122,14 @@ export function extractFromSource(
       tryKernelExtract(filePath, source, detectedLanguage, 'cfml') ??
       new CfmlExtractor(filePath, source, detectedLanguage,
         (text, language) => extractWithGrammar(filePath, text, language)).extract();
+  } else if (detectedLanguage === 'html') {
+    const scripts = htmlScripts(source);
+    result = scripts === null
+      ? { nodes: [], edges: [], unresolvedReferences: [], errors: [], durationMs: 0 }
+      : extractWithGrammar(filePath, scripts, 'javascript');
+    result.nodes = [sfcFileNode(filePath, source, 'html'), ...result.nodes.filter((n) => n.kind !== 'file')];
+  } else if (detectedLanguage === 'prisma' || detectedLanguage === 'sql') {
+    result = extractSchema(filePath, source, detectedLanguage);
   } else if (isFileLevelOnlyLanguage(detectedLanguage)) {
     // No symbol extraction at this stage — files are tracked at the file-record
     // level only. Framework extractors (Drupal routing yml, Spring `@Value`

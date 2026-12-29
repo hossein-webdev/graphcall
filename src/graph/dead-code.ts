@@ -280,6 +280,9 @@ const MARKUP_HOST_LANGUAGES: ReadonlySet<string> = new Set([
   'blade',
   'erb',
   'handlebars',
+  // Not markup, but used the same unseen way: a table by a query's text, a model by a generated client.
+  'prisma',
+  'sql',
 ]);
 
 /**

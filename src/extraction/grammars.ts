@@ -13,7 +13,7 @@ import { Parser, Language as WasmLanguage } from 'web-tree-sitter';
 import { ExtractionError, Language } from '../types';
 import { isMissingPathError } from '../utils';
 
-export type GrammarLanguage = Exclude<Language, 'svelte' | 'vue' | 'astro' | 'liquid' | 'razor' | 'yaml' | 'twig' | 'xml' | 'properties' | 'unknown'>;
+export type GrammarLanguage = Exclude<Language, 'svelte' | 'vue' | 'astro' | 'liquid' | 'razor' | 'yaml' | 'twig' | 'xml' | 'properties' | 'html' | 'css' | 'prisma' | 'sql' | 'unknown'>;
 
 /**
  * WASM filename map — maps each language to its .wasm grammar file
@@ -102,6 +102,15 @@ export const EXTENSION_MAP: Record<string, Language> = {
   '.yaml': 'yaml',
   // Twig templates (file-level tracking only, no symbol extraction)
   '.twig': 'twig',
+  // A page's scripts are read as JavaScript; stylesheets are only searched for the names written in them.
+  '.html': 'html',
+  '.htm': 'html',
+  '.css': 'css',
+  '.scss': 'css',
+  '.sass': 'css',
+  '.less': 'css',
+  '.prisma': 'prisma',
+  '.sql': 'sql',
   '.rb': 'ruby',
   '.rake': 'ruby',
   '.swift': 'swift',
@@ -518,6 +527,9 @@ function resolveWasmPath(lang: GrammarLanguage): string {
 function expandGrammarLanguages(languages: Language[]): Language[] {
   if (languages.some((l) => l === 'svelte' || l === 'vue' || l === 'astro')) {
     languages = [...languages, 'typescript', 'javascript'];
+  }
+  if (languages.includes('html')) {
+    languages = [...languages, 'javascript'];
   }
   if (languages.includes('vue')) {
     languages = [...languages, 'tsx'];
@@ -1089,6 +1101,7 @@ export function isLanguageSupported(language: Language): boolean {
   if (language === 'twig') return true; // file-level tracking only
   if (language === 'xml') return true; // MyBatis mapper extractor
   if (language === 'properties') return true; // Spring config keys
+  if (language === 'html' || language === 'css' || language === 'prisma' || language === 'sql') return true; // schema-extractor.ts
   if (language === 'unknown') return false;
   return language in WASM_GRAMMAR_FILES;
 }
@@ -1100,6 +1113,7 @@ export function isGrammarLoaded(language: Language): boolean {
   if (language === 'svelte' || language === 'vue' || language === 'astro' || language === 'liquid' || language === 'razor') return true;
   if (language === 'yaml' || language === 'twig') return true; // no WASM grammar needed
   if (language === 'xml' || language === 'properties') return true; // no WASM grammar needed
+  if (language === 'html' || language === 'css' || language === 'prisma' || language === 'sql') return true;
   return languageCache.has(language);
 }
 
@@ -1113,7 +1127,7 @@ export function isGrammarLoaded(language: Language): boolean {
  * indexed rather than skipped, so it must stay in sync with that branch.
  */
 export function isFileLevelOnlyLanguage(language: Language): boolean {
-  return language === 'yaml' || language === 'twig' || language === 'properties';
+  return language === 'yaml' || language === 'twig' || language === 'properties' || language === 'css';
 }
 
 /**
@@ -1122,7 +1136,7 @@ export function isFileLevelOnlyLanguage(language: Language): boolean {
  * `xml`, where only MyBatis mappers yield anything.
  */
 export function yieldsSymbols(language: Language): boolean {
-  return !isFileLevelOnlyLanguage(language) && language !== 'xml' && language !== 'unknown';
+  return !isFileLevelOnlyLanguage(language) && language !== 'xml' && language !== 'html' && language !== 'sql' && language !== 'unknown';
 }
 
 /**
@@ -1232,6 +1246,10 @@ export function getLanguageDisplayName(language: Language): string {
     erlang: 'Erlang',
     terraform: 'Terraform',
     arkts: 'ArkTS',
+    html: 'HTML',
+    css: 'CSS',
+    prisma: 'Prisma',
+    sql: 'SQL',
     unknown: 'Unknown',
   };
   return names[language] || language;

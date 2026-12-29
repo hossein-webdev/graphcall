@@ -309,6 +309,7 @@ export function guardsForFileSync(
 
 /** The languages with rules here — what {@link warmBranchGuardGrammars} loads. */
 export const BRANCH_GUARD_LANGUAGES: readonly Language[] = [
+  'php',
   'typescript',
   'tsx',
   'javascript',

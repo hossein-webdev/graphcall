@@ -214,6 +214,7 @@ const CODE_FAMILY: Record<string, string> = {
   python: 'python', go: 'go', rust: 'rust', php: 'php', ruby: 'ruby', dart: 'dart',
   lua: 'lua', luau: 'lua', r: 'r', erlang: 'erlang', pascal: 'pascal', solidity: 'solidity',
   nix: 'nix', cobol: 'cobol',
+  prisma: 'schema', sql: 'schema',
 };
 
 export function crossesCodeBoundary(a: string, b: string): boolean {

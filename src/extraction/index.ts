@@ -338,6 +338,7 @@ const JVM_BUILD_PACKAGE_DIRS: readonly string[] = [
 /** Gitignore-style patterns for the `ignore` matcher: the dirs above plus a few globs. */
 const DEFAULT_IGNORE_PATTERNS: string[] = [
   ...Array.from(DEFAULT_IGNORE_DIRS, (d) => `${d}/`),
+  '*.min.css',
   '*.egg-info/',     // Python packaging metadata
   // A browser profile left in a project (headless tests): its extension bundles.
   '**/Default/Extensions/',
