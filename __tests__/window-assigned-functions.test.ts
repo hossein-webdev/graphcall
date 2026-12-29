@@ -17,4 +17,17 @@ panel.hidden = function () {};
     const names = nodes.filter((n) => n.kind === 'function').map((n) => n.name).sort();
     expect(names).toEqual(['closeCart', 'openCart']);
   });
+
+  it('finds them inside an IIFE and a ready callback', () => {
+    const { nodes } = extractFromSource('page.js', `
+(function () {
+  window.openCart = function () {};
+  window.closeCart = () => {};
+  panel.hidden = function () {};
+})();
+jQuery(function ($) { globalThis.ready = function () {}; });
+`);
+    const names = nodes.filter((n) => n.kind === 'function').map((n) => n.name).sort();
+    expect(names).toEqual(['closeCart', 'openCart', 'ready']);
+  });
 });

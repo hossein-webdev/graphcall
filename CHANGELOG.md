@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- A `window.openCart = function () {}` written inside an IIFE or a ready callback is now indexed by name. Run `graphcall index` to pick this up.
 - In Python, a module constant read as `settings.FEATURE_X`, or patched by name in a test, now counts in `callers` and `impact`. Run `graphcall index` to pick this up.
 - Laravel keys written as plain strings are searchable: `graphcall callers services.stripe.key` shows what reads and writes a `config`, `env` or `Cache` key, and `keyMethods` in `graphcall.json` names your own readers and writers, such as `SettingsService::get`. Only keys are stored, never values. Run `graphcall index` to pick this up.
 - A React or TypeScript app now links to the API routes in the same repository when it names paths in a constant object (`API.invoices`, `API.invoice(id)`) or calls through an `axios.create` client whose base URL, such as `/api/v1`, comes from the environment. A path that could mean more than one route links to none. Run `graphcall index` to pick this up.
