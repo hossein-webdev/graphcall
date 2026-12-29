@@ -427,6 +427,20 @@ function relationOfKind(kind: string): ReferenceRelation {
   return RELATION_OF[kind as EdgeKind] ?? 'uses';
 }
 
+/** The lines inside `source` that fire `hook`, commented-out ones left out. */
+function firingLines(hook: string, source: Node, lines: readonly string[] | null): number[] {
+  const syntax = SYNTAX[source.language];
+  if (!lines || !syntax) return [];
+  const name = hook.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fires = new RegExp(`\\b(?:do_action|apply_filters)(?:_ref_array|_deprecated)?\\s*\\(\\s*(['"])${name}\\1`);
+  const state: { close: string | null } = { close: null };
+  const found: number[] = [];
+  for (let ln = source.startLine; ln <= Math.min(source.endLine ?? source.startLine, lines.length); ln++) {
+    if (fires.test(codeOf(lines[ln - 1]!, syntax, state, true))) found.push(ln);
+  }
+  return found;
+}
+
 /**
  * The lines where `source` uses `def`, for an edge recorded at the line its
  * source STARTS on (a component that renders another, a route that names its
@@ -438,6 +452,13 @@ export function useLinesFor(
   edge: Edge,
   read: (filePath: string) => readonly string[] | null,
 ): number[] | null {
+  // One edge stands for every time a function fires a WordPress hook: each firing is a use.
+  const hook = edge.metadata?.synthesizedBy === 'wp-hook' || (edge.metadata?.store === 'hook' && edge.kind === 'calls')
+    ? edge.metadata?.event : undefined;
+  if (typeof hook === 'string') {
+    const fired = firingLines(hook, source, read(source.filePath));
+    if (fired.length > 1) return fired;
+  }
   if (!edge.line || (edge.provenance !== 'heuristic' && source.kind !== 'route')) return null;
   const lines = read(source.filePath);
   if (!lines) return null;
