@@ -35,11 +35,7 @@ const HELPER = /(?<![\w$>:]|function\s)(config|env)\s*\(/g;
 const HELPER_CHAIN = /(?<![\w$>:])(config|cache)\s*\(\s*\)\s*->\s*(\w+)\s*\(/g;
 const FACADE = /(?<![\w$])(Config|Cache)\s*::\s*(?:(?:store|tags|driver)\s*\([^()]*\)\s*->\s*)?(\w+)\s*\(/g;
 
-/**
- * shortcut: a named method is matched where the call spells its class
- * (`X::get(`, `app(X::class)->get(`); a call on an injected `$settings` needs
- * the receiver's type and is not read.
- */
+/** Where the call spells its class: `X::get(`, `app(X::class)->get(`. */
 function namedCall({ cls, method }: KeyMethod): RegExp {
   return new RegExp(
     cls
@@ -47,6 +43,72 @@ function namedCall({ cls, method }: KeyMethod): RegExp {
       : String.raw`(?<![\w$>:]|function\s)${method}\s*\(`,
     'g'
   );
+}
+
+const NOT_A_TYPE = String.raw`(?!(?:return|echo|print|clone|throw|include|require|and|or|xor|new|instanceof|global|static|else|case)\b)`;
+const classIs = (written: string | undefined, cls: string): boolean =>
+  (written ?? '').replace(/^\?/, '').split('|').some((t) => t.split('\\').pop() === cls);
+
+/**
+ * Calls of `method` on a variable or property this file shows to be a `cls`:
+ * a typed parameter or property, `new X`, `app(X::class)`, or a property set
+ * from one of those. Returns each match's index and its `(`.
+ */
+function typedCalls(safe: string, cls: string, method: string): Array<{ index: number; open: number }> {
+  if (!safe.includes(cls)) return [];
+  const functions = [...safe.matchAll(/\bfunction\s+&?\s*\w+\s*\(/g)].map((m) => m.index);
+  const bindings = new Map<string, Array<{ index: number; is: boolean }>>();
+  /** Whether `$name` is a `cls` at `at`, by its last declaration or assignment in that function. */
+  const isAt = (name: string, at: number): boolean => {
+    let list = bindings.get(name);
+    if (!list) {
+      list = [];
+      const re = new RegExp(
+        String.raw`(?:(?<![\w\\$])${NOT_A_TYPE}(\??[A-Za-z_\\][\w\\|]*)\s+&?(?:\.\.\.)?)?(?<!::)\$${name}\b(\s*=(?![=>])\s*(?:new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)?)?`,
+        'g'
+      );
+      for (const m of safe.matchAll(re)) {
+        if (m[1]) list.push({ index: m.index, is: classIs(m[1], cls) });
+        else if (m[2]) list.push({ index: m.index, is: classIs(m[3] ?? m[4], cls) });
+      }
+      bindings.set(name, list);
+    }
+    const from = lastBefore(functions, at, (i) => i) ?? 0;
+    const last = lastBefore(list, at, (b) => b.index);
+    return !!last && last.index >= from && last.is;
+  };
+  const properties = new Map<string, boolean>();
+  const isProperty = (name: string): boolean => {
+    let is = properties.get(name);
+    if (is === undefined) {
+      const declared = new RegExp(String.raw`\b(?:private|protected|public|readonly|var)\s+(?:(?:static|readonly)\s+)*(\??[\w\\|]+)\s+&?\$${name}\b`, 'g');
+      const types = [...safe.matchAll(declared)].map((m) => classIs(m[1], cls));
+      if (types.length) is = types.every(Boolean);
+      else {
+        const set = new RegExp(String.raw`\$this\s*->\s*${name}\s*=(?![=>])\s*(?:\$(\w+)\s*;|new\s+([\w\\]+)|(?:app|resolve)\s*\(\s*([\w\\]+)::class)`, 'g');
+        const values = [...safe.matchAll(set)].map((m) => (m[1] ? isAt(m[1], m.index) : classIs(m[2] ?? m[3], cls)));
+        is = values.length > 0 && values.every(Boolean);
+      }
+      properties.set(name, is);
+    }
+    return is;
+  };
+  const call = new RegExp(String.raw`(?:\$this\s*->\s*(\w+)|\$(\w+))\s*\??->\s*${method}\s*\(`, 'g');
+  return [...safe.matchAll(call)]
+    .filter((m) => (m[1] ? isProperty(m[1]) : m[2] !== 'this' && isAt(m[2]!, m.index)))
+    .map((m) => ({ index: m.index, open: m.index + m[0].length - 1 }));
+}
+
+/** The last item of an ascending list that is before `at`. */
+function lastBefore<T>(list: readonly T[], at: number, indexOf: (item: T) => number): T | undefined {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (indexOf(list[mid]!) < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return list[lo - 1];
 }
 
 /** What a file must contain to be worth reading for keys. */
@@ -86,6 +148,7 @@ export function appKeyUses(content: string, methods: readonly KeyMethod[]): Data
   }
   for (const method of methods) {
     for (const m of safe.matchAll(namedCall(method))) add(m.index, openOf(m), method.cls ?? method.method, [method.access]);
+    if (method.cls) for (const { index, open } of typedCalls(safe, method.cls, method.method)) add(index, open, method.cls, [method.access]);
   }
   return out;
 }

@@ -47,6 +47,22 @@ class Billing {
 `,
 };
 
+FILES['app/Http/Mail.php'] = `<?php
+namespace App\\Http;
+
+use App\\Services\\SettingsService;
+
+class Mail {
+    private $old;
+    public function __construct(private SettingsService $settings, SettingsService $old) { $this->old = $old; }
+    public function typed(SettingsService $s) { return $s->get('mail_from'); }
+    public function injected() { return $this->settings->get('mail_name'); }
+    public function assigned() { return $this->old->get('mail_sign'); }
+    public function other(Request $s) { return $s->get('request_field'); }
+    public function untyped($s) { return $s->get('unknown_field'); }
+}
+`;
+
 describe('Laravel keys', () => {
   let root = '';
   let cg: GraphCall;
@@ -74,9 +90,17 @@ describe('Laravel keys', () => {
       .map((row) => `${row.node.name} ${String(row.edges[0]!.metadata!.access)}`)
       .sort();
 
+  it('reads a key from a typed or injected receiver only', () => {
+    expect(access('mail_from')).toEqual(['typed reads']);
+    expect(access('mail_name')).toEqual(['injected reads']);
+    expect(access('mail_sign')).toEqual(['assigned reads']);
+    expect(keys().filter((n) => /_field$/.test(n.name))).toEqual([]);
+  });
+
   it('lists the readers and writers of each literal key', () => {
     expect([...new Set(keys().map((n) => n.name))].sort()).toEqual([
       'BILLING_SECRET', 'billing.mode', 'billing.rate', 'billing.secret', 'billing.seen', 'billing.total', 'invoice_footer',
+      'mail_from', 'mail_name', 'mail_sign',
     ]);
     expect(access('BILLING_SECRET')).toEqual(['billing.php reads']);
     expect(access('billing.secret')).toEqual(['charge reads', 'configure writes']);

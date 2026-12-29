@@ -18,6 +18,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- A `keyMethods` entry in `graphcall.json` now also counts calls on a typed or injected variable, such as `$settings->get('foo_key')`. Keys only, never values. Run `graphcall index` to pick this up.
 - Laravel global and group middleware and jobs built with `new` for `Bus::chain` or `Bus::batch` now reach `handle`, and a job dispatched twice in one function shows both call sites. Run `graphcall index` to pick this up.
 - A call through an alias such as `const A = API.admin.foo; client.get(A.list)`, and a WordPress script's `fetch(base + '/lead/verify')` when only one REST route ends that way, now link to the route. Run `graphcall index` to pick this up.
 - In PHP, a call on a parameter typed with a leading backslash, such as `run(\App\Services\FooService $foo)`, now links to that class's method.
