@@ -154,7 +154,8 @@ export function textBesideQuery(query: string): { texts: string[]; rest: string 
     .replace(/(["'`])([^"'`\n]{3,}?)\1(?=[\s,;:.?!)]|$)/g, (_, _quote, text: string) => { texts.push(text.trim()); return ' '; })
     .replace(/(?<![\w:./-])[a-z][\w-]*(?::[a-z][\w-]*)+(?![\w:/(])/g, (key) => { texts.push(key); return ' '; })
     .replace(/\s+/g, ' ').trim();
-  const left = rest.split(/[\s,;:?!.]+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
+  // `Cart::check` stays one name.
+  const left = rest.split(/[\s,;?!]+/).map((w) => w.replace(/^[('"`.:]+|[)'"`.:]+$/g, '')).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
   return texts.length > 0 && left.length > 0 ? { texts: [...new Set(texts)], rest: left.join(' ') } : null;
 }
 
@@ -162,17 +163,19 @@ export function textBesideQuery(query: string): { texts: string[]; rest: string 
  * `ShopRegistry remove` where the type has no `remove` and other types do: the
  * type and the name asked for. Null when it has one, when nothing has (the name
  * is then a word beside the type's), or when the other name is a symbol of its
- * own: no member of anything, or written like code and defined in a place or
- * two (`ShopRegistry openDrawer`). Both are asked for then.
+ * own, written like code and defined in a place or two (`ShopRegistry
+ * openDrawer`). Both are asked for then.
  */
 export function missingMember(cg: GraphCall, query: string): { type: Node; member: string; elsewhere: Node[] } | null {
   const tokens = queryNameTokens(query).filter((t) => !(t === t.toLowerCase() && QUESTION_WORDS.has(t)));
   if (tokens.length !== 2) return null;
   for (const [typeName, member] of [tokens, [...tokens].reverse()] as [string, string][]) {
+    // `row helper` are two plain words, though C and Go write types that way.
+    if (!WRITTEN_AS_CODE.test(typeName)) continue;
     const types = cg.getNodesByName(typeName).filter((n) => MEMBER_CONTAINER_KINDS.has(n.kind));
     if (types.length !== 1 || !/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(member)) continue;
     const elsewhere = cg.getNodesByName(member).filter((n) => DEFINITION_KINDS.has(n.kind));
-    if (elsewhere.length === 0 || elsewhere.some((n) => memberContainer(cg, n) === null)
+    if (elsewhere.length === 0
       || ((WRITTEN_AS_CODE.test(member) || CODE_ONLY.test(member)) && elsewhere.length <= 3)
       || cg.getChildren(types[0]!.id).some((n) => n.name === member)) return null;
     return { type: types[0]!, member, elsewhere };
@@ -317,7 +320,14 @@ export interface LoneName {
   defs: Node[];
   /** Code names beside them that the index has nowhere. */
   missing: string[];
+  /** Code names no symbol has, which a signature, a string or a comment writes. */
+  written: string[];
+  /** Plain words that name more symbols than an answer can show. */
+  common: string[];
 }
+
+/** Words joined by hyphens with a digit or two capitals in them (`CASE-02-pending`), not `re-index`. */
+const LABEL = /^(?=.*(?:\d|[A-Z]{2}))[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/;
 
 /** Plain words beside a name past which a query is describing something. */
 const MAX_STRAY_WORDS = 2;
@@ -329,20 +339,26 @@ const MAX_LISTED_WORDS = 6;
  * (`a_b`, `camelCase`, `a.b`), and beside it code names the index lacks or a
  * plain word or two. They ask about that name. A plain word the index defines
  * is asked about too, unless the query is a question (`how does submitOrder
- * reach transition`), which the general path answers. Null for any other query, and for a code name the index
- * has but not as one to three definitions.
+ * reach transition`), which the general path answers. A code name no symbol has
+ * but a string or a comment does is text to find; a plain word that names many
+ * symbols is said to and left out. Null for any other query, and for a code name
+ * the index has but not as one to three definitions.
  */
 export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: string) => boolean): LoneName | null {
   const names: string[] = [];
   const defs: Node[] = [];
   const missing: string[] = [];
+  const written: string[] = [];
+  const common: string[] = [];
   const words: string[] = [];
+  // `CASE-02`: a label, which no symbol is named. A text may write it.
+  for (const raw of query.split(/[\s,;?!'"`()]+/)) if (LABEL.test(raw)) written.push(raw);
   for (const token of queryNameTokens(query)) {
     if (token === token.toLowerCase() && QUESTION_WORDS.has(token)) continue;
     if (!CODE_ONLY.test(token) || hasCjk(token)) { words.push(token); continue; }
     const found = oneSymbolDefinitions(cg, token);
     if (found) { names.push(token); defs.push(...found); }
-    else if (cg.getNodesByName(token).length === 0 && isMissing(token)) missing.push(token);
+    else if (cg.getNodesByName(token).length === 0) (isMissing(token) ? missing : written).push(token);
     else return null;
   }
   if (names.length !== 1 || words.length > (SENTENCE.test(query) ? MAX_STRAY_WORDS : MAX_LISTED_WORDS)) return null;
@@ -350,10 +366,11 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
   for (const word of words) {
     const found = oneSymbolDefinitions(cg, word);
     if (found && !SENTENCE.test(query)) { names.push(word); defs.push(...found); }
-    else if (cg.getNodesByName(word).length > 0) return null;
-    else stray++;
+    else if (cg.getNodesByName(word).length === 0) stray++;
+    else if (SENTENCE.test(query)) return null;
+    else common.push(word);
   }
-  return missing.length + stray + names.length > 1 ? { names, defs, missing } : null;
+  return missing.length + written.length + common.length + stray + names.length > 1 ? { names, defs, missing, written, common } : null;
 }
 
 /** The node the index keeps for a hook's name (`do_action('x')`, `add_action('x', …)`). */
@@ -908,7 +925,9 @@ function renderFooter(
   const listed = siblings.flatMap((s) => [s.def, ...s.refs.sites.map((site) => site.owner)])
     .filter((n): n is Node => n !== null && n.kind !== 'file' && n.kind !== 'module');
   // Another language's code (`m.get(` for a PHP `get`) is another name; its strings may name this one.
-  const family = languageFamily(def.language);
+  // A page's scripts are JavaScript, whatever the page is written in.
+  const family = [...languageFamily(def.language)];
+  if (family.includes('javascript')) family.push('html', ...(ctx.cg.getNodesByName(def.name).some((n) => n.language === 'php') ? [] : ['php']));
   // A method's name alone (`.add(`) is written for every other type's method too.
   const own = memberContainer(ctx.cg, def);
   const names = (h: TextMentions['hits'][number]): boolean =>

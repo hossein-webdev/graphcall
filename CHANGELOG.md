@@ -18,6 +18,14 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- Code written inside a closure is now followed in WordPress plugins: a hook or REST route whose callback is a `function () { … }` shows every step inside it, and `callers` names the closure. Run `graphcall index` to pick this up.
+- The flow outline now also shows requests to other servers and mail sent (`wp_remote_post`, `wp_mail`), opens the main function even when it is long, lists error handling last, and gives every condition a repeated helper runs under.
+- Laravel middleware is now listed in the order a request runs it, with the global middleware from `bootstrap/app.php` first and `auth` ahead of your own aliases. Run `graphcall index` to pick this up.
+- A table created by a Laravel migration is now searchable by name, with its model and what creates or changes it. WordPress tables named through a helper such as `self::t('orders')` are found too. Run `graphcall index` to pick this up.
+- A WordPress script that calls `fetch(API + '/order')`, where `API` is `location.origin + '/wp-json/shop/v1'`, now links to that REST route. Run `graphcall index` to pick this up.
+- `graphcall_explore` answers a message and a method asked together with only the lines around the message, a quoted sentence that is written nowhere with one line saying so, and names asked with a page or stylesheet with their lines in that file.
+- `graphcall_explore` answers the exact name in a query and adds one line about the words your project doesn't have, such as a ticket label.
+- The text search now covers large projects whole, so a class of your own stylesheet is no longer reported as not indexed beside many big generated pages.
 - The flow outline for a route or a hook now lists every main step before opening any of them, so the step that saves the data is never cut off. Steps are in the order they run, and handlers written inside the route are included. Run `graphcall index` to pick this up.
 - The flow outline now shows database reads and writes, through `$wpdb` or Prisma, and who may call a WordPress REST route, from its `permission_callback`.
 - Database tables a WordPress plugin uses through `$wpdb` or creates with `dbDelta` are now searchable by name, with what reads and writes each. Run `graphcall index` to pick this up.
@@ -130,6 +138,7 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- In PHP, `$request->validated()` on a class that only inherits it no longer links to another class that overrides it, and Laravel's own helpers such as `config()` no longer link to a same-named function of another program in the repository. Run `graphcall index` to pick this up.
 - `wp-report` lists a route registered with two methods once instead of printing the same line twice.
 - `callers` now lists every line when one method fires the same WordPress hook several times.
 - A question whose only code name does not exist now gets a short not-found answer from `graphcall_explore` instead of unrelated code.

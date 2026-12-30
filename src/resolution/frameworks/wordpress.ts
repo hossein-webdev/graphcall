@@ -24,7 +24,7 @@ import type { Node } from '../../types';
 import type { FrameworkResolver, ResolutionContext } from '../types';
 import { inPhpString, stripCommentsForRegex } from '../strip-comments';
 import { argumentsAt } from '../call-arguments';
-import { makeLineAt } from '../synth-utils';
+import { makeLineAt, placeAt } from '../synth-utils';
 import { scanCall } from './express';
 import { isTestPath } from '../../search/query-utils';
 
@@ -40,10 +40,13 @@ export const codeCalls = (safe: string, re: RegExp): RegExpMatchArray[] =>
 
 export interface RestRoute {
   line: number;
+  /** Where the `register_rest_route` call starts. */
+  index: number;
   method: string;
   path: string;
   /** The `callback` and `permission_callback` values, as written. */
   callbacks: string[];
+  callback?: string;
   /** The `permission_callback` value, as written; absent when the route has none. */
   permission?: string;
 }
@@ -121,6 +124,7 @@ export function phpString(arg: string | undefined, constants: ReadonlyMap<string
 
 export interface RestEndpoint {
   line: number;
+  index: number;
   /** The first two arguments, as written. */
   namespace: string;
   route: string;
@@ -145,7 +149,7 @@ export function restEndpoints(safe: string): RestEndpoint[] {
         if (pair) values.set(pair[1]!, pair[2]!);
       }
       // Without a callback the options are elsewhere: a variable, a merge, a spread.
-      out.push({ line, namespace, route, values: values.has('callback') ? values : null });
+      out.push({ line, index: m.index, namespace, route, values: values.has('callback') ? values : null });
     }
   }
   return out;
@@ -159,7 +163,7 @@ export function restEndpoints(safe: string): RestEndpoint[] {
 export function restRoutes(safe: string): RestRoute[] {
   const out: RestRoute[] = [];
   const constants = phpConstants(safe);
-  for (const { line, values, ...written } of restEndpoints(safe)) {
+  for (const { line, index, values, ...written } of restEndpoints(safe)) {
     const namespace = phpString(written.namespace, constants);
     const route = phpString(written.route, constants);
     if (!namespace || route === null || !values) continue;
@@ -172,10 +176,61 @@ export function restRoutes(safe: string): RestRoute[] {
     const methods = constant ? METHODS[constant] ?? 'GET' : asked;
     const callbacks = ['callback', 'permission_callback'].flatMap((k) => values.get(k) ?? []);
     for (const method of methods.toUpperCase().match(/\b(?:GET|POST|PUT|PATCH|DELETE)\b/g) ?? []) {
-      out.push({ line, method, path: `/${path}`, callbacks, permission: values.get('permission_callback') });
+      out.push({ line, index, method, path: `/${path}`, callbacks, callback: values.get('callback'), permission: values.get('permission_callback') });
     }
   }
   return out;
+}
+
+/** A function written where a callback goes: `function ($x) use ($y) {…}`, `static fn () => …`. */
+const CLOSURE = /^(?:static\s+)?(?:function\s*&?\s*\(|fn\s*&?\s*\()/;
+const CLOSURE_PREFIX = 'function:wp-closure:';
+
+/** The id of the node of the closure `written` as an argument of the call at `from`; null when it is no closure. */
+export function closureNodeId(filePath: string, safe: string, written: string | undefined, from: number): string | null {
+  if (!written || !CLOSURE.test(written)) return null;
+  const { line, column } = placeAt(safe, safe.indexOf(written, from));
+  return `${CLOSURE_PREFIX}${filePath}:${line}:${column}`;
+}
+
+/**
+ * One function node per closure registered on a hook or answering a REST route,
+ * named after it. What the closure calls is its own (see `closures` on the
+ * extraction result), so a flow goes on into it as into a named callback.
+ */
+function closureNodes(filePath: string, safe: string, routes: readonly RestRoute[], now: number): Node[] {
+  const nodes = new Map<string, Node>();
+  const add = (written: string | undefined, from: number, of: string): void => {
+    const id = closureNodeId(filePath, safe, written, from);
+    if (!id || nodes.has(id)) return;
+    const start = safe.indexOf(written!, from);
+    const [first, last] = [placeAt(safe, start), placeAt(safe, start + written!.length)];
+    nodes.set(id, {
+      id,
+      kind: 'function',
+      name: `{closure:${of}}`,
+      qualifiedName: `${filePath}::{closure:${of}}`,
+      signature: /^[^{=]*/.exec(written!)![0].replace(/\s+/g, ' ').trim(),
+      filePath,
+      startLine: first.line,
+      endLine: last.line,
+      startColumn: first.column,
+      endColumn: last.column,
+      language: 'php',
+      updatedAt: now,
+    });
+  };
+  const constants = phpConstants(safe);
+  for (const m of codeCalls(safe, REGISTER)) {
+    const args = argumentsAt(safe, m.index! + m[0].length - 1);
+    const hook = args && CLOSURE.test(args[1] ?? '') ? phpString(args[0], constants) : null;
+    if (hook) add(args![1], m.index!, hook);
+  }
+  // A closure answering several methods is one function, named after the first.
+  for (const route of routes) {
+    if (route.callback) add(route.callback, route.index, `${route.method} ${route.path}`);
+  }
+  return [...nodes.values()];
 }
 
 export type DataAccess = 'creates' | 'defines' | 'reads' | 'writes';
@@ -217,8 +272,10 @@ export function dataUses(safe: string): DataUse[] {
 export const TABLE_STORE = 'database table';
 const WPDB = String.raw`\$(?:this->)?wpdb`;
 const PREFIX = String.raw`${WPDB}->(?:base_)?prefix`;
+/** A helper that puts the project's prefix before the name it is given: `self::t('orders')`. */
+const NAMED_TABLE = String.raw`(?:\$this->|\\?\w+::)\w+\(\s*['"]\w+['"]\s*\)`;
 /** A variable, property or helper that holds a table's name. */
-const HOLDER = String.raw`\$\w+(?:->\w+)?(?:\(\))?|(?:self|static)::\$?\w+(?:\(\))?`;
+const HOLDER = String.raw`${NAMED_TABLE}|\$\w+(?:->\w+)?(?:\(\))?|(?:self|static)::\$?\w+(?:\(\))?`;
 const TABLE_SCAN = new RegExp([
   String.raw`\bfunction\s+&?(?<fn>\w+)\s*\(`,
   String.raw`(?<holder>${HOLDER})(?:\[\])?\s*\.?=(?![=>])\s*(?=(?<value>[^;]{0,2000}))`,
@@ -252,6 +309,10 @@ export function tableUses(safe: string): DataUse[] {
     if (inside) return inside[1]!;
     const core = new RegExp(`^["'\`]?\\{?${WPDB}->(\\w+)\\}?["'\`]?$`).exec(text);
     if (core) return NOT_A_TABLE.has(core[1]!) ? null : core[1]!;
+    // Only a table's name is written where one goes, so the helper need not be read.
+    // shortcut: the node has the name as given (`orders`), not with the helper's own prefix.
+    const helped = new RegExp(`^["'\`]?\\{?${NAMED_TABLE}\\}?["'\`]?$`).test(text) ? /['"](\w+)['"]\s*\)/.exec(text)?.[1] : null;
+    if (helped) return helped;
     const held = /^["'`]?\{?([$\w>:()-]+?)\}?["'`]?$/.exec(text)?.[1]?.replace(/^static::/, 'self::').replace(/^\$this->(\w+\(\))$/, 'self::$1');
     const value = held && (locals.get(held) ?? kept.get(held));
     return value && /^\w+$/.test(value) ? value : null;
@@ -465,10 +526,12 @@ export const wordpressResolver: FrameworkResolver = {
 
   extract(filePath, content) {
     const rest = content.includes('register_rest_route');
-    if (!rest && !DATA_HINT.test(content)) return { nodes: [], references: [] };
+    const hooks = /add_(?:action|filter)\b/.test(content);
+    if (!rest && !hooks && !DATA_HINT.test(content)) return { nodes: [], references: [] };
     const now = Date.now();
     const safe = stripCommentsForRegex(content, 'php');
-    const nodes = (rest ? restRoutes(safe) : []).map(
+    const routes = rest ? restRoutes(safe) : [];
+    const nodes = routes.map(
       (r): Node => ({
         id: `route:${filePath}:${r.line}:${r.method}:${r.path}`,
         kind: 'route',
@@ -483,6 +546,7 @@ export const wordpressResolver: FrameworkResolver = {
         updatedAt: now,
       }),
     );
-    return { nodes: nodes.concat(dataNodes(filePath, safe, now)), references: [] };
+    const closures = closureNodes(filePath, safe, routes, now);
+    return { nodes: nodes.concat(dataNodes(filePath, safe, now)), references: [], closures };
   },
 };

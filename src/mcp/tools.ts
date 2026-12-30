@@ -444,6 +444,14 @@ function camelDefiners(cg: GraphCall, token: string): Node[] {
 
 /** Lines listed for a name that is only written. */
 const MAX_WRITTEN_LINES = 10;
+/** Lines shown before and after a text found inside the definition asked for with it. */
+const LINES_AROUND_TEXT = 8;
+/** A line as listed: whole when short, else the part around `name` (a page's script can be one line). */
+function lineAround(line: string, name: string): string {
+  const text = line.trim();
+  const from = Math.max(0, text.indexOf(name) - 80);
+  return text.length <= 160 ? text : `${from > 0 ? '…' : ''}${text.slice(from, from + 160)}`;
+}
 /** Of those, the style rules of a class that markup also uses. */
 const MAX_WRITTEN_RULES = 4;
 const MAX_RULE_CHARS = 300;
@@ -5001,6 +5009,15 @@ export class ToolHandler {
       }
     } catch { /* never fail an explore call */ }
 
+    if (pinnedFiles.length === 1 && unresolvedPathSpans.length === 0 && lineAnchors.length === 0) {
+      const inFile = this.writtenInFileAnswer(cg, projectRoot, pinnedFiles[0]!, matchQuery);
+      if (inFile) {
+        return { ...this.textResult(inFile), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: inFile.length,
+        } };
+      }
+    }
+
     // A query that names ONE symbol — "what is X", "who calls X", "what breaks
     // if X changes" — gets its definition and every line that depends on it,
     // sized to the symbol rather than to the budget (#3407). A query that pins
@@ -5016,6 +5033,7 @@ export class ToolHandler {
       // A name that is only written, in a string or a comment: those lines.
       const written = searchable
         ? this.writtenNameAnswer(cg, projectRoot, writtenNameQuery(rawQuery) ?? writtenNameQuery(matchQuery)) ?? this.missingMemberAnswer(cg, matchQuery)
+          ?? this.quotedNowhereAnswer(cg, projectRoot, rawQuery)
         : null;
       if (written) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no symbol has the name, lines write it');
@@ -8824,6 +8842,11 @@ export class ToolHandler {
       // The whole string as written may be a name (a constant, a route).
       if (cg.getNodesByName(matchQuery.trim()).length > 0) return null;
       if (this.missingNames(cg, names).length < names.length) return null;
+      const written = names.slice(0, MAX_WRITTEN_RULES).flatMap((name) => this.writtenNameAnswer(cg, projectRoot, name) ?? []);
+      if (written.length > 0) {
+        const rest = names.filter((name) => !written.some((text) => text.startsWith(`\`${name}\``)));
+        return [...written, ...(rest.length > 0 ? [notInIndexNote(rest, false)] : [])].join('\n\n');
+      }
       const near = closestNames(cg, names);
       return `No relevant code found for "${query}"\n\n${notInIndexNote(names, false)}`
         + (near.length > 0
@@ -8890,7 +8913,7 @@ export class ToolHandler {
           if (node.kind === 'file' || node.kind === 'import' || node.startLine > line || node.endLine < line) continue;
           if (!holder || node.endLine - node.startLine < holder.endLine - holder.startLine) holder = node;
         }
-        const text = 'text' in hit ? (hit as { text: string }).text : (file.lines[line - 1] ?? '').trim().slice(0, 160);
+        const text = 'text' in hit ? (hit as { text: string }).text : lineAround(file.lines[line - 1] ?? '', name);
         return `- \`${filePath}:${line}\``
           + (holder && !isConfigLeafNode(holder) ? ` in \`${holder.name}\` (${holder.kind})` : '')
           + (comment ? ' (comment)' : '')
@@ -8925,13 +8948,19 @@ export class ToolHandler {
     cg: GraphCall, projectRoot: string, args: Record<string, unknown>, namedSizing: boolean, driftCache: Map<string, boolean>,
   ): Promise<ToolResult | null> {
     try {
-      const query = textBesideQuery(String(args.query));
+      const query = textBesideQuery(String(args.query)) ?? this.unquotedText(cg, projectRoot, String(args.query));
       if (!query) return null;
-      const written = query.texts.slice(0, 3).map((text) => this.writtenNameAnswer(cg, projectRoot, text));
-      if (written.some((text) => text === null)) return null;
-      const head = written.join('\n\n');
       const words = query.rest.split(' ');
       const named = words.filter((word) => oneSymbolDefinitions(cg, word) && (codeShapedQueryTokens(word).length > 0 || !QUESTION_WORDS.has(word)));
+      const inside = named.length === 1 && query.texts.length === 1 ? this.textInsideAnswer(cg, projectRoot, query.texts[0]!, named[0]!) : null;
+      if (inside) {
+        return { ...this.textResult(inside), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query: String(args.query), files: [], sourceBytes: 0, responseBytes: inside.length,
+        } };
+      }
+      const written = query.texts.slice(0, 3).map((text) => this.writtenNameAnswer(cg, projectRoot, text) ?? this.writtenNowhere(cg, projectRoot, text));
+      if (written.some((text) => text === null)) return null;
+      const head = written.join('\n\n');
       if (named.length > 0) {
         const rest = await this.handleExplore({ ...args, query: named.join(' ') }, namedSizing, driftCache);
         const first = rest.content[0];
@@ -8952,6 +8981,96 @@ export class ToolHandler {
     }
   }
 
+  /**
+   * `"Please confirm" Cart::check`: the lines around the text in that one
+   * definition. Null when the text is not in it.
+   */
+  private textInsideAnswer(cg: GraphCall, projectRoot: string, text: string, name: string): string | null {
+    const defs = (oneSymbolDefinitions(cg, name) ?? []).filter((n) => !isConfigLeafNode(n));
+    const { hits } = this.textMentions(cg, projectRoot, text);
+    const own = hits.flatMap((hit) => {
+      const def = defs.find((n) => n.filePath === hit.filePath && n.startLine <= hit.line && hit.line <= n.endLine);
+      return def ? [{ ...hit, def }] : [];
+    });
+    if (own.length === 0) return null;
+    const out: string[] = [];
+    for (const { filePath, line, def } of own.slice(0, MAX_WRITTEN_RULES)) {
+      const abs = validatePathWithinRoot(projectRoot, filePath);
+      if (!abs) return null;
+      const lines = readFileSync(abs, 'utf-8').split(/\r?\n/);
+      const from = Math.max(def.startLine, line - LINES_AROUND_TEXT);
+      const shown = lines.slice(from - 1, Math.min(def.endLine, line + LINES_AROUND_TEXT));
+      out.push(`\`${filePath}:${line}\` in \`${displayName(def)}\` (lines ${def.startLine}-${def.endLine})`, '',
+        '```' + def.language, ...shown.map((l, i) => `${from + i}\t${l.length > 400 ? `${l.slice(0, 400)}…` : l}`), '```', '');
+    }
+    const others = hits.filter((h) => !own.some((o) => o.filePath === h.filePath && o.line === h.line));
+    out.push(`> Only the lines around the text: ask for \`${name}\` alone to get all of it.${others.length > 0
+      ? ` The text is also written at ${others.slice(0, 5).map((h) => `\`${h.filePath}:${h.line}\``).join(', ')}${others.length > 5 ? `, +${others.length - 5} more` : ''}.` : ''}`);
+    return out.join('\n');
+  }
+
+  /**
+   * `Please confirm the order Cart::check`: a sentence some file writes word for
+   * word, with one exact name before or after it. Null for any other query.
+   */
+  private unquotedText(cg: GraphCall, projectRoot: string, query: string): { texts: string[]; rest: string } | null {
+    const tokens = query.trim().split(/\s+/);
+    const isName = (token: string | undefined): boolean => {
+      const word = (token ?? '').replace(/[(),;:.!?]+$/, '');
+      return codeShapedQueryTokens(word).length > 0 && oneSymbolDefinitions(cg, word) !== null;
+    };
+    const at = isName(tokens[0]) ? 0 : isName(tokens[tokens.length - 1]) ? tokens.length - 1 : -1;
+    if (at < 0 || tokens.length < 4) return null;
+    const text = tokens.filter((_, i) => i !== at).join(' ').replace(/[.,;:!?]+$/, '');
+    const { hits } = this.textMentions(cg, projectRoot, text);
+    return hits.length > 0 ? { texts: [text], rest: tokens[at]!.replace(/[(),;:.!?]+$/, '') } : null;
+  }
+
+  /** A query that is one quoted sentence, written nowhere: its words filled the answer with unrelated files. */
+  private quotedNowhereAnswer(cg: GraphCall, projectRoot: string, query: string): string | null {
+    const text = /^\s*(["'`])(\S+(?: \S+)+)\1\s*$/.exec(query)?.[2];
+    return text ? this.writtenNowhere(cg, projectRoot, text) : null;
+  }
+
+  /** Said of a quoted text no indexed file writes; null for an unquoted key, which may be words. */
+  private writtenNowhere(cg: GraphCall, projectRoot: string, text: string): string | null {
+    if (!/\s/.test(text)) return null;
+    const { hits, searched } = this.textMentions(cg, projectRoot, text);
+    if (hits.length > 0) return null;
+    return `"${text}" is not written on any line of ${searched ? `the ${cg.getFiles().length} indexed files` : 'the files searched (not every indexed file was: they are too large to read in one call)'}.`
+      + ' A text joined from parts, split over lines, or kept in a file the index leaves out is not found this way. Ask without the quotes to search by its words.';
+  }
+
+  /**
+   * Names asked for with a page or a stylesheet (`openMenu pages/home.html`):
+   * the lines of that file that write them. Such a file has few symbols or none,
+   * and the names led to other files. Null when it defines one of them.
+   */
+  private writtenInFileAnswer(cg: GraphCall, projectRoot: string, filePath: string, words: string): string | null {
+    try {
+      const nodes = cg.getNodesInFile(filePath);
+      const language = nodes[0]?.language ?? cg.getFiles().find((f) => f.path === filePath)?.language;
+      if (language !== 'html' && language !== 'css') return null;
+      const names = [...new Set(words.split(/[\s,;?!]+/).map((w) => w.replace(/^[('"`.#]+|[)'"`.:]+$/g, '')))]
+        .filter((w) => w.length > 1 && !QUESTION_WORDS.has(w.toLowerCase())).slice(0, 8);
+      if (names.length === 0 || nodes.some((n) => names.includes(n.name))) return null;
+      const abs = validatePathWithinRoot(projectRoot, filePath);
+      const content = abs ? readFileSync(abs, 'utf-8') : null;
+      if (content === null) return null;
+      const lines = content.split(/\r?\n/);
+      const parts = names.map((name) => {
+        const { hits } = findTextMentions([{ path: filePath, language }], () => content, name);
+        return hits.length === 0 ? `\`${name}\` is not written in it.`
+          : [`\`${name}\`:`, ...hits.slice(0, MAX_WRITTEN_LINES).map((h) => `- :${h.line}  \`${lineAround(lines[h.line - 1] ?? '', name).replace(/`/g, "'")}\``),
+            ...(hits.length > MAX_WRITTEN_LINES ? [`- +${hits.length - MAX_WRITTEN_LINES} more lines`] : [])].join('\n');
+      });
+      if (parts.every((part) => part.endsWith('not written in it.'))) return null;
+      return `\`${filePath}\` (${language}, ${lines.length} lines) has no symbol of ${names.length === 1 ? 'that name' : 'those names'}. It writes them here:\n\n${parts.join('\n\n')}`;
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
   /** `ShopRegistry remove`, when the class has no such member: said, with the members it has. */
   private missingMemberAnswer(cg: GraphCall, matchQuery: string): string | null {
     try {
@@ -8965,7 +9084,7 @@ export class ToolHandler {
         '',
         members.length > 0 ? `Its members: ${shown.join(', ')}${members.length > shown.length ? `, +${members.length - shown.length} more` : ''}.` : 'The index lists no members for it.',
         '',
-        `\`${member}\` is defined on: ${elsewhere.slice(0, 8).map((n) => `\`${displayName(n)}\` (\`${n.filePath}:${n.startLine}\`)`).join(', ')}${elsewhere.length > 8 ? `, +${elsewhere.length - 8} more` : ''}.`,
+        `\`${member}\` is defined at: ${elsewhere.slice(0, 8).map((n) => `\`${displayName(n)}\` (\`${n.filePath}:${n.startLine}\`)`).join(', ')}${elsewhere.length > 8 ? `, +${elsewhere.length - 8} more` : ''}.`,
       ].join('\n');
     } catch {
       return null; // never fail an explore call: the general path answers instead
@@ -9046,11 +9165,23 @@ export class ToolHandler {
     try {
       const lone = loneNameQuery(cg, matchQuery, (name) => this.missingNames(cg, [name]).length === 1);
       if (!lone) return null;
-      if (lone.names.length > 1) {
+      const texts: string[] = [];
+      for (const name of lone.written) {
+        const text = this.writtenNameAnswer(cg, projectRoot, name);
+        if (text) texts.push(text);
+        // Part of a longer name, which the general path finds. A label (`CASE-02`) is not.
+        else if (isIdentifierShapedToken(name)) return null;
+        else lone.missing.push(name);
+      }
+      if (lone.names.length > 1 && texts.length === 0 && lone.common.length === 0) {
         const anchors = { names: lone.names, defs: lone.defs, written: [...lone.names, ...lone.missing] };
         return this.exploreNamed(cg, anchors, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
       }
-      const note = lone.missing.length > 0 ? `${notInIndexNote(lone.missing, true)}\n\n` : '';
+      const note = [
+        ...texts,
+        lone.missing.length > 0 ? notInIndexNote(lone.missing, true) : '',
+        lone.common.length > 0 ? `> ${lone.common.map((word) => `\`${word}\` names ${cg.getNodesByName(word).length} symbols`).join(', ')}: left out here. Ask for one with its class or file.` : '',
+      ].filter(Boolean).map((part) => `${part}\n\n`).join('');
       return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
         'one name beside other words', (ctx) => {
           const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, lone.names[0]!, lone.defs);
@@ -9208,7 +9339,7 @@ export class ToolHandler {
     return findTextMentions(cg.getFiles(), (filePath) => {
       try {
         const abs = validatePathWithinRoot(projectRoot, filePath);
-        return abs ? readFileSync(abs, 'utf-8') : null;
+        return abs ? readFileSync(abs) : null;
       } catch {
         return null; // deleted since indexing
       }

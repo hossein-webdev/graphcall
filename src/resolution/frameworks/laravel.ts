@@ -317,6 +317,22 @@ export function laravelRootOf(file: string, context: ResolutionContext): string 
   return isLaravelRoot('', context) ? '' : null;
 }
 
+/** Laravel's global functions an app calls unqualified; no other app's function of the name answers one. */
+const HELPERS = new Set(('abort abort_if abort_unless app app_path asset auth back base_path bcrypt blank broadcast cache class_basename collect '
+  + 'config config_path cookie csrf_field csrf_token data_fill data_get data_set database_path dd decrypt dispatch dispatch_sync dump e encrypt env event '
+  + 'fake filled info logger method_field mix now old optional policy public_path redirect report report_if request rescue resolve '
+  + 'resource_path response retry route secure_asset secure_url session storage_path str tap throw_if throw_unless to_route today trans trans_choice '
+  + 'url validator value view with __').split(' '));
+
+/** Whether a call of `name` in `from` is Laravel's own helper, and the function at `definedIn` belongs to other code in the repository. */
+export function isLaravelHelperCall(name: string, from: string, definedIn: string, context: ResolutionContext): boolean {
+  if (!HELPERS.has(name)) return false;
+  const root = laravelRootOf(from, context);
+  return root !== null && (laravelRootOf(definedIn, context) !== root || !isAppCode(definedIn.slice(root.length)));
+}
+/** A folder of a Laravel app that its own autoloader reads; in a repository whose root is the app, other programs sit beside them. */
+const isAppCode = (path: string): boolean => /^(?:app|bootstrap|config|database|lang|packages|modules|resources|routes|src|support|tests|vendor|helpers)\/|^[^/]+$/i.test(path);
+
 /** The candidates the app at `root` can reach: its own first, else those in no app at all. */
 export function inApp(nodes: Node[], root: string | null, context: ResolutionContext): Node[] {
   const own = nodes.filter((n) => laravelRootOf(n.filePath, context) === root);

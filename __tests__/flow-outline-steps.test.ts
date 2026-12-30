@@ -100,10 +100,10 @@ describe('flow outline steps', () => {
     expect(short).toContain('Not every step is opened');
   });
 
-  it('counts the calls of a helper on many exits instead of giving the first one\'s condition', async () => {
+  it('counts the calls of a helper on many exits, with the condition of each', async () => {
     const line = (await outline('POST /shops/:id/feed')).split('\n').find((l) => l.includes('- fail'))!;
     expect(line).toContain('fail (3 calls)');
-    expect(line).not.toContain('only if');
+    expect(line.match(/only if|or if/g)).toEqual(['only if', 'or if', 'or if']);
   });
 
   it('prints a long condition once, and a logger every step calls on one line', async () => {

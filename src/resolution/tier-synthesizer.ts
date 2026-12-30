@@ -292,8 +292,19 @@ const CONSTANT_REF = /^([A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*)*)\s*(\()
 const ARROW_HEAD = /^(?:async\s+)?(?:\((?:[^()]|\([^()]*\))*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\] |]+?)?\s*=>\s*/;
 const TEMPLATE_REF = /\$\{\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*\}/g;
 
+/** `var API = location.origin + '/wp-json/shop/v1'`, at any depth: a plugin's script is one wrapped function. */
+const WP_REST_BASE = /\b(?:var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*(?=[^;\n]{0,120}?['"`]\/wp-json\/)/g;
+
 function topConstants(safe: string): Map<string, number> {
   const out = new Map<string, number>();
+  if (safe.includes('/wp-json/')) {
+    const twice = new Set<string>();
+    for (const m of safe.matchAll(WP_REST_BASE)) {
+      if (out.has(m[1]!)) twice.add(m[1]!);
+      out.set(m[1]!, m.index + m[0].length);
+    }
+    for (const name of twice) out.delete(name);
+  }
   TOP_CONST.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = TOP_CONST.exec(safe)) !== null) out.set(m[1]!, m.index + m[0].length);
@@ -583,7 +594,8 @@ function matchHttp(site: HttpSite, routes: readonly HttpRoute[]): HttpRoute | nu
       (r) =>
         r.segs[0] === 'wp-json' &&
         (r.method === 'ALL' || r.method === 'ANY' || r.method === site.method) &&
-        r.segs.length > site.segs.length &&
+        // `location.origin + '/wp-json/shop/v1/order'` is the whole path.
+        (r.segs.length > site.segs.length || site.segs[0] === 'wp-json') &&
         scorePath(site.segs, r.segs.slice(-site.segs.length)) !== null
     );
     return ending.length === 1 ? ending[0]! : null;
@@ -742,9 +754,12 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     let literal = pathLiteral(ctx, facts, first, cache);
     const concat = literal === null ? BASE_PLUS_PATH.exec(first) : null;
     if (concat) {
-      const base = pathLiteral(ctx, facts, concat[1]!, cache);
-      wpTail = base === null || base.includes(HOLE);
-      literal = wpTail ? concat[3]! : base!.replace(/\/$/, '') + concat[3]!;
+      let base = pathLiteral(ctx, facts, concat[1]!, cache);
+      // `API = location.origin + '/wp-json/shop/v1'`: the written half names the server.
+      if (base === null) base = baseValue(ctx, facts, concat[1]!, cache);
+      if (base.startsWith(`${HOLE}/wp-json/`)) base = base.slice(1);
+      wpTail = base.includes(HOLE);
+      literal = wpTail ? concat[3]! : base.replace(/\/$/, '') + concat[3]!;
     }
     // A script's own code, outside any function, sends its requests from the file.
     const source = fn ?? (wpTail ? facts.nodes.find((n) => n.kind === 'file') : undefined);

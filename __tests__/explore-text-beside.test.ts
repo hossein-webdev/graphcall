@@ -7,6 +7,7 @@ import GraphCall from '../src/index';
 import { ToolHandler } from '../src/mcp/tools';
 
 const FILES: Record<string, string> = {
+  'src/rows.go': 'package rows\n\ntype row struct{ id int }\n\nfunc sorter(a int) int { return a }\n',
   'src/notify.ts': "export function notifyShop(kind: string) { return kind; }\nexport function stop() {\n  notifyShop('payout:send_blocked');\n  notifyShop('Your card was saved');\n}\n",
   'src/registry.ts': `export class ShopRegistry {
   private items = new Map<string, string>();
@@ -104,6 +105,12 @@ describe('explore with text beside a name', () => {
     expect(text).not.toContain('has no member');
     expect(text).toContain('export class ShopRegistry');
     expect(text).toContain('shutAll() { return 2; }');
+  });
+
+  it('shows both of two plain words, one of them a type in lower case', async () => {
+    const text = await explore('row sorter');
+    expect(text).toContain('type row struct');
+    expect(text).toContain('func sorter');
   });
 
   it('lists the class\'s own rule first, marks a cut one, and keeps room for the uses', async () => {

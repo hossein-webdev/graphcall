@@ -11055,6 +11055,40 @@ function extractWithGrammar(
 }
 
 /**
+ * Add function nodes for closures the walker read as part of the code around
+ * them, and hand each the references written in its body. A reference of a
+ * function or class declared inside the closure stays that one's.
+ */
+function adoptClosures(result: ExtractionResult, closures: readonly Node[]): void {
+  const holds = (outer: Node, line: number, column: number): boolean =>
+    outer.endLine > line || (outer.endLine === line && outer.endColumn > column);
+  // One pass in file order over what opens and what is asked, the open ones on a stack.
+  type Stop = { line: number; column: number; opens?: Node; ref?: ExtractionResult['unresolvedReferences'][number] };
+  const own = new Set(closures.map((n) => n.id));
+  const holders = result.nodes.filter((n) => n.kind === 'function' || n.kind === 'method' || n.kind === 'class');
+  const stops = [
+    ...[...holders, ...closures].map((n): Stop => ({ line: n.startLine, column: n.startColumn, opens: n })),
+    ...result.unresolvedReferences.map((ref): Stop => ({ line: ref.line, column: ref.column, ref })),
+  ].sort((a, b) => a.line - b.line || a.column - b.column || (a.opens ? 0 : 1) - (b.opens ? 0 : 1));
+  const file = result.nodes.find((n) => n.kind === 'file');
+  const open: Node[] = [];
+  for (const { line, column, opens, ref } of stops) {
+    while (open.length > 0 && !holds(open[open.length - 1]!, line, column)) open.pop();
+    const around = open[open.length - 1];
+    if (ref) {
+      if (around && own.has(around.id)) ref.fromNodeId = around.id;
+      continue;
+    }
+    if (own.has(opens!.id)) {
+      const owner = around ?? file;
+      if (owner) result.edges.push({ source: owner.id, target: opens!.id, kind: 'contains' });
+    }
+    open.push(opens!);
+  }
+  pushAll(result.nodes, [...closures]);
+}
+
+/**
  * Extract nodes and edges from source code.
  *
  * If `frameworkNames` is provided, framework-specific extractors matching
@@ -11183,6 +11217,7 @@ export function extractFromSource(
         const fwResult = fw.extract(filePath, source);
         pushAll(result.nodes, fwResult.nodes);
         pushAll(result.unresolvedReferences, fwResult.references);
+        if (fwResult.closures?.length) adoptClosures(result, fwResult.closures);
       } catch (err) {
         result.errors.push({
           message: `Framework extractor '${fw.name}' failed: ${

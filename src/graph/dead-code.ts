@@ -537,7 +537,8 @@ export function buildDeadCodeReport(cg: GraphCall, query: DeadCodeQuery = {}): D
       continue;
     }
     // PHP keeps every `__` method name for itself: `__call`, `__get`, `__invoke`.
-    if (isImplicitEntryName(node.name) || (node.language === 'php' && node.kind === 'method' && node.name.startsWith('__'))) {
+    // A closure given to a hook or a route is run by it.
+    if (isImplicitEntryName(node.name) || node.name.startsWith('{closure:') || (node.language === 'php' && node.kind === 'method' && node.name.startsWith('__'))) {
       excluded.implicit += 1;
       continue;
     }

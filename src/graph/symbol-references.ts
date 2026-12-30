@@ -237,9 +237,9 @@ export function wholeNamePattern(name: string): RegExp {
   return new RegExp(`(?<![${inName}])${escaped}(?![${inName}])`, 'u');
 }
 
-/** Most indexed files, and bytes of them, searched for unlinked mentions of a name. */
-const MAX_SEARCHED_FILES = 4000;
-const MAX_SEARCHED_BYTES = 40_000_000;
+/** Most bytes of the indexed files, and time, spent searching them for a name: some 400 MB a second once the disk has them. */
+const MAX_SEARCHED_BYTES = 1_000_000_000;
+const MAX_SEARCH_MS = 4_000;
 const MAX_MENTIONS = 2000;
 
 export interface TextMentions {
@@ -258,24 +258,33 @@ const QUOTED = /(['"`])(?:\\.|(?!\1)[^\\])*\1/g;
 /**
  * Every line of the given files that writes `name` as a whole word, comments
  * and strings included: what grep would find, so an answer built from edges can
- * say what it has no edge for. Costs in proportion to the bytes read.
+ * say what it has no edge for. Costs in proportion to the bytes read, so the
+ * small files, which people write, are read before the large ones, which tools
+ * do: a few hundred exported pages once used up the bound, and a rule of the
+ * project's own stylesheet was "not in the index".
  */
 export function findTextMentions(
-  files: ReadonlyArray<{ path: string; language: string }>,
-  read: (filePath: string) => string | null,
+  files: ReadonlyArray<{ path: string; language: string; size?: number }>,
+  read: (filePath: string) => string | Buffer | null,
   name: string,
 ): TextMentions {
   const pattern = wholeNamePattern(name);
   const hits: TextMentions['hits'] = [];
   let bytes = 0;
-  let searched = files.length <= MAX_SEARCHED_FILES;
-  for (const { path: filePath, language } of files.slice(0, MAX_SEARCHED_FILES)) {
+  let searched = true;
+  const until = Date.now() + MAX_SEARCH_MS;
+  const order = new Map(files.map((file, i) => [file.path, i]));
+  for (const { path: filePath, language } of [...files].sort((a, b) => (a.size ?? 0) - (b.size ?? 0))) {
     const content = read(filePath);
     if (content === null) continue;
     bytes += content.length;
-    if (bytes > MAX_SEARCHED_BYTES || hits.length >= MAX_MENTIONS) return { hits, searched: false };
+    if (bytes > MAX_SEARCHED_BYTES || hits.length >= MAX_MENTIONS || Date.now() > until) {
+      searched = false;
+      break;
+    }
+    // A file read as bytes is made text only when the name is in it.
     if (!content.includes(name)) continue;
-    const lines = content.split('\n');
+    const lines = content.toString().split('\n');
     const syntax = SYNTAX[language];
     const state: { close: string | null } = { close: null };
     for (let i = 0; i < lines.length; i++) {
@@ -287,6 +296,7 @@ export function findTextMentions(
       }
     }
   }
+  hits.sort((a, b) => order.get(a.filePath)! - order.get(b.filePath)! || a.line - b.line);
   return { hits, searched };
 }
 

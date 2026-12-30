@@ -36,12 +36,12 @@ add_filter('acme_panel_tabs', 'acme_named_tab');
     await cg.indexAll();
     expect(around(cg, 'acme_panel_tabs')).toEqual([
       'fires acme_render_tabs',
-      'listens to acme_add_tabs',
       'listens to acme_named_tab',
-      'listens to extra.php',
+      'listens to {closure:acme_panel_tabs}',
+      'listens to {closure:acme_panel_tabs}',
     ]);
     // A core hook sharing a function's name has its own node, and the function gains no caller.
-    expect(around(cg, 'init')).toEqual(['listens to tabs.php']);
+    expect(around(cg, 'init')).toEqual(['listens to {closure:init}']);
     const fn = cg.getNodesByName('init').find((n) => n.kind === 'function')!;
     expect(cg.getCallers(fn.id)).toEqual([]);
     expect(around(cg, 'plugins_loaded')).toEqual(['listens to acme_render_tabs']);
@@ -55,9 +55,9 @@ function acme_render_tabs_again() { return apply_filters('acme_panel_tabs', []);
     await cg.sync();
     expect(around(cg, 'acme_panel_tabs')).toEqual([
       'fires acme_render_tabs_again',
-      'listens to acme_add_tabs',
       'listens to acme_named_tab',
-      'listens to extra.php',
+      'listens to {closure:acme_panel_tabs}',
+      'listens to {closure:acme_panel_tabs}',
     ]);
     expect(cg.getNodesByName('plugins_loaded')).toHaveLength(0);
 
@@ -65,7 +65,7 @@ function acme_render_tabs_again() { return apply_filters('acme_panel_tabs', []);
     await cg.sync();
     // The node moves to a file that still registers on the hook.
     expect(cg.getNodesByName('acme_panel_tabs').map((n) => n.filePath)).toEqual(['extra.php']);
-    expect(around(cg, 'acme_panel_tabs')).toEqual(['listens to acme_add_tabs', 'listens to acme_named_tab', 'listens to extra.php']);
+    expect(around(cg, 'acme_panel_tabs')).toEqual(['listens to acme_named_tab', 'listens to {closure:acme_panel_tabs}', 'listens to {closure:acme_panel_tabs}']);
     cg.close();
   });
 

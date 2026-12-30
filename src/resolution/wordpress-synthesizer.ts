@@ -29,7 +29,7 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './call-arguments';
-import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, phpConstants, phpString, restRoutes, tableNodeId, tableUses, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, closureNodeId, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, phpConstants, phpString, restRoutes, tableNodeId, tableUses, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
@@ -213,13 +213,16 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     const safe = stripCommentsForRegex(content, 'php');
     const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
     const constants = phpConstants(safe);
+    let functions: Map<string, Node> | null = null;
+    const closureOf = (id: string | null): Node | undefined =>
+      id ? (functions ??= new Map(php.nodes.filter((n) => n.kind === 'function').map((n) => [n.id, n]))).get(id) : undefined;
     for (const m of codeCalls(safe, REGISTER)) {
       const args = argumentsAt(safe, m.index! + m[0].length - 1);
       const hook = phpString(args?.[0], constants);
       if (!hook || !args![1]) continue;
       const line = php.lineOf(m.index!);
-      const target = callableNode(ctx, php, args![1], line);
-      // A closure has no node: the code that registers it stands for it.
+      const target = closureOf(closureNodeId(file, safe, args![1], m.index!)) ?? callableNode(ctx, php, args![1], line);
+      // A callback of another shape has no node: the code that registers it stands for it.
       const listener = target ?? sourceAt(php.nodes, line);
       if (listener) listeners.push({ hook, source: listener, line, at: `${file}:${line}` });
       if (!target) continue;
@@ -276,7 +279,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
       );
       if (!node) continue;
       for (const written of route.callbacks) {
-        const target = callableNode(ctx, php, written, route.line);
+        const target = closureOf(closureNodeId(file, safe, written, route.index)) ?? callableNode(ctx, php, written, route.line);
         if (target) add(node, target, 'references', route.line, { synthesizedBy: 'wp-rest', event: node.name, registeredAt: `${file}:${route.line}` });
       }
     }

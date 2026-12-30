@@ -11536,6 +11536,21 @@ function matchPhpNamedReceiverCall(ref: UnresolvedRef, context: ResolutionContex
   return undefined;
 }
 
+/** Whether the project's own code answers any call on the type, through a `__call` it declares. */
+const phpTypeHasMagicCall = (type: string, ref: UnresolvedRef, context: ResolutionContext): boolean =>
+  !!phpTypeMethod(phpTypeQn(type, ref.filePath, context), '__call', context)?.method;
+
+/** Every PHP type that is, or is extended by, one that declares a method `name`. */
+const phpTypesAbove = (name: string, context: ResolutionContext): Set<string> =>
+  fileScan(context, `php-types-above\0${name}`, () => {
+    const above = new Set<string>();
+    for (const n of context.getNodesByName(name)) {
+      if (n.language !== 'php' || n.kind !== 'method') continue;
+      for (const qn of phpAncestry([n.qualifiedName.slice(0, Math.max(0, n.qualifiedName.lastIndexOf('::')))], context).qns) above.add(qn);
+    }
+    return above;
+  });
+
 /** A line that assigns a PHP variable, `$v = …`: its name, and what is written after the `=`. */
 const PHP_ASSIGNMENT = /^\s*\$(\w+)\s*=(?![=>])\s*(.*)$/;
 
@@ -27280,6 +27295,8 @@ function enclosingScopeStartLine(ref: UnresolvedRef, context: ResolutionContext)
   const around = fileScan(context, `scope-starts\0${ref.filePath}\0${ref.language}`, () =>
     latestAround(context.getNodesInFile(ref.filePath).filter((n) =>
       (n.kind === 'function' || n.kind === 'method') && n.language === ref.language &&
+      // A PHP closure takes the names around it with `use`.
+      !n.name.startsWith('{closure:') &&
       // Pascal fields precede separately implemented methods; only nested routines bound this scan.
       !(n.language === 'pascal' && (n.kind !== 'function' || !n.qualifiedName.includes('::'))))));
   return (ref.line >= 0 ? around[ref.line]?.startLine : undefined) ?? 1;
@@ -30847,6 +30864,12 @@ function matchMethodCallOn(
         if (!(typedAt && target?.isStatic) && (!target || !isOtherLanguageConstructor(target, ref.language))) return withTypeFrom(typedMatch, typedFrom);
       }
       if (awaited) return null;
+      // `$request->validated()` on the project's `StoreOrderRequest`, which has
+      // none: the framework class it extends does. Another request's own
+      // `validated` was never meant, only one of a class that extends this one.
+      if (ref.language === 'php' && declaredReceiver && !phpWholeType && !phpTypeHasMagicCall(inferredType, ref, context)) {
+        if (!phpTypesAbove(methodName!, context).has(phpTypeQn(inferredType, ref.filePath, context))) return null;
+      }
       // A C# method the receiver's type lacks is an extension method that
       // takes that type, or none of the project's for a keyword type (#2906).
       if (ref.language === 'csharp') {

@@ -1922,7 +1922,7 @@ async function linesWriting(cg: Awaited<ReturnType<typeof openIndexToRead>>, pro
   const { hits } = findTextMentions(cg.getFiles(), (filePath) => {
     try {
       const abs = validatePathWithinRoot(projectPath, filePath);
-      return abs ? fs.readFileSync(abs, 'utf-8') : null;
+      return abs ? fs.readFileSync(abs) : null;
     } catch {
       return null;
     }

@@ -22,6 +22,7 @@ import { enclosingFn, lineAt, linesOf } from './synth-utils';
 import { laravelRootOf, laravelRouteMiddleware } from './frameworks/laravel';
 import { phpTypeMethod, phpTypeQn } from './name-matcher';
 import { argumentsAt } from './call-arguments';
+import { TABLE_HINT, appTableId, appTableUses } from './frameworks/laravel-keys';
 
 const PHP_EXT = /\.php$/;
 const FANOUT_CAP = 200;
@@ -53,9 +54,12 @@ const GLOBAL_CALL = /\$middleware\s*->\s*(append|prepend|appendToGroup|prependTo
 const KERNEL_LIST = /\$middleware(?:Groups)?\s*=\s*\[/g;
 const CLASS_CONST = /(\\?[A-Za-z_][\w\\]*)::class/g;
 
+/** A class that runs without its route naming it: for `global`, or for the routes of a group such as `api`; `first` before Laravel's own. */
+interface GlobalMiddleware { written: string; index: number; group: string; first: boolean }
+
 /** Where each class added as global or group middleware is named in `safe`. */
-function globalMiddleware(file: string, safe: string): Array<{ written: string; index: number }> {
-  const spans: Array<[number, string]> = [];
+function globalMiddleware(file: string, safe: string): GlobalMiddleware[] {
+  const spans: Array<[number, string, group: string, first: boolean]> = [];
   if (/(?:^|\/)bootstrap\/app\.php$/.test(file)) {
     for (const call of safe.matchAll(GLOBAL_CALL)) {
       const open = call.index + call[0].length - 1;
@@ -67,21 +71,32 @@ function globalMiddleware(file: string, safe: string): Array<{ written: string; 
         for (const added of text.matchAll(/\b(?:append|prepend)\s*:\s*/g)) {
           const at = added.index + added[0].length;
           const value = text[at] === '[' ? arrayBody(text, at) ?? '' : /^[\w\\]+::class/.exec(text.slice(at))?.[0] ?? '';
-          spans.push([open + at + (text[at] === '[' ? 1 : 0), value]);
+          spans.push([open + at + (text[at] === '[' ? 1 : 0), value, call[1], added[0].startsWith('prepend')]);
         }
       } else {
         const last = args[args.length - 1] ?? '';
         const at = safe.indexOf(last, open);
-        if (at >= 0) spans.push([at, last]);
+        const group = call[1]!.endsWith('ToGroup') ? /^['"](\w+)['"]$/.exec(args[0] ?? '')?.[1] ?? '' : 'global';
+        if (at >= 0) spans.push([at, last, group, call[1]!.startsWith('prepend')]);
       }
     }
   } else if (/(?:^|\/)app\/Http\/Kernel\.php$/.test(file)) {
     for (const list of safe.matchAll(KERNEL_LIST)) {
       const from = list.index + list[0].length - 1;
-      spans.push([from + 1, arrayBody(safe, from) ?? '']);
+      const body = arrayBody(safe, from) ?? '';
+      const groups = [...body.matchAll(/['"](\w+)['"]\s*=>\s*\[/g)];
+      if (groups.length === 0) spans.push([from + 1, body, 'global', false]);
+      for (const g of groups) {
+        const start = g.index + g[0].length;
+        const list = arrayBody(body, start - 1) ?? '';
+        // What stands before Laravel's own binding of models runs before `auth` too.
+        const own = list.search(/\bSubstituteBindings::class/);
+        const split = own < 0 ? 0 : own;
+        spans.push([from + 1 + start, list.slice(0, split), g[1]!, true], [from + 1 + start + split, list.slice(split), g[1]!, false]);
+      }
     }
   }
-  return spans.flatMap(([at, text]) => [...text.matchAll(CLASS_CONST)].map((m) => ({ written: m[1]!, index: at + m.index })));
+  return spans.flatMap(([at, text, group, first]) => [...text.matchAll(CLASS_CONST)].map((m) => ({ written: m[1]!, index: at + m.index, group, first })));
 }
 
 /** The `new X` a chain is given: written in its array, or put into the variable it names by this function. */
@@ -151,7 +166,7 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
     );
   // alias → where it is declared and the class it names, per app.
   const aliases = new Map<string, { written: string; file: string; line: number }>();
-  const global: Array<{ written: string; file: string; line: number }> = [];
+  const global: Array<Omit<GlobalMiddleware, 'index'> & { file: string; line: number }> = [];
 
   for (const file of ctx.getAllFiles()) {
     if ((++scanned & 15) === 0) await onYield();
@@ -187,7 +202,7 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
 
     if (content.includes('middleware') && /(?:^|\/)(?:bootstrap\/app|app\/Http\/Kernel)\.php$/.test(file)) {
       const safe = stripCommentsForRegex(content, 'php');
-      for (const { written, index } of globalMiddleware(file, safe)) global.push({ written, file, line: lineAt(safe, index) });
+      for (const { index, ...added } of globalMiddleware(file, safe)) global.push({ ...added, file, line: lineAt(safe, index) });
     }
 
     for (const [isAliasFile, opening] of ALIAS_FILES) {
@@ -206,19 +221,19 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
 
   const edges: Edge[] = [];
   const seen = new Set<string>();
-  const link = (source: Node, target: Node, line: number, synthesizedBy: string, via: string, registeredAt: string): boolean => {
+  const link = (source: Node, target: Node, line: number, synthesizedBy: string, via: string, registeredAt: string, more: Record<string, unknown> = {}): boolean => {
     // Each place a job is sent from is its own call site.
     const key = `${source.id}>${target.id}${synthesizedBy === 'laravel-job' ? `@${line}` : ''}`;
     if (source.id === target.id || seen.has(key)) return false;
     seen.add(key);
-    edges.push({ source: source.id, target: target.id, kind: 'calls', line, provenance: 'heuristic', metadata: { synthesizedBy, via, registeredAt } });
+    edges.push({ source: source.id, target: target.id, kind: 'calls', line, provenance: 'heuristic', metadata: { synthesizedBy, via, registeredAt, ...more } });
     return true;
   };
 
-  for (const { written, file, line } of global) {
+  for (const [order, { written, file, line, group, first }] of global.entries()) {
     const source = ctx.getNodesInFile(file).find((n) => n.kind === 'file');
     const handle = handleOfClass(written, file, ctx);
-    if (source && handle) link(source, handle, line, 'laravel-middleware', simpleName(written), `${file}:${line}`);
+    if (source && handle) link(source, handle, line, 'laravel-middleware', simpleName(written), `${file}:${line}`, { group, first, order });
   }
 
   // Each dispatch site → the job's own `handle`, else every listener of the event.
@@ -292,7 +307,7 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
     const byLine = laravelRouteMiddleware(safe);
     const app = appOf(file) ?? '';
     for (const route of routes) {
-      for (const name of byLine.get(route.startLine) ?? []) {
+      for (const [order, name] of (byLine.get(route.startLine) ?? []).entries()) {
         // `role:admin` is the alias `role` with a parameter.
         const [bare] = name.endsWith('::class') ? [name] : name.split(':');
         const alias = aliases.get(`${app}\0${bare}`);
@@ -301,9 +316,28 @@ export async function laravelEdges(ctx: ResolutionContext, onYield: MaybeYield):
           : name.endsWith('::class') ? handleOfClass(name.slice(0, -'::class'.length), file, ctx)
           : null;
         if (handle) {
-          link(route, handle, route.startLine, 'laravel-middleware', bare!, alias ? `${alias.file}:${alias.line}` : `${file}:${route.startLine}`);
+          link(route, handle, route.startLine, 'laravel-middleware', bare!, alias ? `${alias.file}:${alias.line}` : `${file}:${route.startLine}`, { order });
         }
       }
+    }
+  }
+
+  // Each table a migration creates → what creates, changes and queries it, and its model.
+  for (const file of ctx.getAllFiles()) {
+    if ((++scanned & 15) === 0) await onYield();
+    const content = PHP_EXT.test(file) ? ctx.readFile(file) : null;
+    if (!content || !TABLE_HINT.test(content)) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    const nodes = ctx.getNodesInFile(file);
+    for (const { index, table, access } of appTableUses(safe)) {
+      const target = ctx.getNodesByName(table).find((n) => n.id === appTableId(table));
+      if (!target) continue;
+      const line = lineAt(safe, index);
+      const source = access === 'is the model of' ? nodes.find((n) => n.kind === 'class' && n.startLine === line) : enclosingFn(nodes, line) ?? nodes.find((n) => n.kind === 'file');
+      if (!source || seen.has(`${source.id}>${target.id}`)) continue;
+      seen.add(`${source.id}>${target.id}`);
+      edges.push({ source: source.id, target: target.id, kind: 'references', line, provenance: 'heuristic',
+        metadata: { synthesizedBy: 'wp-data', event: table, store: 'database table', access } });
     }
   }
   return edges;

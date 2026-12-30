@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { GraphCall } from '../src';
+import { ToolHandler } from '../src/mcp/tools';
 import { wordpressFixture } from './wordpress-fixture';
 
 const project = wordpressFixture();
@@ -477,5 +478,69 @@ class Orders {
     expect(sent.filter((e) => e.includes('Pack::handle'))).toHaveLength(1);
     expect(sent.filter((e) => e.includes('Stamp::handle'))).toEqual([expect.stringContaining('app.php')]);
     expect(sent.filter((e) => e.includes('Old::handle'))).toEqual([]);
+  });
+});
+
+describe('a Laravel app beside another PHP program', () => {
+  beforeEach(() => {
+    project.write('composer.json', '{"require":{"laravel/framework":"^11.0"}}');
+    project.write('artisan', '#!/usr/bin/env php\n');
+    project.write('other/inc/helpers.php', '<?php\nfunction config($k) { return $k; }\nfunction e($v) { return $v; }\nfunction show() { return e(config("x")); }\n');
+    for (const name of ['TraceId', 'ForceJson', 'CloseShop', 'Names', 'Authenticate']) {
+      project.write(`app/Http/Middleware/${name}.php`, `<?php\nnamespace App\\Http\\Middleware;\nclass ${name} { public function handle($request, $next) { return $next($request); } }\n`);
+    }
+    project.write('bootstrap/app.php', `<?php
+use App\\Http\\Middleware\\{ForceJson, CloseShop, Names, TraceId, Authenticate};
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(api: __DIR__.'/../routes/api.php')
+    ->withMiddleware(function (Middleware $middleware) {
+        $middleware->append(TraceId::class);
+        $middleware->api(prepend: [ForceJson::class]);
+        $middleware->alias(['auth' => Authenticate::class, 'names' => Names::class, 'shop' => CloseShop::class]);
+    })->create();
+`);
+    project.write('routes/api.php', `<?php
+use App\\Http\\Controllers\\ReviewController;
+Route::middleware(['shop'])->group(function () {
+    Route::middleware(['names', 'auth'])->group(function () {
+        Route::put('/review/{id}', [ReviewController::class, 'update']);
+    });
+});
+`);
+    project.write('app/Http/Requests/StoreReviewRequest.php', '<?php\nnamespace App\\Http\\Requests;\nuse Illuminate\\Foundation\\Http\\FormRequest;\nclass StoreReviewRequest extends FormRequest { public function rules() { return []; } }\n');
+    project.write('app/Http/Requests/UpdateReviewRequest.php', '<?php\nnamespace App\\Http\\Requests;\nuse Illuminate\\Foundation\\Http\\FormRequest;\nclass UpdateReviewRequest extends FormRequest { public function validated($key = null, $default = null) { return []; } }\n');
+    project.write('app/Http/Controllers/ReviewController.php', `<?php
+namespace App\\Http\\Controllers;
+use App\\Http\\Requests\\StoreReviewRequest;
+use App\\Http\\Requests\\UpdateReviewRequest;
+class ReviewController {
+    public function store(StoreReviewRequest $request) { return [$request->validated(), config('app.name'), e('x')]; }
+    public function update(UpdateReviewRequest $request) { return $request->validated(); }
+}
+`);
+    project.write('app/Models/Review.php', '<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\nclass Review extends Model { protected $table = "shop_reviews"; }\n');
+    project.write('database/migrations/2026_01_01_000000_create_shop_reviews.php', '<?php\nreturn new class extends Migration {\n  public function up() {\n    Schema::create("shop_reviews", function (Blueprint $table) { $table->id(); });\n  }\n};\n');
+  });
+
+  it('links a call to the method its class has, never to the one a sibling overrides', async () => {
+    const calls = (await edges()).filter((e) => e.includes('validated'));
+    expect(calls).toEqual(['App\\Http\\Controllers::ReviewController::update -> App\\Http\\Requests::UpdateReviewRequest::validated']);
+  });
+
+  it('keeps the framework’s helpers apart from another program’s functions', async () => {
+    const calls = (await edges()).filter((e) => /-> (?:config|e)$/.test(e));
+    expect(calls).toEqual(['show -> config', 'show -> e']);
+  });
+
+  it('shows a request’s middleware in the order Laravel runs it, and a table with its model', async () => {
+    const cg = await GraphCall.init(project.dir(), { silent: true });
+    await cg.indexAll();
+    const explore = async (query: string) => (await new ToolHandler(cg).execute('graphcall_explore', { query })).content?.[0]?.text ?? '';
+    const flow = await explore('PUT /api/review/{id}');
+    const table = await explore('shop_reviews');
+    cg.close();
+    expect([...flow.matchAll(/^- (\w+)::handle/gm)].map((m) => m[1])).toEqual(['TraceId', 'ForceJson', 'Authenticate', 'CloseShop', 'Names']);
+    expect(table).toContain('is the model of database table `shop_reviews`');
+    expect(table).toContain('creates database table `shop_reviews`');
   });
 });

@@ -333,6 +333,11 @@ export interface FrameworkExtractionResult {
   nodes: Node[];
   /** Framework-specific unresolved references (e.g. route -> handler) */
   references: UnresolvedRef[];
+  /**
+   * Function nodes for callbacks written in place, which the walker read as
+   * part of the code around them: each takes the references of its own body.
+   */
+  closures?: Node[];
 }
 
 /**

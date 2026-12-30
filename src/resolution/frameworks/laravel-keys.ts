@@ -180,6 +180,61 @@ function keyNodes(context: ResolutionContext): Node[] {
   return [...nodes.values()];
 }
 
+/** One node per table a migration creates, wherever it is used. */
+export const appTableId = (name: string): string => `${APP_KEY_PREFIX}table:${name}`;
+
+export interface TableUse { index: number; table: string; access: 'creates' | 'changes' | 'uses' | 'is the model of' }
+
+const TABLE_CALL = /\b(Schema|DB)::(?:connection\s*\([^()]*\)\s*->\s*)?(create|table|drop|dropIfExists|rename)\s*\(\s*(['"])([\w.]+)\3/g;
+const MODEL_CLASS = /\bclass\s+(\w+)\s+extends\s+\\?[\w\\]*(?:Model|Authenticatable|Pivot)\b/g;
+
+/** `OrderLine` → `order_lines`, as Eloquent names a model's table when the model does not. */
+function modelTable(name: string): string {
+  const snake = name.replace(/(?<=[a-z\d])(?=[A-Z])/g, '_').toLowerCase();
+  if (/[^aeiou]y$/.test(snake)) return `${snake.slice(0, -1)}ies`;
+  return /(?:s|x|z|ch|sh)$/.test(snake) ? `${snake}es` : `${snake}s`;
+}
+
+/** The tables comment-stripped `safe` creates, changes or queries by name, and those its models stand for. */
+export function appTableUses(safe: string): TableUse[] {
+  const out: TableUse[] = [];
+  for (const m of safe.matchAll(TABLE_CALL)) {
+    const access = m[1] === 'DB' ? 'uses' : m[2] === 'create' ? 'creates' : 'changes';
+    if (m[1] === 'Schema' || m[2] === 'table') out.push({ index: m.index, table: m[4]!, access });
+  }
+  const models = [...safe.matchAll(MODEL_CLASS)];
+  models.forEach((m, i) => {
+    const body = safe.slice(m.index, models[i + 1]?.index);
+    const named = /\bprotected\s+(?:\?string\s+)?\$table\s*=\s*(['"])([\w.]+)\1/.exec(body)?.[2];
+    out.push({ index: m.index, table: named ?? modelTable(m[1]!), access: 'is the model of' });
+  });
+  return out;
+}
+
+/** What a file must contain to be worth reading for tables. */
+export const TABLE_HINT = /\bSchema::|\bDB::|\bextends\s+\\?[\w\\]*(?:Model|Authenticatable|Pivot)\b/;
+
+function tableNodes(context: ResolutionContext): Node[] {
+  const nodes = new Map<string, Node>();
+  const now = Date.now();
+  for (const filePath of [...context.getAllFiles()].sort()) {
+    const content = filePath.endsWith('.php') ? context.readFile(filePath) : null;
+    if (!content?.includes('Schema::')) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    const lineOf = makeLineAt(safe, 1);
+    for (const { index, table, access } of appTableUses(safe)) {
+      const id = appTableId(table);
+      if (access !== 'creates' || nodes.has(id)) continue;
+      const line = lineOf(index);
+      nodes.set(id, {
+        id, kind: 'constant', name: table, qualifiedName: `${filePath}::table:${table}`, signature: `Database table '${table}'`,
+        filePath, startLine: line, endLine: line, startColumn: 0, endColumn: 0, language: 'php', updatedAt: now,
+      });
+    }
+  }
+  return [...nodes.values()];
+}
+
 export const laravelKeysResolver: FrameworkResolver = {
   name: 'laravel-keys',
   languages: ['php'],
@@ -193,7 +248,7 @@ export const laravelKeysResolver: FrameworkResolver = {
   crossFileNodes(context) {
     return {
       kind: 'constant',
-      nodes: keyNodes(context),
+      nodes: [...keyNodes(context), ...tableNodes(context)],
       references: [],
       owns: (node) => node.id.startsWith(APP_KEY_PREFIX),
     };

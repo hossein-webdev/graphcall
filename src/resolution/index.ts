@@ -59,6 +59,7 @@ import { readCargoWorkspaceCrateMap } from './frameworks/cargo-workspace';
 import { detectFrameworks, getAllFrameworkResolvers, getResolvingFrameworks } from './frameworks';
 import { DATA_NODE_PREFIX } from './frameworks/wordpress';
 import { isWordPressCoreCall } from './wordpress-core';
+import { isLaravelHelperCall } from './frameworks/laravel';
 import { clearDeclaredDependencies } from './frameworks/package-deps';
 import { synthesizeCallbackEdges } from './callback-synthesizer';
 import { loadWebRoot, isProjectConfigFile, PROJECT_CONFIG_FILENAME, LEGACY_CONFIG_FILENAME } from '../project-config';
@@ -1955,9 +1956,12 @@ export class ReferenceResolver {
     // A WordPress option or meta key is data: code naming the same word does not mean it.
     if (resolved?.targetNodeId.startsWith(DATA_NODE_PREFIX)) return null;
     // `is_admin()` in a WordPress plugin is core's, never a test tool's stand-in.
-    if (resolved && ref.language === 'php' && ref.referenceKind === 'calls' && this.frameworks.some((f) => f.name === 'wordpress')) {
+    // `config()` in a Laravel app is Laravel's, never that of another PHP program in the repository.
+    if (resolved && ref.language === 'php' && ref.referenceKind === 'calls') {
       const target = this.nodeById(resolved.targetNodeId);
-      if (target?.kind === 'function' && target.filePath !== ref.filePath && isWordPressCoreCall(target.name, target.filePath)) return null;
+      if (target?.kind === 'function' && target.filePath !== ref.filePath
+        && ((this.frameworks.some((f) => f.name === 'wordpress') && isWordPressCoreCall(target.name, target.filePath))
+          || (this.frameworks.some((f) => f.name === 'laravel') && isLaravelHelperCall(target.name, ref.filePath, target.filePath, this.context)))) return null;
     }
     // A Dart class whose field holds its own type (`class Node { Node? next; }`)
     // names itself: a self-edge that says nothing (#2327).

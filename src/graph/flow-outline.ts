@@ -13,13 +13,20 @@ import type { GraphCall } from '../index';
 import type { Edge, Node } from '../types';
 import { callSpansForFile, guardLabel, guardsForFile, siteKey, type CallSite, type CallSpan } from './branch-guards';
 import { classifyEffect } from '../ui-server/api/effects';
+import { argumentsAt } from '../resolution/call-arguments';
 import { findDynamicBoundaries } from './dynamic-boundary-report';
 
 const MAX_DEPTH = 6;
 export const MAX_FLOW_LINES = 60;
 /** Steps listed inside a step below the first ones; one with more says how many. */
 const MAX_INSIDE = 12;
+/** The same for the functions the handler or the listeners call; one with more is cut there. */
+const MAX_INSIDE_MAIN = 25;
+/** Different conditions printed for a step called several times. */
+const MAX_CONDITIONS = 3;
 const MAX_CALLERS = 5;
+/** A condition longer than this is cut to the nearest two of its parts. */
+const MAX_CONDITION = 160;
 /** A condition this long is not printed again on the next line. */
 const LONG_CONDITION = 24;
 const HTTP_HOPS = new Set(['http-client', 'wp-ajax', 'wp-rest']);
@@ -29,6 +36,7 @@ const at = (file: string, line: number | undefined): string => (line ? `${file}:
 const isHook = (node: Node): boolean => node.id.startsWith('constant:wp-data:hook:');
 const isCallable = (node: Node): boolean => node.kind === 'function' || node.kind === 'method';
 const label = (node: Node): string =>
+  node.name.startsWith('{closure:') ? 'closure' :
   node.kind === 'method' ? node.qualifiedName.split('::').slice(-2).join('::') : node.kind === 'file' ? `code in ${node.name}` : node.name;
 
 /**
@@ -86,6 +94,17 @@ interface Site {
 /** Objects whose calls reach a database, when nothing in the index says which table. */
 const DATABASE = /^(?:await\s+)?(?:this\.)?(?:\w*[pP]risma\w*|db|knex|sequelize|pool|pgClient|entityManager|\w+(?:Repository|Repo))\b/;
 
+/** Functions of a library or of WordPress that reach another server or send mail. */
+const REQUEST = /^\\?(?:wp_(?:safe_)?remote_(?:get|post|head|request)|curl_exec|fetch|axios(?:\.\w+)?|got(?:\.\w+)?|ky(?:\.\w+)?|requests\.\w+|Http(?:::|\.)(?:get|post|put|patch|delete|send)|https?\.(?:get|request))$/;
+const MAIL = /^\\?(?:wp_mail|mail|Mail(?:::|\.)\w+)$/;
+
+/** `sends a request: wp_remote_post($url)` for the call as written. */
+function requestSent(call: string): string {
+  const open = call.indexOf('(');
+  const to = (argumentsAt(call, open)?.[0] ?? '').replace(/\s+/g, ' ');
+  return `${call.slice(0, Math.max(0, open)).trim()}(${to.length > 70 ? `${to.slice(0, 70)}…` : to})`;
+}
+
 /** `writes table User` for `prisma.user.create({…})`; null when the call neither reads nor writes. */
 function databaseUse(call: string, table: string | null): string | null {
   const written = call.replace(/\([\s\S]*$/, '').replace(/\s+/g, '');
@@ -93,6 +112,30 @@ function databaseUse(call: string, table: string | null): string | null {
   if (effect?.category !== 'database' || !effect.access || /\$(?:transaction|connect|disconnect)$/.test(written)) return null;
   const name = table ?? effect.model;
   return `${effect.access}s ${name ? `table ${name}` : `the database (${written})`}`;
+}
+
+/**
+ * The middleware a Laravel route runs through, in order: what every request
+ * passes, what its group (`routes/api.php` is `api`) adds, and what the route
+ * names, `auth` ahead of the rest of it as Laravel sorts it.
+ */
+function middlewareOf(cg: GraphCall, route: Node): Edge[] {
+  if (route.kind !== 'route' || route.language !== 'php') return [];
+  const order = (e: Edge): number => Number(meta(e).order ?? 0);
+  const isMiddleware = (e: Edge): boolean => meta(e).synthesizedBy === 'laravel-middleware';
+  const named = cg.getOutgoingEdges(route.id).filter(isMiddleware).sort((a, b) => order(a) - order(b));
+  const folder = /^(.*?)(?:^|\/)routes\/(?:(\w+)(?=[/.]))?/.exec(route.filePath);
+  if (!folder) return named;
+  const root = folder[1] ? `${folder[1]}/` : '';
+  const added = ['bootstrap/app.php', 'app/Http/Kernel.php'].flatMap((file) =>
+    cg.getNodesInFile(root + file).filter((n) => n.kind === 'file').flatMap((n) => cg.getOutgoingEdges(n.id)).filter(isMiddleware));
+  const of = (group: string | undefined, first: boolean): Edge[] =>
+    added.filter((e) => meta(e).group === group && meta(e).first === first).sort((a, b) => order(a) - order(b));
+  const auth = folder[2] === 'api' || folder[2] === 'web' ? named.filter((e) => meta(e).via === 'auth' || meta(e).via === 'Authenticate') : [];
+  const once = new Set<string>();
+  return [
+    ...of('global', true), ...of('global', false), ...of(folder[2], true), ...auth, ...of(folder[2], false), ...named.filter((e) => !auth.includes(e)),
+  ].filter((e) => !once.has(e.target) && once.add(e.target)).map((e) => ({ ...e, line: route.startLine, column: undefined }));
 }
 
 function sitesOf(cg: GraphCall, node: Node, lines: readonly string[]): Site[] {
@@ -104,8 +147,7 @@ function sitesOf(cg: GraphCall, node: Node, lines: readonly string[]): Site[] {
     const column = named < 0 ? text.indexOf('wpdb->') : named;
     return { line, column: column < 0 ? null : column };
   };
-  const sites = cg
-    .getOutgoingEdges(node.id)
+  const sites = [...middlewareOf(cg, node), ...cg.getOutgoingEdges(node.id).filter((e) => !route || meta(e).synthesizedBy !== 'laravel-middleware')]
     .filter((e) => e.kind === 'calls' || e.kind === 'references' || e.kind === 'instantiates')
     .flatMap((e): Site[] => {
       const target = cg.getNode(e.target);
@@ -137,7 +179,16 @@ function sitesOf(cg: GraphCall, node: Node, lines: readonly string[]): Site[] {
     });
   // A library call has no node to point at; one to a database is a step all the same.
   for (const ref of cg.getUnresolvedReferencesFrom(node.id)) {
-    if (ref.referenceKind !== 'calls' || !DATABASE.test(ref.referenceName)) continue;
+    if (ref.referenceKind !== 'calls') continue;
+    const mail = MAIL.test(ref.referenceName);
+    if (mail || REQUEST.test(ref.referenceName)) {
+      sites.push({
+        key: `${ref.referenceName} ${ref.line}`, text: `  ${at(node.filePath, ref.line)}`, line: ref.line, column: ref.column,
+        callee: ref.referenceName.split(/[.:\\]/).pop()!, read: (call) => `${mail ? 'sends mail' : 'sends a request'}: ${requestSent(call || `${ref.referenceName}(`)}`,
+      });
+      continue;
+    }
+    if (!DATABASE.test(ref.referenceName)) continue;
     sites.push({
       key: ref.referenceName, text: `  ${at(node.filePath, ref.line)}`, line: ref.line, column: ref.column,
       callee: ref.referenceName.split('.').pop()!, read: (call) => databaseUse(call, null),
@@ -223,24 +274,35 @@ async function stepsFrom(cg: GraphCall, node: Node): Promise<Step[]> {
     const span = spans.get(siteKey(asSite(site)));
     if (!site.read) return [{ ...site, span }];
     const use = site.read(span?.text ?? '');
-    return use ? [{ ...site, key: use, text: use + site.text, span }] : [];
+    return use ? [{ ...site, key: use.toLowerCase(), text: use + site.text, span }] : [];
   }));
   // The line of a site whose call could not be found there says nothing about when it runs.
   const guarded = sites.filter((s) => s.column !== null && (s.span || !s.callee));
   const guards = await guardsForFile(file, node.language, guarded.map(({ line, column }) => ({ line, column })));
 
-  const steps = new Map<string, Step & { calls: number }>();
+  const steps = new Map<string, Step & { calls: number; whens: Map<string, string> }>();
+  const counted = new Set<string>();
   for (const site of sites) {
+    // One call linked to its table and to the client is one step.
+    const place = `${site.key}@${site.line}:${site.column}`;
+    if (counted.has(place)) continue;
+    counted.add(place);
     const own = guarded.includes(site) ? guards.get(siteKey({ line: site.line, column: site.column })) ?? [] : [];
     const when = guardLabel(own);
+    const shown = when.length <= MAX_CONDITION ? when : `${own.length > 2 ? '… && ' : ''}${guardLabel(own.slice(-2))}`;
     const before = steps.get(site.key);
     if (!before) {
-      steps.set(site.key, { node: site.node, text: site.text, when, shown: `${own.length > 2 ? '… && ' : ''}${guardLabel(own.slice(-2))}`, calls: 1 });
+      steps.set(site.key, { node: site.node, text: site.text, when, shown, calls: 1, whens: new Map([[when, shown]]) });
       continue;
     }
     // A helper called on every exit does not run only when its first call does.
     before.calls++;
-    if (before.when !== when) before.when = before.shown = '';
+    before.whens.set(when, shown);
+    if (before.whens.has('') || before.whens.size > MAX_CONDITIONS) before.when = before.shown = '';
+    else {
+      before.when = [...before.whens.keys()].join(' / ');
+      before.shown = [...before.whens.values()].join('  or if  ');
+    }
   }
   const out = [...steps.values()].map((s) => (s.calls > 1 ? { ...s, text: s.text.replace(/  /, ` (${s.calls} calls)  `) } : s));
 
@@ -282,12 +344,14 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node, maxLines = MA
   const dropped = Math.max(0, top.length - maxLines);
   top.length -= dropped;
   // A route's own steps are its handler's; a hook's are its listeners.
-  const own = entry.kind === 'route' ? 1 : 0;
+  // One listener is what the hook runs, as a handler is what a route runs.
+  const own = entry.kind === 'route' || top.length === 1 ? 1 : 0;
   const walked: Node[] = [];
   const seen = new Set<string>([entry.id]);
   let room = maxLines - top.length;
   for (let level = top; level.length; level = level.flatMap((item) => item.inside)) {
-    for (const item of level) {
+    // What runs when something failed is opened with the room the rest leaves.
+    for (const item of [...level].sort((a, b) => Number(/\bon error\b/.test(a.step.when)) - Number(/\bon error\b/.test(b.step.when)))) {
       const node = item.step.node;
       if (!node) continue;
       if (seen.has(node.id)) {
@@ -297,7 +361,9 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node, maxLines = MA
       seen.add(node.id);
       if (isCallable(node)) walked.push(node);
       const steps = await stepsFrom(cg, node);
-      const whole = item.depth < own ? room : item.depth + 1 < MAX_DEPTH && steps.length <= Math.min(room, MAX_INSIDE) ? steps.length : 0;
+      const whole = item.depth < own ? room
+        : item.depth === own ? Math.min(room, MAX_INSIDE_MAIN)
+          : item.depth + 1 < MAX_DEPTH && steps.length <= Math.min(room, MAX_INSIDE) ? steps.length : 0;
       item.inside = asItems(steps.slice(0, whole), item.depth + 1);
       item.left = steps.length - item.inside.length;
       room -= item.inside.length;
@@ -339,7 +405,8 @@ export async function buildFlowOutline(cg: GraphCall, entry: Node, maxLines = MA
 
   // A dispatch nobody could resolve is where the outline ends, not the flow.
   const stops = findDynamicBoundaries(cg, walked)
-    .flatMap((b) => b.sites.map((s) => `- ${at(b.node.filePath, s.line)}  ${s.snippet}  (${s.label}, decided at run time)`))
+    // `$next($request)` hands on to the next middleware, listed here already.
+    .flatMap((b) => b.sites.filter((s) => !/\$next\s*\(/.test(s.snippet)).map((s) => `- ${at(b.node.filePath, s.line)}  ${s.snippet}  (${s.label}, decided at run time)`))
     .slice(0, MAX_CALLERS);
   if (stops.length) lines.push('', 'The graph stops here:', ...stops);
   if (more) lines.push('', 'Not every step is opened. Ask for a name above to see inside it.');
