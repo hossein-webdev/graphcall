@@ -8,7 +8,9 @@
  * and the extractor neither mints a node for the module nor prefixes the names
  * declared in it, so a mock there is invisible to the first two readings. The
  * same holds for the module's out-of-line form, `src/store/tests.rs` behind a
- * `#[cfg(test)] mod tests;` in `src/store.rs`, which only the parent shows.
+ * `#[cfg(test)] mod tests;` in `src/store.rs`, which only the parent shows. For
+ * PHP the source says it too: a script that defines WordPress's own functions
+ * runs a plugin without WordPress, wherever it is kept.
  */
 
 import { readFileSync } from 'fs';
@@ -17,6 +19,7 @@ import { validatePathWithinRoot } from '../utils';
 import { blankRustCode } from '../resolution/rust-scopes';
 import { isTestFile } from '../search/query-utils';
 import { isTestScope } from './dead-code';
+import { sourceStandsInForWordPress } from '../resolution/wordpress-stand-ins';
 
 /** `#[cfg(test)]`, or `test` as one condition of `#[cfg(all(…))]`. `not(test)` is neither. */
 const CFG_TEST = /^#\[cfg\((?:test\)|all\((?:.*,\s*)?test\s*[,)])/;
@@ -28,6 +31,7 @@ export type SourceReader = (filePath: string) => string | undefined;
 export function isTestCode(node: Node, readSource?: SourceReader): boolean {
   if (isTestFile(node.filePath)) return true;
   if (node.qualifiedName && isTestScope(node.qualifiedName)) return true;
+  if (node.language === 'php' && readSource) return sourceStandsInForWordPress(node.filePath, readSource(node.filePath) ?? '');
   if (node.language !== 'rust' || !readSource) return false;
   const source = readSource(node.filePath);
   if (source !== undefined && inCfgTestModule(source, node.startLine)) return true;

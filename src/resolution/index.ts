@@ -59,6 +59,7 @@ import { readCargoWorkspaceCrateMap } from './frameworks/cargo-workspace';
 import { detectFrameworks, getAllFrameworkResolvers, getResolvingFrameworks } from './frameworks';
 import { DATA_NODE_PREFIX } from './frameworks/wordpress';
 import { isWordPressCoreCall } from './wordpress-core';
+import { ownDefinitions, standInFiles } from './wordpress-stand-ins';
 import { isLaravelHelperCall } from './frameworks/laravel';
 import { clearDeclaredDependencies } from './frameworks/package-deps';
 import { synthesizeCallbackEdges } from './callback-synthesizer';
@@ -568,6 +569,9 @@ export class ReferenceResolver {
   private synthesisReadRetry?: { previous?: ReadonlySet<string>; failures: Set<string> };
   private knownNames: Set<string> | null = null; // all known symbol names for fast pre-filtering
   private knownFiles: Set<string> | null = null;
+  /** A WordPress plugin's own classes, told from test scripts' copies (wordpress-stand-ins.ts); one pass, like the caches around it. */
+  private phpStandsIn = standInFiles((file) => this.context.getNodesInFile(file));
+  private phpOwn = ownDefinitions(this.phpStandsIn, () => this.context.getAllFiles());
   private cachesWarmed = false;
   // tsconfig/jsconfig path-alias map. `undefined` = not yet computed,
   // `null` = computed and absent. Treated as immutable for the
@@ -915,6 +919,8 @@ export class ReferenceResolver {
     this.realModulesDirs.clear();
     this.ownPackageNames = null;
     this.phpWebRoots = null;
+    this.phpStandsIn = standInFiles((file) => this.context.getNodesInFile(file));
+    this.phpOwn = ownDefinitions(this.phpStandsIn, () => this.context.getAllFiles());
     this.installedNames.clear();
     this.knownNames = null;
     this.knownLowerNames = null;
@@ -1962,6 +1968,17 @@ export class ReferenceResolver {
       if (target?.kind === 'function' && target.filePath !== ref.filePath
         && ((this.frameworks.some((f) => f.name === 'wordpress') && isWordPressCoreCall(target.name, target.filePath))
           || (this.frameworks.some((f) => f.name === 'laravel') && isLaravelHelperCall(target.name, ref.filePath, target.filePath, this.context)))) return null;
+    }
+    // A test script's copy of a plugin's class (`class Shop_Area { … }` beside
+    // `function get_option`) is not what the plugin's code runs: the plugin's own is.
+    if (resolved && ref.language === 'php' && this.frameworks.some((f) => f.name === 'wordpress')) {
+      const target = this.nodeById(resolved.targetNodeId);
+      if (target && target.filePath !== ref.filePath && this.phpOwn.isCopy(target.filePath) && !this.phpOwn.isCopy(ref.filePath)) {
+        const own = this.phpOwn.pick(this.context.getNodesByName(target.name).filter((n) =>
+          n.kind === target.kind && n.qualifiedName === target.qualifiedName));
+        if (own) return { ...resolved, targetNodeId: own.id };
+        if (this.phpStandsIn(target.filePath)) return null;
+      }
     }
     // A Dart class whose field holds its own type (`class Node { Node? next; }`)
     // names itself: a self-edge that says nothing (#2327).

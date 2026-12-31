@@ -27,6 +27,7 @@ import { argumentsAt } from '../call-arguments';
 import { makeLineAt, placeAt } from '../synth-utils';
 import { scanCall } from './express';
 import { isTestPath } from '../../search/query-utils';
+import { standInFiles } from '../wordpress-stand-ins';
 
 export const PHP_FILE = /\.(?:php|inc|module|install|theme)$/i;
 
@@ -89,15 +90,26 @@ export const quoted = (arg: string | undefined): string | null => {
   return m ? (m[1] ?? m[2]!) : null;
 };
 
-/** The string constants `safe` defines, by name; a name given two values names none. */
+/**
+ * The string constants `safe` defines, by name, and a class's by `Class::NAME`
+ * too; a name given two values names none.
+ */
 export function phpConstants(safe: string): Map<string, string> {
   const out = new Map<string, string>();
   const twice = new Set<string>();
-  for (const m of safe.matchAll(/\bconst\s+(?:string\s+)?(\w+)\s*=\s*(['"])([^'"\\$]*)\2|\bdefine\s*\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\\$]*)\5/g)) {
-    const name = (m[1] ?? m[4])!;
-    const value = (m[3] ?? m[6])!;
+  let type = '';
+  const add = (name: string, value: string): void => {
     if (out.has(name) && out.get(name) !== value) twice.add(name);
     out.set(name, value);
+  };
+  for (const m of safe.matchAll(/\bconst\s+(?:string\s+)?(\w+)\s*=\s*(['"])([^'"\\$]*)\2|\bdefine\s*\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\\$]*)\5|^[ \t]*(?:(?:final|abstract|readonly)\s+)*(?:class|interface|trait|enum)\s+(\w+)/gm)) {
+    if (m[7]) {
+      type = m[7];
+      continue;
+    }
+    const value = (m[3] ?? m[6])!;
+    add((m[1] ?? m[4])!, value);
+    if (m[1] && type) add(`${type}::${m[1]}`, value);
   }
   for (const name of twice) out.delete(name);
   return out;
@@ -106,20 +118,125 @@ export function phpConstants(safe: string): Map<string, string> {
 /**
  * The string an argument is: a literal, a constant of the same file, or those
  * joined with `.` (`'wp_ajax_' . self::ACTION`). Null when anything else is in it.
- * shortcut: a constant of another file names nothing; read them if plugins need it.
+ * shortcut: a constant of another file names nothing here; a REST namespace is
+ * finished in `postExtract`, a hook name could be too if plugins need it.
  */
 export function phpString(arg: string | undefined, constants: ReadonlyMap<string, string>): string | null {
   const literal = quoted(arg);
   if (literal !== null || !arg || constants.size === 0) return literal;
-  const part = /\s*(?:'([^'\\]*)'|"([^"\\$]*)"|(?:\\?\w+::)?([A-Za-z_]\w*))\s*(\.|$)/y;
+  const part = /\s*(?:'([^'\\]*)'|"([^"\\$]*)"|((?:\\?\w+::)?[A-Za-z_]\w*))\s*(\.|$)/y;
   let out = '';
   for (;;) {
     const m = part.exec(arg);
-    const value = m && (m[1] ?? m[2] ?? constants.get(m[3]!));
+    const value = m && (m[1] ?? m[2] ?? constantValue(m[3]!, constants));
     if (!m || value === undefined || value === null) return null;
     out += value;
     if (!m[4]) return out;
   }
+}
+
+/** `NAME`, `self::NAME` or `Other::NAME`; another class's constant is never the file's own of that name. */
+const constantValue = (written: string, constants: ReadonlyMap<string, string>): string | undefined =>
+  constants.get(written.replace(/^\\|^(?:self|static|parent)::/g, ''));
+
+/** What the variables and properties of a file are given, as written, in the order written. */
+type PhpValues = Map<string, Array<{ index: number; value: string }>>;
+
+const ASSIGNED = /(?:\$this->|(?:self|static)::\$|\$)(\w+)\s*=(?![=>])\s*|\b(?:public|protected|private|var|static)\s+(?:static\s+)?(?:\??\w+\s+)?\$(\w+)\s*=\s*/g;
+
+const statement = (text: string): string => /^[^;]*/.exec(text)![0];
+
+function phpValues(safe: string): PhpValues {
+  const out: PhpValues = new Map();
+  for (const m of safe.matchAll(ASSIGNED)) {
+    const name = m[2] ? `->${m[2]}` : /^\$(?!this->)/.test(m[0]) ? m[1]! : `->${m[1]}`;
+    const at = m.index + m[0].length;
+    if (!out.has(name)) out.set(name, []);
+    const given = out.get(name)!;
+    // Enough for a namespace or an argument list; what is longer is read as unknown.
+    const value = safe.slice(at, at + 4000);
+    // Of a property only whether it has one value matters: the first, and one that differs.
+    if (name.startsWith('->') && (given.length > 1 || (given[0] && statement(given[0].value) === statement(value)))) continue;
+    given.push({ index: m.index, value });
+  }
+  return out;
+}
+
+/** The value `$name`, `$this->name` or `self::$name` has at `index`: a property's only one, a variable's nearest above. */
+function valueOf(written: string, values: PhpValues, index: number): string | null {
+  const m = /^(?:(\$this->|(?:self|static)::\$)|\$)(\w+)$/.exec(written);
+  if (!m) return null;
+  const given = values.get(m[1] ? `->${m[2]}` : m[2]!) ?? [];
+  if (m[1]) return given.length === 1 ? given[0]!.value : null;
+  let low = 0;
+  for (let high = given.length; low < high;) {
+    const middle = (low + high) >> 1;
+    if (given[middle]!.index < index) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 ? given[low - 1]!.value : null;
+}
+
+/** The parts of a value joined with `.`, up to where it ends. */
+function joinedParts(text: string): string[] {
+  const parts = [''];
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "'" || c === '"') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== c) end += text[end] === '\\' ? 2 : 1;
+      parts[parts.length - 1] += text.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (depth === 0 && /[;,)\]]/.test(c)) break;
+    if (/[([{]/.test(c)) depth++;
+    else if (/[)\]}]/.test(c)) depth--;
+    if (c === '.' && depth === 0) parts.push('');
+    else parts[parts.length - 1] += c;
+  }
+  return parts.map((part) => part.trim());
+}
+
+/** `class_exists('Shop_Api') ? Shop_Api::NS : 'shop/v1'`: what it is once the class is there. */
+const FALLBACK = String.raw`(?:class_exists|defined)\s*\([^()]*\)\s*\?\s*([\w\\]+(?:::\w+)?)\s*:\s*(?:'[^']*'|"[^"]*")`;
+const WITH_FALLBACK = new RegExp(String.raw`\(\s*${FALLBACK}\s*\)|${FALLBACK}`, 'g');
+
+/**
+ * A path as far as the file says it: a part it does not is `:name` in a route
+ * and `{as written}` in a namespace, where `{Other::NS}` waits for the file
+ * defining it (see `postExtract`).
+ */
+function pathText(source: string, constants: ReadonlyMap<string, string>, values: PhpValues, index: number, unknown: (part: string) => string, depth = 0): string {
+  const variable = (name: string): string => {
+    const value = depth < 3 ? valueOf(name, values, index) : null;
+    return value === null || /^(?:array\s*\(|\[|function\b)/.test(value) ? unknown(name) : pathText(value, constants, values, index, unknown, depth + 1);
+  };
+  const written = source.replace(WITH_FALLBACK, (_, inside?: string, alone?: string) => inside ?? alone!);
+  return joinedParts(written).map((part) => {
+    const literal = quoted(part);
+    if (literal !== null) return literal;
+    if (part.startsWith('"')) return part.slice(1, -1).replace(/\{?(\$\w+(?:->\w+)?)\}?/g, (_, name: string) => variable(name));
+    if (/^(?:\$|(?:self|static)::\$)/.test(part)) return variable(part);
+    return constantValue(part, constants) ?? unknown(part);
+  }).join('');
+}
+
+/** `{SX_Api::NS}`: what is written, without what a path is split on. */
+const unknownNamespace = (part: string): string => `{${part.replace(/[\s/{}]+/g, '')}}`;
+const unknownSegment = (part: string): string => `:${/(\w+)\W*$/.exec(part)?.[1] ?? 'value'}`;
+
+/** The `key => value` options of `written`: an array, a variable holding one, or several merged. */
+function optionsOf(written: string | undefined, values: PhpValues, index: number, depth = 0): string[] | null {
+  if (!written || depth > 3) return null;
+  const list = elements(written);
+  if (list) return list;
+  if (/^\$/.test(written)) return optionsOf(valueOf(written, values, index) ?? undefined, values, index, depth + 1);
+  const merged = /^(?:array_merge|array_replace|wp_parse_args)\s*\(/.exec(written);
+  if (!merged) return null;
+  const all = (argumentsAt(written, merged[0].length - 1) ?? []).flatMap((arg) => optionsOf(arg, values, index, depth + 1) ?? []);
+  return all.length > 0 ? all : null;
 }
 
 export interface RestEndpoint {
@@ -133,13 +250,13 @@ export interface RestEndpoint {
 }
 
 /** Every endpoint of every `register_rest_route` call in `safe` (comment-stripped PHP). */
-export function restEndpoints(safe: string): RestEndpoint[] {
+export function restEndpoints(safe: string, given: PhpValues = phpValues(safe)): RestEndpoint[] {
   const out: RestEndpoint[] = [];
   const lineOf = makeLineAt(safe, 1);
   for (const m of safe.matchAll(/(?<![\w$>:]|function\s)register_rest_route\s*\(/g)) {
     const [namespace = '', route = '', written] = argumentsAt(safe, m.index + m[0].length - 1) ?? [];
     const line = lineOf(m.index);
-    const options = written ? elements(written) : null;
+    const options = optionsOf(written, given, m.index);
     // One endpoint, or a list of them beside keys such as `schema`.
     const endpoints = options?.filter((o) => /^(?:\[|array\s*\()/.test(o)) ?? [];
     for (const endpoint of endpoints.length ? endpoints.map(elements) : [options]) {
@@ -156,21 +273,25 @@ export function restEndpoints(safe: string): RestEndpoint[] {
 }
 
 /**
- * The routes `safe` registers.
- * shortcut: the namespace and route must be literals or constants of the file; a
- * `$this->namespace` property names no route until one is read.
+ * The routes `safe` registers. A part of the path decided at run time is a
+ * parameter of it; one whose options are is a route of any method.
  */
 export function restRoutes(safe: string): RestRoute[] {
   const out: RestRoute[] = [];
   const constants = phpConstants(safe);
-  for (const { line, index, values, ...written } of restEndpoints(safe)) {
-    const namespace = phpString(written.namespace, constants);
-    const route = phpString(written.route, constants);
-    if (!namespace || route === null || !values) continue;
+  const given = phpValues(safe);
+  for (const { line, index, values, ...written } of restEndpoints(safe, given)) {
+    const namespace = pathText(written.namespace, constants, given, index, unknownNamespace);
+    const route = pathText(written.route, constants, given, index, unknownSegment);
+    if (!namespace || !route) continue;
     const path = ['/wp-json', namespace, route.replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, ':$1')]
       .map((part) => part.replace(/^\/+|\/+$/g, ''))
       .filter(Boolean)
       .join('/');
+    if (!values) {
+      out.push({ line, index, method: 'ANY', path: `/${path}`, callbacks: [] });
+      continue;
+    }
     const asked = values.get('methods') ?? 'GET';
     const constant = /WP_REST_Server::(\w+)/.exec(asked)?.[1];
     const methods = constant ? METHODS[constant] ?? 'GET' : asked;
@@ -280,10 +401,14 @@ const TABLE_SCAN = new RegExp([
   String.raw`\bfunction\s+&?(?<fn>\w+)\s*\(`,
   String.raw`(?<holder>${HOLDER})(?:\[\])?\s*\.?=(?![=>])\s*(?=(?<value>[^;]{0,2000}))`,
   String.raw`${WPDB}->(?<op>insert|replace|update|delete|query|get_results|get_row|get_var|get_col)\s*\(`,
+  // SQL handed to the project's own method (`Store::rows("SELECT …")`), which runs it.
+  String.raw`(?:(?<!\w)\\?[A-Za-z_]\w*::|(?<!wpdb)->)(?<own>\w+)\s*\(\s*(?=["']\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|TRUNCATE|ALTER|DROP)\b|${WPDB}->prepare\s*\(|\$\w+\s*[,)])`,
   String.raw`\b(?<create>CREATE\s+TABLE)\b`,
 ].join('|'), 'g');
 const RETURNS_TABLE = new RegExp(String.raw`\bfunction\s+(\w+)\s*\(\s*\)[^{;]*\{[^{}]*?\breturn\s+(${PREFIX}\s*\.[^;]{1,80}|"\{${PREFIX}\}\w+")\s*;`, 'g');
 const SQL_TABLE = /\b(INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|FROM|JOIN)\s+(?=(\S.{0,120}))/gis;
+/** What a file must contain to be worth reading for tables. */
+export const TABLE_HINT = /wpdb|(?:::|->)\w+\s*\(\s*["']\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|TRUNCATE)\b/;
 /** What `$wpdb->x` holds besides a core table's name. */
 const NOT_A_TABLE = new Set(['prefix', 'base_prefix', 'insert_id', 'last_error', 'last_query', 'last_result', 'num_rows', 'rows_affected', 'blogid', 'charset', 'collate']);
 
@@ -293,7 +418,7 @@ const NOT_A_TABLE = new Set(['prefix', 'base_prefix', 'insert_id', 'last_error',
  * (`$wpdb->posts`), or by a variable, property or method holding one of those.
  */
 export function tableUses(safe: string): DataUse[] {
-  if (!safe.includes('wpdb')) return [];
+  if (!TABLE_HINT.test(safe)) return [];
   const out: DataUse[] = [];
   const lineOf = makeLineAt(safe, 1);
   const constants = phpConstants(safe);
@@ -340,15 +465,18 @@ export function tableUses(safe: string): DataUse[] {
       (/->|::/.test(holder) ? kept : locals).set(holder.replace(/^static::/, 'self::'), held);
     } else {
       const add = (key: string, access: DataAccess): void => {
-        out.push({ line: lineOf(m.index), store: TABLE_STORE, key, access });
+        const line = lineOf(m.index);
+        const last = out[out.length - 1];
+        // `$wpdb->query( Store::ready("DELETE …") )` is one use.
+        if (last?.line !== line || last.key !== key || last.access !== access) out.push({ line, store: TABLE_STORE, key, access });
       };
       if (create) {
         const made = inSql(safe.slice(m.index, m.index + 200))[0];
         if (made?.access === 'creates') add(made.key, 'creates');
         continue;
       }
-      const first = argumentsAt(safe, m.index + m[0].length - 1)?.[0] ?? '';
-      if (/^(?:insert|replace|update|delete)$/.test(op!)) {
+      const first = argumentsAt(safe, safe.lastIndexOf('(', m.index + m[0].length - 1))?.[0] ?? '';
+      if (op && /^(?:insert|replace|update|delete)$/.test(op!)) {
         const key = tableOf(first) ?? (/^['"]\w+['"]$/.test(first) ? quoted(first) : null);
         if (key) add(key, 'writes');
         continue;
@@ -460,7 +588,7 @@ function sharedNodes(context: ResolutionContext): Node[] {
   const tables = new Map<string, Place & { rank: number }>();
   for (const file of [...context.getAllFiles()].sort()) {
     const content = PHP_FILE.test(file) ? context.readFile(file) : null;
-    if (!content || !(HOOK_HINT.test(content) || content.includes('wpdb'))) continue;
+    if (!content || !(HOOK_HINT.test(content) || TABLE_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
     const lineOf = makeLineAt(safe, 1);
     for (const { line, key, access } of tableUses(safe)) {
@@ -504,6 +632,53 @@ function sharedNodes(context: ResolutionContext): Node[] {
   ];
 }
 
+/** Reads `Class::NAME` from the file the project defines the class in, each file once. */
+export function classConstants(context: ResolutionContext): (name: string) => string | undefined {
+  const files = new Map<string, ReadonlyMap<string, string>>();
+  const standsIn = standInFiles((file) => context.getNodesInFile(file));
+  return (name) => {
+    const values = new Set<string>();
+    for (const type of context.getNodesByName(name.split('::')[0]!.split('\\').pop()!)) {
+      if (type.language !== 'php' || !/^(?:class|interface|trait|enum)$/.test(type.kind) || standsIn(type.filePath)) continue;
+      if (!files.has(type.filePath)) {
+        files.set(type.filePath, phpConstants(stripCommentsForRegex(context.readFile(type.filePath) ?? '', 'php')));
+      }
+      const value = files.get(type.filePath)!.get(name.replace(/^.*\\/, ''));
+      if (value !== undefined) values.add(value);
+    }
+    return values.size === 1 ? [...values][0] : undefined;
+  };
+}
+
+/** `path` with each `{Class::NAME}` some file defines filled in. */
+const finishPath = (path: string, constant: (name: string) => string | undefined): string =>
+  path.replace(/\{([\w\\]+::\w+)\}/g, (whole, name: string) => constant(name)?.replace(/^\/+|\/+$/g, '') ?? whole);
+
+/** The path under the site a script is handed as `key`: `'restUrl' => rest_url(Shop_Api::NS)`. */
+export function restUrlKeys(context: ResolutionContext): Map<string, string> {
+  const out = new Map<string, string>();
+  const twice = new Set<string>();
+  let constant: ((name: string) => string | undefined) | null = null;
+  for (const file of context.getAllFiles()) {
+    if (!PHP_FILE.test(file)) continue;
+    const content = context.readFile(file);
+    if (!content?.includes('rest_url')) continue;
+    const safe = stripCommentsForRegex(content, 'php');
+    let read: [ReadonlyMap<string, string>, PhpValues] | null = null;
+    for (const m of safe.matchAll(/['"](\w+)['"]\s*=>\s*(?:\w+\s*\(\s*)*?(get_)?rest_url\s*\(/g)) {
+      const written = argumentsAt(safe, m.index + m[0].length - 1)?.[m[2] ? 1 : 0] ?? "''";
+      read ??= [phpConstants(safe), phpValues(safe)];
+      const path = finishPath(pathText(written, ...read, m.index, unknownNamespace), (constant ??= classConstants(context)));
+      const key = m[1]!;
+      const base = `/wp-json/${path.replace(/^\/+/, '')}`;
+      if (path.includes('{') || (out.has(key) && out.get(key)!.replace(/\/$/, '') !== base.replace(/\/$/, ''))) twice.add(key);
+      out.set(key, base);
+    }
+  }
+  for (const key of twice) out.delete(key);
+  return out;
+}
+
 export const wordpressResolver: FrameworkResolver = {
   name: 'wordpress',
   languages: ['php'],
@@ -516,6 +691,23 @@ export const wordpressResolver: FrameworkResolver = {
   },
 
   resolve: () => null,
+
+  /**
+   * `register_rest_route(Shop_Api::NS, '/items', …)`: the constant is another
+   * file's, so the route is named here. `qualifiedName` keeps what its own file
+   * says, so a second run, or one after the constant changed, starts from it.
+   */
+  postExtract(context) {
+    const constant = classConstants(context);
+    const changed: Node[] = [];
+    for (const node of context.getNodesByKind('route')) {
+      const written = node.language === 'php' ? node.qualifiedName.split('::').slice(1).join('::') : '';
+      if (!written.includes(':/wp-json/{')) continue;
+      const name = finishPath(written.replace(':', ' '), constant);
+      if (name !== node.name) changed.push({ ...node, name });
+    }
+    return changed;
+  },
 
   crossFileNodes: (context) => ({
     nodes: sharedNodes(context),

@@ -48,21 +48,83 @@ const plainRoute = (route: string): string =>
     .replace(/\(\?P?<(\w+)>[^)]*\)/g, ':$1')
     .replace(/\[\[?(?:\.\.\.)?([\w-]+)\]?\]|\{(?:\.\.\.)?([\w-]+)[^}/]*\}|<(?:\w+:)?([\w-]+)>|:([\w-]+)[*+?]?/g, (_, a, b, c, d) => `:${a ?? b ?? c ?? d}`);
 
-/** The route or hook `query` names, when it names exactly one and nothing else. */
-export function flowEntry(cg: GraphCall, query: string): Node | null {
+/** Whether a route's segments accept the segments asked for: a parameter takes any one. */
+const accepts = (route: readonly string[], asked: readonly string[]): boolean =>
+  route.length === asked.length && route.every((segment, i) => segment === asked[i] || segment.startsWith(':'));
+const segmentsOf = (path: string): string[] => plainRoute(path).split('/').filter(Boolean);
+const methodAndPath = (route: Node): [string, string] => {
+  const space = route.name.indexOf(' ');
+  return [route.name.slice(0, space), route.name.slice(space + 1)];
+};
+
+/**
+ * The routes a request reaches: by its path as registered, else by one a
+ * parameter of the route takes, else by the end of the path, which is what a
+ * plugin's author calls a route by (`/admin/limits` for
+ * `/wp-json/shop/v1/admin/:what`). Empty when there is none.
+ */
+function routesFor(cg: GraphCall, method: string | undefined, route: string): Node[] {
+  const asked = segmentsOf(route);
+  const routes = cg.getNodesByKind('route')
+    .map((node) => ({ node, verb: methodAndPath(node)[0], segments: segmentsOf(methodAndPath(node)[1]) }))
+    .filter(({ verb }) => !method || verb === method.toUpperCase() || verb === 'ANY' || verb === 'ALL');
+  const literal = (segments: readonly string[]): boolean => segments.some((segment) => !segment.startsWith(':'));
+  for (const reached of [
+    (s: string[]) => s.join('/') === asked.join('/'),
+    (s: string[]) => literal(s) && accepts(s, asked),
+    // The namespace of the route (`{$ns}`, one segment here) or the start of the request is the part left out.
+    (s: string[]) => asked.length > 0 && s.length > asked.length && literal(s.slice(-asked.length)) && accepts(s.slice(-asked.length), asked),
+    (s: string[]) => s[0] === 'wp-json' && s[1]?.startsWith(':') === true && s.length > 2 && asked[0] === 'wp-json'
+      && asked.length >= s.length && literal(s.slice(2)) && accepts(s.slice(2), asked.slice(2 - s.length)),
+  ]) {
+    const found = routes.filter(({ segments }) => reached(segments));
+    if (found.length > 0) return found.map(({ node }) => node);
+  }
+  return [];
+}
+
+/**
+ * Said of a request (`POST /orders/undo`) no one route answers: the routes that
+ * could be meant, or the nearest ones. Null when the index has no routes.
+ */
+export function routeNotFound(cg: GraphCall, request: string): string | null {
+  const [, method, route] = /^(\w+)\s+(\/\S*)$/.exec(request.trim()) ?? [];
+  const all = cg.getNodesByKind('route');
+  if (!route || all.length === 0) return null;
+  const line = (node: Node): string => `- \`${node.name}\`  ${at(node.filePath, node.startLine)}`;
+  const reached = routesFor(cg, method, route);
+  if (reached.length > 1) {
+    return [`${reached.length} routes answer to \`${request}\`. Ask for one as it is written here:`, '', ...reached.slice(0, 15).map(line), ...(reached.length > 15 ? [`- +${reached.length - 15} more`] : [])].join('\n');
+  }
+  const asked = new Set(segmentsOf(route).filter((segment) => segment !== 'wp-json' && segment !== 'api' && !/^v\d+$/.test(segment)));
+  const near = all
+    .map((node) => ({ node, shared: segmentsOf(methodAndPath(node)[1]).filter((segment) => asked.has(segment)).length }))
+    .filter(({ shared }) => shared > 0)
+    .sort((a, b) => b.shared - a.shared)
+    .slice(0, 6);
+  return [
+    `No route \`${request}\` is in the index, which has ${all.length} ${all.length === 1 ? 'route' : 'routes'}. A route whose path is put together at run time, or registered by a helper of the project, may be missing: search for the end of its path.`,
+    ...(near.length > 0 ? ['', 'Nearest by path:', ...near.map(({ node }) => line(node))] : []),
+  ].join('\n');
+}
+
+/**
+ * The route or hook `query` names, when it names exactly one and nothing else.
+ * `about` says the query asks what happens there: a hook is then meant even
+ * where a function has its name.
+ */
+export function flowEntry(cg: GraphCall, query: string, about = false): Node | null {
   const text = plainRoute(query.trim().replace(/^["'`]|["'`]$/g, ''));
   const request = /^(?:(GET|POST|PUT|PATCH|DELETE|ANY)\s+)?(\/\S*)$/i.exec(text);
   let found: Node[] = [];
   if (request) {
     const [, method, route] = request;
-    found = cg.getNodesByKind('route').filter((n) => {
-      const space = n.name.indexOf(' ');
-      return plainRoute(n.name.slice(space + 1)) === route && (!method || n.name.slice(0, space) === method.toUpperCase());
-    });
+    // A path alone may be a file's, so it has to be a route's as written.
+    found = method ? routesFor(cg, method, route!) : cg.getNodesByKind('route').filter((n) => plainRoute(methodAndPath(n)[1]) === route);
   } else if (/^[\w/.:\\-]+$/.test(text)) {
     const named = cg.getNodesByName(text);
     // `init` is a hook and may be a function too: the function's source is the likelier ask.
-    if (!named.some(isCallable)) found = named.filter(isHook);
+    if (about || !named.some(isCallable)) found = named.filter(isHook);
   }
   return found.length === 1 ? found[0]! : null;
 }
@@ -235,7 +297,7 @@ async function accessCheck(route: Node, lines: readonly string[]): Promise<{ tex
   if (route.language !== 'php' || !route.name.includes(' /wp-json/')) return null;
   const { restRoutes } = await import('../resolution/frameworks/wordpress');
   const { stripCommentsForRegex } = await import('../resolution/strip-comments');
-  const found = restRoutes(stripCommentsForRegex(lines.join('\n'), 'php')).find((r) => r.line === route.startLine && `${r.method} ${r.path}` === route.name);
+  const found = restRoutes(stripCommentsForRegex(lines.join('\n'), 'php')).find((r) => r.line === route.startLine && `${route.filePath}::${r.method}:${r.path}` === route.qualifiedName);
   if (!found) return null;
   const written = found.permission;
   if (!written) return { text: `access check: none written  ${at(route.filePath, route.startLine)}`, written: '' };

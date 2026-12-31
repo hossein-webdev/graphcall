@@ -32,6 +32,7 @@ import {
 import { languageFamily } from '../graph/language-family';
 import type { CallSiteRow } from '../graph/traversal';
 import type { UnresolvedReference } from '../types';
+import { ownDefinitions, standInFiles } from '../resolution/wordpress-stand-ins';
 import { commentedRegistrationNote } from '../graph/commented-registration';
 
 /**
@@ -314,6 +315,72 @@ export function namedSymbolAnchors(cg: GraphCall, query: string): NamedSymbolAnc
   return { names, defs: [...defs.values()], written };
 }
 
+/** What a runtime's error message holds. */
+const ERROR_TEXT = /\b(?:(?:Fatal|Parse) error|Uncaught|TypeError|ValueError|ArgumentCountError|Traceback|Undefined (?:variable|array key|index|property|offset|method|function|constant)|Call to (?:a member|undefined|private|protected)|Argument #\d|must be of type|null given)\b|\b(?:Warning|Notice|Deprecated|Exception|Error): /;
+
+/**
+ * The names written like code in a pasted error message (`Uncaught TypeError:
+ * count(): Argument #1 must be of type array, null given in Cart::total`): its
+ * other words are the runtime's, though a symbol may be named `given`. Null
+ * when it is no such message, or the index defines none of them.
+ */
+export function errorMessageNames(cg: GraphCall, query: string): string[] | null {
+  if (!ERROR_TEXT.test(query) || SENTENCE.test(query.split(/\s+/)[0]! + ' ') || /\?\s*$/.test(query)) return null;
+  // A quoted sentence is text to find.
+  if (/(["`])\S+ [^"`]*\1/.test(query)) return null;
+  const names = queryNameTokens(query).filter((token) => CODE_ONLY.test(token) && !hasCjk(token));
+  const known = names.filter((name) => oneSymbolDefinitions(cg, name) !== null);
+  return known.length > 0 ? names.filter((name) => known.includes(name) || !/(?:Error|Exception|Warning)$/.test(name)) : null;
+}
+
+/** What a program tells its user, and a question about code does not say. */
+const TOLD = /\b(?:your|you|please|sorry|try again|could(?: not|n't)|cannot|can't|unable to|failed to|must be|is required|is invalid|not (?:found|allowed|available)|no longer|successfully|has been|have been)\b/i;
+/** How a request for code starts. */
+const ASKED = /^(?:how|what|where|who|which|why|when|does|do|is|are|can|find|show|list|explain|describe|trace|locate|give|tell|look|explore|understand|check|i|we|need|want|please)\b/i;
+
+/**
+ * A query that is one sentence a program shows (`Your cart could not be saved,
+ * please try again.`): text to find as written. Null for a question, a request,
+ * and anything holding a name written like code.
+ */
+export function shownSentence(query: string): string | null {
+  const text = query.trim();
+  const words = text.split(/\s+/);
+  if (words.length < 5 || !/^\p{Lu}.*[.!…]$/u.test(text) || ASKED.test(text) || !TOLD.test(text)) return null;
+  return words.some((word) => CODE_ONLY.test(word.replace(/^\W+|\W+$/g, '')) && !/^\p{L}+(?:-\p{L}+)+$/u.test(word.replace(/^\W+|\W+$/g, ''))) ? null : text.replace(/[.!…]+$/, '');
+}
+
+/** Words beside a type and its members past which a query describes something. */
+const MAX_WORDS_BESIDE_MEMBERS = 4;
+
+/**
+ * `ShopOrders register create`: one type and two or more of its members, with a
+ * few plain words beside them. They are that type's, whatever else has the name.
+ * Null when the query names other code too, or is a question.
+ */
+export function typeMembersQuery(cg: GraphCall, query: string): { type: Node; defs: Node[] } | null {
+  if (SENTENCE.test(query)) return null;
+  const tokens = queryNameTokens(query).filter((token) => !(token === token.toLowerCase() && QUESTION_WORDS.has(token)));
+  const types = tokens.filter((token) => WRITTEN_AS_CODE.test(token))
+    .flatMap((token) => (oneSymbolDefinitions(cg, token, MEMBER_CONTAINER_KINDS) ?? []).map((type) => ({ token, type })));
+  if (types.length !== 1) return null;
+  const { token: typeName, type } = types[0]!;
+  const members = cg.getChildren(type.id).filter((n) => CALLABLE_KINDS.has(n.kind));
+  const defs: Node[] = [];
+  let beside = 0;
+  for (const token of tokens) {
+    if (token === typeName) continue;
+    const own = members.filter((n) => n.name === token);
+    if (own.length > 0) {
+      // The other half of the same member: a C++ body, a MyBatis statement.
+      const paths = new Set(own.map((n) => n.qualifiedName.replace(/::/g, '.')));
+      defs.push(...own, ...cg.getNodesByName(token).filter((n) => paths.has(n.qualifiedName.replace(/::/g, '.')) && CALLABLE_KINDS.has(n.kind) && !own.some((o) => o.id === n.id)));
+    } else if (CODE_ONLY.test(token)) return null;
+    else beside++;
+  }
+  return defs.length >= 2 && beside <= MAX_WORDS_BESIDE_MEMBERS ? { type, defs } : null;
+}
+
 /** A query of exact names with something beside them that changes nothing about what is asked. */
 export interface LoneName {
   names: string[];
@@ -365,8 +432,10 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
   let stray = 0;
   for (const word of words) {
     const found = oneSymbolDefinitions(cg, word);
-    if (found && !SENTENCE.test(query)) { names.push(word); defs.push(...found); }
-    else if (cg.getNodesByName(word).length === 0) stray++;
+    // A plain word only tests have a symbol for is a word.
+    const known = cg.getNodesByName(word).some((n) => !isTestPath(n.filePath));
+    if (found && known && !SENTENCE.test(query)) { names.push(word); defs.push(...found); }
+    else if (!known) stray++;
     else if (SENTENCE.test(query)) return null;
     else common.push(word);
   }
@@ -375,6 +444,9 @@ export function loneNameQuery(cg: GraphCall, query: string, isMissing: (name: st
 
 /** The node the index keeps for a hook's name (`do_action('x')`, `add_action('x', …)`). */
 export const isHookNode = (node: Node): boolean => node.signature?.startsWith('WordPress hook ') === true;
+
+/** Words that ask for what happens at a hook, beside its name. */
+export const FLOW_WORDS = /^(?:happens?|runs?|flows?|actions?|filters?|hooks?|fires?|fired|triggers?|triggered|starts?|then|after|next)$/i;
 
 /** Words that ask what a hook runs. */
 const HOOK_WORDS = /^(?:call-?backs?|listen\w*|hook(?:s|ed)?|handlers?|subscribers?|hang\w*|attached|registered)$/i;
@@ -385,8 +457,11 @@ const HOOK_WORDS = /^(?:call-?backs?|listen\w*|hook(?:s|ed)?|handlers?|subscribe
  */
 export function hookQuestion(cg: GraphCall, query: string): { name: string; defs: Node[] } | null {
   const tokens = queryNameTokens(query);
-  const code = tokens.filter((token) => CODE_ONLY.test(token));
-  if (code.length !== 1 || !tokens.some((token) => HOOK_WORDS.test(token))) return null;
+  if (!tokens.some((token) => HOOK_WORDS.test(token))) return null;
+  let code = tokens.filter((token) => CODE_ONLY.test(token));
+  // `init` is one plain word: it has to be the only word that is not the question's.
+  if (code.length === 0) code = tokens.filter((token) => !HOOK_WORDS.test(token) && !FLOW_WORDS.test(token) && !QUESTION_WORDS.has(token));
+  if (code.length !== 1) return null;
   const defs = cg.getNodesByName(code[0]!).filter(isHookNode);
   return defs.length > 0 ? { name: code[0]!, defs: defs.slice(0, MAX_ONE_SYMBOL_DEFINITIONS) } : null;
 }
@@ -441,6 +516,14 @@ export function oneSymbolDefinitions(
   else if (qualified) {
     const last = name.split(/::|[.\/]/).pop() ?? '';
     if (last && cg.getNodesByName(last).some((n) => kinds.has(n.kind) && !isTestPath(n.filePath))) return null;
+  }
+  if (nodes.length > 1 && nodes.every((n) => n.language === 'php')) {
+    // A test script's copy of a class or of a WordPress function is not the one asked about.
+    const isCopy = phpCopies(cg);
+    const own = nodes.filter((n) => !isCopy(n.filePath));
+    if (own.length > 0) nodes = own;
+    // Only such copies: one stands for the others, which the answer counts.
+    else if (new Set(nodes.map((n) => n.qualifiedName)).size === 1) nodes = nodes.slice(0, 1);
   }
   if (nodes.length > MAX_ONE_SYMBOL_DEFINITIONS) return null;
   return nodes.sort((a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine);
@@ -626,7 +709,44 @@ function compose(
     if (i > 0) out.push('---', '');
     renderDefinition(ctx, memo, def, refs, perDefCaps, perDefBody, out, shown, files, collected);
   }
+  const copies = testCopies(ctx, collected.map(({ def }) => def));
+  if (copies.length > 0) {
+    out.push(`> ${plural(copies.length, 'test script')} ${copies.length === 1 ? 'defines a stand-in' : 'define stand-ins'} of that name, not linked here: ${
+      copies.slice(0, 3).map((n) => `\`${n.filePath}:${n.startLine}\``).join(', ')}${copies.length > 3 ? `, +${copies.length - 3} more` : ''}.`);
+  }
   return { text: out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd(), shown, files: [...files] };
+}
+
+/** Whether a PHP file holds test scripts' copies of a plugin's own code. */
+const phpCopies = (cg: GraphCall): ((filePath: string) => boolean) =>
+  ownDefinitions(standInFiles((file) => cg.getNodesInFile(file)), () => cg.getFiles().map((f) => f.path)).isCopy;
+
+/** The definitions of the same PHP name in test scripts: PHP runs one of a name, so these take its place there. */
+function testCopies(ctx: OneSymbolContext, defs: readonly Node[]): Node[] {
+  const def = defs[0]!;
+  if (def.language !== 'php') return [];
+  const others = ctx.cg.getNodesByName(def.name).filter((n) =>
+    n.kind === def.kind && n.qualifiedName === def.qualifiedName && n.filePath !== def.filePath && !defs.includes(n));
+  if (others.length === 0) return others;
+  const isCopy = phpCopies(ctx.cg);
+  return others.filter((n) => isCopy(n.filePath) || ctx.isTest(n));
+}
+
+/** Where the members of a type are used: on how many lines each, and the lines. */
+function memberUses(cg: GraphCall, def: Node): { counts: Map<string, number>; lines: Set<string> } {
+  const counts = new Map<string, number>();
+  const lines = new Set<string>();
+  if (!MEMBER_CONTAINER_KINDS.has(def.kind)) return { counts, lines };
+  for (const member of cg.getChildren(def.id).slice(0, 300)) {
+    const own = new Set<string>();
+    for (const edge of cg.getIncomingEdges(member.id)) {
+      if (edge.kind === 'contains' || edge.source === member.id || !edge.line) continue;
+      own.add(`${cg.getNode(edge.source)?.filePath ?? ''}\0${edge.line}`);
+    }
+    if (own.size > 0) counts.set(member.name, (counts.get(member.name) ?? 0) + own.size);
+    for (const line of own) lines.add(line);
+  }
+  return { counts, lines };
 }
 
 function renderDefinition(
@@ -697,7 +817,7 @@ function renderBody(
       ? `no references outside tests; ${plural(tests.length, 'site')} in tests`
       : refs.unlinkedTotal > 0
         ? `no reference the index could tie to it; same-named ones it could not tie to any definition are listed below`
-        : 'nothing in the index is linked to it';
+        : memberUses(cg, def).lines.size > 0 ? 'used through its members' : 'nothing in the index is linked to it';
   if (!compact) out.push(`**\`${displayName(def)}\`** (${kindLabel}) — defined at \`${def.filePath}:${def.startLine}\`; ${summary}.`, '');
 
   // A hook has no source of its own: the lines that fire it and listen are below.
@@ -863,16 +983,39 @@ function renderDependents(
       try { callees = cg.getCallSites(def.id, 'callees').filter((r) => !r.recursive); } catch { callees = []; }
       memo.callees.set(def.id, callees);
     }
+    // The hooks it is registered on call it, not the other way round.
+    const heard = callees.filter((r) => r.edges.every((e) => e.metadata?.access === 'listens to'));
+    if (heard.length > 0) {
+      out.push(`**Listens to** ${heard.slice(0, caps.callees).map((r) => {
+        const registered = r.edges[0]!.metadata?.registeredAt;
+        return `\`${r.node.name}\`${typeof registered === 'string' ? ` (registered at \`${registered}\`)` : ''}`;
+      }).join(', ')}${heard.length > caps.callees ? `, +${heard.length - caps.callees} more` : ''}`, '');
+      callees = callees.filter((r) => !heard.includes(r));
+    }
     if (callees.length > 0) {
       out.push('**Calls**', ...callees.slice(0, caps.callees).map((r) => {
         const synth = ctx.synthNote(r.edges[0]!);
-        return `- ${relatedLine(r.node)}${synth ? ` [${synth}]` : ''}`;
+        return `- ${relatedLine(r.node)}${synth ? ` [${synth}]` : ''}${otherUses(cg, def, r)}`;
       }));
       if (callees.length > caps.callees) out.push(`- +${callees.length - caps.callees} more`);
       out.push('');
     }
   }
   return cut || refs.unlinkedTotal > Math.min(caps.unlinked, refs.unlinked.length);
+}
+
+/** For an option, a meta key or a table: who else reads or writes it, the other half of a flow through it. */
+function otherUses(cg: GraphCall, def: Node, row: CallSiteRow): string {
+  const own = row.edges[0]!.metadata;
+  if (own?.synthesizedBy !== 'wp-data' || own.store === 'hook') return '';
+  const others = [...new Map(cg.getIncomingEdges(row.node.id)
+    .filter((e) => e.metadata?.synthesizedBy === 'wp-data' && e.source !== def.id)
+    .map((e) => [e.source, e])).values()];
+  const shown = others.slice(0, 4).flatMap((e) => {
+    const node = cg.getNode(e.source);
+    return node ? [`\`${displayName(node)}\` ${String(e.metadata?.access)}`] : [];
+  });
+  return shown.length === 0 ? '' : `; also ${shown.join(', ')}${others.length > 4 ? `, +${others.length - 4} more` : ''}`;
 }
 
 /** `name` `signature` — `file:line`: a related symbol without its source. */
@@ -919,7 +1062,15 @@ function renderFooter(
   for (const s of siblings) {
     for (const site of s.refs.sites) known.add(`${site.filePath}\0${site.line}`);
     for (const r of s.refs.unlinked) known.add(`${r.filePath ?? ''}\0${r.line}`);
+    // Registered in another file than the listener's.
+    for (const site of s.refs.sites) known.add(String(site.edge?.metadata?.registeredAt ?? '').replace(/:(?=\d+$)/, '\0'));
   }
+  const members = memberUses(ctx.cg, def);
+  for (const line of members.lines) known.add(line);
+  const copied = new Set(testCopies(ctx, siblings.map((s) => s.def)).map((n) => n.filePath));
+  const through = [...members.counts].sort((a, b) => b[1] - a[1]);
+  const memberPart = through.length === 0 ? '' : ` Its members are used on ${plural(members.lines.size, 'line')}: ${
+    through.slice(0, 12).map(([member, n]) => `\`${member}\` ${n}`).join(', ')}${through.length > 12 ? `, +${through.length - 12} more members` : ''}. Ask for \`${def.name}.<member>\` to get them.`;
   // A comment about it is no use of it, and a line inside a definition or a
   // listed caller is one the reader is already pointed at.
   const listed = siblings.flatMap((s) => [s.def, ...s.refs.sites.map((site) => site.owner)])
@@ -932,7 +1083,7 @@ function renderFooter(
   const own = memberContainer(ctx.cg, def);
   const names = (h: TextMentions['hits'][number]): boolean =>
     own === null || h.quoted || receiverIsLike(own, ctx.readLines(h.filePath)?.[h.line - 1] ?? '', def.name);
-  const others = mentions.hits.filter((h) => !h.comment && (h.quoted || family.includes(h.language)) && !known.has(`${h.filePath}\0${h.line}`)
+  const others = mentions.hits.filter((h) => !h.comment && (h.quoted || family.includes(h.language)) && !known.has(`${h.filePath}\0${h.line}`) && !copied.has(h.filePath)
     && !listed.some((n) => n.filePath === h.filePath && n.startLine <= h.line && h.line <= (n.endLine ?? n.startLine)) && names(h));
   const unlinkedPart = refs.unlinkedTotal > 0 ? ', plus the same-named references it could not tie to a definition' : '';
   const elsewhere = others.length === 0 ? '' : ` The name is also written on these lines, with no link in the index (a string, or code it could not tie): ${
@@ -944,6 +1095,7 @@ function renderFooter(
   const complete = others.length === 0 && mentions.searched;
   const held = total === 0
     ? refs.unlinkedTotal > 0 ? `No reference to ${name} is linked to this definition; the ones it could not tie to one are listed above.`
+      : through.length > 0 ? `Nothing refers to ${name} but through its members.`
       : others.length > 0 || refs.otherSameName > 0 ? `The index links nothing to ${name}.`
       : `The index holds no reference to ${name} anywhere in the code.`
     : total === 1
@@ -952,7 +1104,7 @@ function renderFooter(
         ? `These are all ${total} places the index holds that refer to ${name}, each with its line${unlinkedPart}.`
         : `These are the ${total} places the index links to ${name}, each with its line${unlinkedPart}.`;
   const advice = complete && total > 0 && refs.otherSameName === 0 ? ` Treat this as the grep for the name and a Read of ${total === 1 ? 'the' : 'every'} site.` : '';
-  out.push(`> ${held}${advice}${elsewhere}${unsearched}`, '');
+  out.push(`> ${held}${advice}${memberPart}${elsewhere}${unsearched}`, '');
 }
 
 /**

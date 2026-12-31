@@ -18,6 +18,11 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### New Features
 
+- WordPress REST routes are now found when their namespace is a constant of another class, a variable or a property, and when part of the path is decided at run time; a route can be asked for by the end of its path, and a route that isn't there gets one line and the nearest ones. Run `graphcall index` to pick this up.
+- A script that calls `fetch(config.restUrl + '/items')` now links to the WordPress route, using the address the plugin hands it with `rest_url()`, also through the script's own request function such as `api('/items', { method: 'POST' })`. Run `graphcall index` to pick this up.
+- SQL passed to a plugin's own database class, such as `Store::rows("SELECT …")`, now counts as reading or writing the table. Run `graphcall index` to pick this up.
+- `graphcall_explore` answers a pasted PHP error message with the method it names, a message shown to users with the lines that write it (or one line saying none does), and a class asked with several of its methods with those methods.
+- `graphcall_explore` lists the listeners of a hook such as `init` even when functions share its name, shows the steps for `what happens on user_register`, says which hooks a method listens to apart from what it calls, and counts how a class is used through its methods.
 - Code written inside a closure is now followed in WordPress plugins: a hook or REST route whose callback is a `function () { … }` shows every step inside it, and `callers` names the closure. Run `graphcall index` to pick this up.
 - The flow outline now also shows requests to other servers and mail sent (`wp_remote_post`, `wp_mail`), opens the main function even when it is long, lists error handling last, and gives every condition a repeated helper runs under.
 - Laravel middleware is now listed in the order a request runs it, with the global middleware from `bootstrap/app.php` first and `auth` ahead of your own aliases. Run `graphcall index` to pick this up.
@@ -138,6 +143,9 @@ GraphCall is a fork of CodeGraph. Entries below this one are the upstream histor
 
 ### Fixes
 
+- Test scripts that define their own copies of WordPress functions or of your plugin's classes no longer take the place of the real ones, wherever the scripts are kept, so callers, hooks and flows lead to your code. Run `graphcall index` to pick this up.
+- `graphcall callers` puts the definitions that have callers first, and gives a line of the listener's own file for a hook registered in another one.
+- `graphcall wp-report` no longer lists a closure or a test script's names among your hook prefixes.
 - In PHP, `$request->validated()` on a class that only inherits it no longer links to another class that overrides it, and Laravel's own helpers such as `config()` no longer link to a same-named function of another program in the repository. Run `graphcall index` to pick this up.
 - `wp-report` lists a route registered with two methods once instead of printing the same line twice.
 - `callers` now lists every line when one method fires the same WordPress hook several times.

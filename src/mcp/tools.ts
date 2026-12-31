@@ -109,13 +109,14 @@ import {
   oneSymbolDefinitions,
   oneSymbolQueryName,
   loneNameQuery, writtenNameQuery, textBesideQuery, missingMember, displayName, hookQuestion, sentenceNames,
+  errorMessageNames, shownSentence, typeMembersQuery, FLOW_WORDS,
   renderNamedAnswer,
   renderOneSymbolAnswer,
   type OneSymbolAnswer,
   type OneSymbolContext,
 } from './explore-one-symbol';
 import { MEMBER_CONTAINER_KINDS, findTextMentions, lineReader, placeCallSites, type TextMentions } from '../graph/symbol-references';
-import { MAX_FLOW_LINES, buildFlowOutline, flowEntry } from '../graph/flow-outline';
+import { MAX_FLOW_LINES, buildFlowOutline, flowEntry, routeNotFound } from '../graph/flow-outline';
 import { splitIdentifierSegments } from '../search/identifier-segments';
 
 /**
@@ -3930,8 +3931,13 @@ export class ToolHandler {
     const lines: string[] = [
       `**Callers of ${symbol} — ${groups.length} distinct definitions (narrow with \`file\`)**`,
     ];
-    for (const group of groups) {
-      const { callers, labels, locations, recursive } = collect(group);
+    // Definitions with callers first: ninety empty ones bury the one that has them.
+    const sections = groups.map((group) => ({ group, ...collect(group) }));
+    const empty = sections.filter(({ group, callers }) => callers.length === 0 && !commentedRegistrationNote(cg, group));
+    const fold = empty.length > 5 ? new Set(empty) : null;
+    for (const section of [...sections].sort((a, b) => Number(a.callers.length === 0) - Number(b.callers.length === 0))) {
+      if (fold?.has(section)) continue;
+      const { group, callers, labels, locations, recursive } = section;
       lines.push('', this.definitionHeading(group));
       if (callers.length === 0) {
         const off = commentedRegistrationNote(cg, group);
@@ -3945,6 +3951,10 @@ export class ToolHandler {
       if (callers.length > offset + limit) {
         lines.push(`- … +${callers.length - offset - limit} more (pass \`limit\` to widen, or \`offset: ${offset + limit}\` for the next page)`);
       }
+    }
+    if (fold) {
+      const where = empty.slice(0, 10).map(({ group }) => `\`${group[0]!.filePath}:${group[0]!.startLine}\``).join(', ');
+      lines.push('', `${empty.length} definitions with no callers: ${where}${empty.length > 10 ? `, +${empty.length - 10} more` : ''}`);
     }
     return this.answerResult(cg, this.truncateOutput(lines.join('\n') + filterNote) + incomplete, answerPaths);
   }
@@ -4934,7 +4944,16 @@ export class ToolHandler {
       const request = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+/.exec(rawQuery)?.[0];
       const beside = rawQuery.replace(request ?? '', ' ').split(/\s+/).filter((w) => w && !QUESTION_WORDS.has(w.toLowerCase()));
       // `what happens on POST /order` asks for the flow; a longer question wants the code.
-      const entry = flowEntry(cg, request && beside.length <= 2 ? request.replace(/[?.,;]+$/, '') : beside.join(' '));
+      const asked = request && beside.length <= 2 ? request.replace(/[?.,;]+$/, '') : null;
+      const about = beside.filter((w) => !FLOW_WORDS.test(w));
+      const entry = flowEntry(cg, asked ?? about.join(' '), about.length < beside.length);
+      const noRoute = asked && !entry ? routeNotFound(cg, asked) : null;
+      if (noRoute) {
+        ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no such route');
+        return { ...this.textResult(noRoute), [EXPLORE_EMISSION_KEY]: {
+          projectRoot, query, files: [], sourceBytes: 0, responseBytes: noRoute.length,
+        } };
+      }
       // A line is about a hundred characters.
       const outline = entry && await buildFlowOutline(cg, entry, Math.min(MAX_FLOW_LINES, Math.floor(budget.maxOutputChars / 110)));
       if (outline && /^- (?!nothing in the index)|^Fired by/m.test(outline)) {
@@ -4970,6 +4989,11 @@ export class ToolHandler {
         }
       } catch { /* path pinning must never fail an explore call */ }
     }
+    try {
+      // The words of an error message are the runtime's; the names in it are asked about.
+      const names = errorMessageNames(cg, matchQuery);
+      if (names) matchQuery = names.join(' ');
+    } catch { /* never fail an explore call */ }
     // A COBOL copybook the query names (`CVACT01Y`) names its FILE as surely as
     // `app/cpy/CVACT01Y.cpy` would (#2342), so it is pinned the same way: the
     // copybook's own source is admitted, ranked first and funded first. Looked
@@ -5033,7 +5057,7 @@ export class ToolHandler {
       // A name that is only written, in a string or a comment: those lines.
       const written = searchable
         ? this.writtenNameAnswer(cg, projectRoot, writtenNameQuery(rawQuery) ?? writtenNameQuery(matchQuery)) ?? this.missingMemberAnswer(cg, matchQuery)
-          ?? this.quotedNowhereAnswer(cg, projectRoot, rawQuery)
+          ?? this.quotedNowhereAnswer(cg, projectRoot, rawQuery) ?? this.shownSentenceAnswer(cg, projectRoot, rawQuery)
         : null;
       if (written) {
         ExploreDiagnostics.start(query, projectRoot, budget, maxFiles, indexedFileCount)?.finishEmpty('no symbol has the name, lines write it');
@@ -5050,6 +5074,9 @@ export class ToolHandler {
           projectRoot, query, files: [], sourceBytes: 0, responseBytes: unknown.length,
         } };
       }
+      // A type and several of its members ask about those members.
+      const members = this.exploreMembers(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
+      if (members) return members;
       // An exact name with a stray word or a wrong name beside it asks about
       // the exact name.
       const focused = this.exploreLoneName(cg, matchQuery, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache);
@@ -9032,6 +9059,12 @@ export class ToolHandler {
     return text ? this.writtenNowhere(cg, projectRoot, text) : null;
   }
 
+  /** A message a program shows, asked for without quotes: the lines that write it, or that none does. */
+  private shownSentenceAnswer(cg: GraphCall, projectRoot: string, query: string): string | null {
+    const text = shownSentence(query);
+    return text ? this.writtenNameAnswer(cg, projectRoot, text) ?? this.writtenNowhere(cg, projectRoot, text)?.replace('Ask without the quotes', 'Ask a question about it') ?? null : null;
+  }
+
   /** Said of a quoted text no indexed file writes; null for an unquoted key, which may be words. */
   private writtenNowhere(cg: GraphCall, projectRoot: string, text: string): string | null {
     if (!/\s/.test(text)) return null;
@@ -9180,14 +9213,47 @@ export class ToolHandler {
       const note = [
         ...texts,
         lone.missing.length > 0 ? notInIndexNote(lone.missing, true) : '',
+        lone.names.length > 1 ? `> ${lone.names.slice(1).map((name) => `\`${name}\``).join(', ')}: also in the index, left out here. Ask for ${lone.names.length > 2 ? 'them' : 'it'} without the other words.` : '',
         lone.common.length > 0 ? `> ${lone.common.map((word) => `\`${word}\` names ${cg.getNodesByName(word).length} symbols`).join(', ')}: left out here. Ask for one with its class or file.` : '',
       ].filter(Boolean).map((part) => `${part}\n\n`).join('');
       return this.focusedResult(cg, query, projectRoot, budget, maxFiles, indexedFileCount, driftCache,
         'one name beside other words', (ctx) => {
-          const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, lone.names[0]!, lone.defs);
+          // The other names are plain words: theirs are no definitions of this one.
+          const own = oneSymbolDefinitions(cg, lone.names[0]!) ?? lone.defs;
+          const answer = renderOneSymbolAnswer({ ...ctx, maxChars: ctx.maxChars - note.length }, lone.names[0]!, own);
           if (answer) answer.text = note + answer.text;
           return answer;
         });
+    } catch {
+      return null; // never fail an explore call: the general path answers instead
+    }
+  }
+
+  /** One type and two or more of its members (see `typeMembersQuery`): those members, and where the type is. */
+  private exploreMembers(
+    cg: GraphCall,
+    matchQuery: string,
+    query: string,
+    projectRoot: string,
+    budget: ExploreOutputBudget,
+    maxFiles: number,
+    indexedFileCount: number,
+    driftCache: Map<string, boolean>,
+  ): ToolResult | null {
+    if (process.env.GRAPHCALL_EXPLORE_ONE_SYMBOL === '0') return null;
+    try {
+      const asked = typeMembersQuery(cg, matchQuery);
+      if (!asked) return null;
+      const { type, defs } = asked;
+      const abs = validatePathWithinRoot(projectRoot, type.filePath);
+      const line = abs ? readFileSync(abs, 'utf-8').split(/\r?\n/)[type.startLine - 1]?.trim() ?? '' : '';
+      const note = `\n\nDefined in: \`${type.filePath}:${type.startLine}\` \`${line.slice(0, 200).replace(/`/g, "'")}\``;
+      const names = defs.map((def) => `${type.name}.${def.name}`);
+      const result = this.exploreNamed(cg, { names, defs, written: [] }, names.join(' '), query, projectRoot,
+        { ...budget, maxOutputChars: budget.maxOutputChars - note.length }, maxFiles, indexedFileCount, driftCache);
+      const first = result?.content[0];
+      if (!result || first?.type !== 'text') return null;
+      return { ...result, content: [{ ...first, text: first.text + note }, ...result.content.slice(1)] };
     } catch {
       return null; // never fail an explore call: the general path answers instead
     }

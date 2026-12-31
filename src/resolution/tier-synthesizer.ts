@@ -55,6 +55,7 @@ import { stripCommentsForRegex } from './strip-comments';
 import { resolveImportPath } from './import-resolver';
 import { isGeneratedFile } from '../extraction/generated-detection';
 import { isTestPath } from '../search/query-utils';
+import { restUrlKeys } from './frameworks/wordpress';
 import { HOLE, readStringAt } from './frameworks/expo-router';
 import { enclosingFn, enclosingValue, makeLineAt } from './synth-utils';
 import { sameLanguageFamily } from './name-matcher';
@@ -189,6 +190,8 @@ interface FileFacts {
   defaultClient: ClientBinding | null;
   /** Top-level `const` names → where their value starts; built on first use. */
   consts?: Map<string, number>;
+  /** The names of the file that hold a WordPress REST base, with it; built on first use. */
+  restNames?: Map<string, string>;
   /** Indented `const A = some.path` declarations, by name; built on first use. */
   aliases?: Map<string, Array<{ index: number; target: string }>>;
   /** The entries of the constant objects read so far, by dotted path. */
@@ -396,6 +399,81 @@ function throughLocalAlias(facts: FileFacts, fn: Node, index: number, text: stri
   return nearest && facts.lineOf(nearest.index) >= fn.startLine ? nearest.target + text.slice(head[0].length) : text;
 }
 
+/** `cfg.restUrl + …`, `cfg.restUrl.replace(/\/$/, '') + …` and the same opening a template. */
+const HANDED_BASE = /^\s*(?:(`)\$\{\s*)?(?:[A-Za-z_$][\w$]*\s*\??\.\s*)*([A-Za-z_$][\w$]*)(?:\[\s*['"](\w+)['"]\s*\])?(?:\.(?:replace|trim)\((?:[^()]|\([^()]*\))*\))?\s*(?:\}|\+\s*)/;
+
+/**
+ * `config.restUrl + '/items/' + id` where a plugin hands its script
+ * `'restUrl' => rest_url('shop/v1')`, as one template naming the whole path.
+ * Null when the call's base is no such key, or a name the file gives one.
+ */
+function throughHandedBase(facts: FileFacts, text: string, restKeys: ReadonlyMap<string, string>): { base: string; rest: string; path: string } | null {
+  // `fetch(config.itemsUrl)`: the key holds the whole address.
+  if (restKeys.size > 0 && /^[\s\w$.?]+$/.test(text)) text = `${text}+ ''`;
+  const head = restKeys.size > 0 ? HANDED_BASE.exec(text) : null;
+  if (!head || (head[1] ? !head[0].endsWith('}') : head[0].endsWith('}'))) return null;
+  if (!facts.restNames) {
+    facts.restNames = new Map(restKeys);
+    // `const base = window.shop.restUrl`
+    const alias = new RegExp(String.raw`([A-Za-z_$][\w$]*)\s*[=:]\s*[^;,\n]{0,120}?\.\s*(${[...restKeys.keys()].join('|')})\b`, 'g');
+    for (const m of facts.safe.matchAll(alias)) {
+      const base = restKeys.get(m[2]!);
+      if (base !== undefined && !restKeys.has(m[1]!)) facts.restNames.set(m[1]!, base);
+    }
+  }
+  const base = facts.restNames.get(head[3] ?? head[2]!);
+  if (base === undefined) return null;
+  const rest = text.slice(head[0].length);
+  return { base, rest, path: head[1] ? `\`${base}${rest}` : `\`${base}${asTemplate(rest)}\`` };
+}
+
+/** `'/items/' + id` as the inside of one template: `/items/${x}`. */
+const asTemplate = (joined: string): string =>
+  [...joined.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1|[^+'"`]+/g)].map((m) => (m[1] ? m[2]! : m[0].trim() ? '${x}' : '')).join('');
+
+/** A script's own request function, `(path, options) => fetch(config.restUrl + path, options)`. */
+interface RestWrapper { base: string; parameter: number; options: string }
+
+/** How far above its request a wrapper's own line is looked for: enough for its headers and body. */
+const WRAPPER_REACH = 4000;
+
+/** The source of `fn` from its first line up to `index`; '' when that is too far to be a wrapper. */
+function sourceAbove(facts: FileFacts, fn: Node, index: number): string {
+  let start = index;
+  for (let line = facts.lineOf(index); line >= fn.startLine; line--) {
+    start = facts.safe.lastIndexOf('\n', start - 1);
+    if (index - start > WRAPPER_REACH) return '';
+    if (start < 0) break;
+  }
+  return facts.safe.slice(start + 1, index);
+}
+
+/** The wrapper `fn` is when what follows the base is one of its parameters. */
+function restWrapper(facts: FileFacts, fn: Node, index: number, base: string, rest: string, options: string): RestWrapper | null {
+  const name = /^(?:'\/'\s*\+\s*)?\s*(?:\$\{\s*)?([A-Za-z_$][\w$]*)(?:\.replace\([^()]*\))?\s*(?:\}`)?\s*$/.exec(rest)?.[1];
+  if (!name) return null;
+  const above = sourceAbove(facts, fn, index);
+  const at = above.indexOf(fn.name);
+  const open = at < 0 ? -1 : above.indexOf('(', at);
+  const parameter = open < 0 ? -1 : (argumentsAt(above, open) ?? []).findIndex((p) => /^\s*([\w$]+)/.exec(p)?.[1] === name);
+  return parameter < 0 ? null : { base, parameter, options };
+}
+
+const VERB = String.raw`['"](GET|POST|PUT|PATCH|DELETE)['"]`;
+const VERB_ALONE = new RegExp(String.raw`^\s*${VERB}\s*$`, 'i');
+const VERB_CHOSEN = new RegExp(String.raw`\bmethod\s*:[^,}\n]*?\?\s*${VERB}`, 'i');
+const VERB_DEFAULT = new RegExp(String.raw`\bmethod\s*:[^,}\n]*(?:\|\||\?\?|:)\s*${VERB}`, 'i');
+
+/** The method of one call of a wrapper given `others` beside the path; null when neither says it. */
+function wrapperMethod(options: string, others: string[]): string | null {
+  const said = methodIn(others.join(',')) ?? others.map((o) => VERB_ALONE.exec(o)?.[1]).find(Boolean) ?? methodIn(options);
+  if (said) return said.toUpperCase();
+  if (others.length === 0) return VERB_DEFAULT.exec(options)?.[1]?.toUpperCase() ?? 'GET';
+  const chosen = VERB_CHOSEN.exec(options)?.[1];
+  // `method: verb`, and no verb in the call.
+  return chosen ? chosen.toUpperCase() : /\bmethod\s*[:,}]/.test(options) && !VERB_DEFAULT.test(options) ? null : 'GET';
+}
+
 /** `base + '/x'`: one name and one literal path after it. */
 const BASE_PLUS_PATH = /^\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\+\s*(['"])(\/[^'"]*)\2\s*$/;
 
@@ -590,15 +668,17 @@ function matchHttp(site: HttpSite, routes: readonly HttpRoute[]): HttpRoute | nu
   if (site.wpTail) {
     // One segment (`base + '/send'`) says too little about which server is meant.
     if (site.segs.length < 2) return null;
-    const ending = routes.filter(
-      (r) =>
-        r.segs[0] === 'wp-json' &&
-        (r.method === 'ALL' || r.method === 'ANY' || r.method === site.method) &&
+    const ending = routes.flatMap((route) => {
+      const possible =
+        route.segs[0] === 'wp-json' &&
+        (route.method === 'ALL' || route.method === 'ANY' || route.method === site.method) &&
         // `location.origin + '/wp-json/shop/v1/order'` is the whole path.
-        (r.segs.length > site.segs.length || site.segs[0] === 'wp-json') &&
-        scorePath(site.segs, r.segs.slice(-site.segs.length)) !== null
-    );
-    return ending.length === 1 ? ending[0]! : null;
+        (route.segs.length > site.segs.length || site.segs[0] === 'wp-json');
+      const score = possible ? scorePath(site.segs, route.segs.slice(-site.segs.length)) : null;
+      return score === null ? [] : [{ route, score }];
+    }).sort((a, b) => b.score - a.score);
+    // `/items/limits` over the `/items/:what` a loop registers; two as good name neither.
+    return ending.length > 0 && ending[0]!.score !== ending[1]?.score ? ending[0]!.route : null;
   }
   let best: HttpRoute | null = null;
   let bestScore = -1;
@@ -726,15 +806,24 @@ function clientFor(
   return null;
 }
 
-function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpSite[], cache: Map<string, FileFacts | null>): void {
+function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpSite[], cache: Map<string, FileFacts | null>, restKeys: ReadonlyMap<string, string>): void {
   const { safe, lineOf } = facts;
-  const add = (index: number, open: number, verb: string | null, baseURL: string | null): void => {
+  const wrappers = new Map<string, RestWrapper>();
+  const add = (index: number, open: number, verb: string | null, baseURL: string | null, wrapper?: RestWrapper): void => {
     const line = lineOf(index);
     const callee = safe.slice(index, open).replace(/\s+/g, '').replace(/<.*>$/, '');
     if (facts.routeLines.has(line)) return; // a registration the resolver already read
     // An arrow stored in an object (`{ queryFn: async () => … }`) has no node; the constant holding it does.
     const fn = enclosingFn(facts.nodes, line) ?? enclosingValue(facts.nodes, line);
     const args = argumentsAt(safe, open);
+    if (wrapper && args) {
+      // `api('/items/' + id, { method: 'DELETE' })`, read as the request the wrapper makes.
+      const written = args.splice(wrapper.parameter, 1)[0];
+      verb = wrapperMethod(wrapper.options, args);
+      if (!written || !/^\s*['"`]/.test(written) || !verb) return;
+      const path = /^\s*`[^`]*`\s*$/.test(written) ? written.trim().slice(1, -1) : asTemplate(written);
+      args.unshift(`\`${wrapper.base.replace(/\/$/, '')}/${path.replace(/^\//, '')}\``);
+    }
     if (!args || !args[0]) return;
     let first = args[0];
     let method = verb;
@@ -749,7 +838,19 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     } else if (method === null) {
       method = methodIn(args.slice(1).join(',')) ?? 'GET';
     }
-    if (fn) first = throughLocalAlias(facts, fn, index, first);
+    if (fn && restKeys.size > 0 && /^\s*[\w$]+\s*$/.test(first)) {
+      // `const url = config.restUrl + path; return fetch(url)`
+      const given = [...sourceAbove(facts, fn, index).matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)/g)].filter((m) => m[1] === args[0]!.trim()).pop();
+      if (given && throughHandedBase(facts, given[2]!, restKeys)) first = given[2]!;
+    }
+    const handed = wrapper ? null : throughHandedBase(facts, first, restKeys);
+    const wraps = handed && fn ? restWrapper(facts, fn, index, handed.base, handed.rest, args.slice(1).join(',')) : null;
+    if (wraps) {
+      if (!wrappers.has(fn!.name)) wrappers.set(fn!.name, wraps);
+      return;
+    }
+    if (handed) first = handed.path;
+    else if (fn) first = throughLocalAlias(facts, fn, index, first);
     let wpTail = false;
     let literal = pathLiteral(ctx, facts, first, cache);
     const concat = literal === null ? BASE_PLUS_PATH.exec(first) : null;
@@ -762,7 +863,7 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
       literal = wpTail ? concat[3]! : base.replace(/\/$/, '') + concat[3]!;
     }
     // A script's own code, outside any function, sends its requests from the file.
-    const source = fn ?? (wpTail ? facts.nodes.find((n) => n.kind === 'file') : undefined);
+    const source = fn ?? (wpTail || handed || wrapper ? facts.nodes.find((n) => n.kind === 'file') : undefined);
     if (literal === null || !source) return;
     if (apiFetch) literal = `/wp-json/${literal.replace(/^\//, '')}`;
     const path = clientPath(literal, wpTail ? null : baseURL);
@@ -785,6 +886,11 @@ function collectHttpSites(ctx: ResolutionContext, facts: FileFacts, sites: HttpS
     if (!client) continue;
     const verb = m[2]!.replace(/^\$/, '').toUpperCase();
     add(m.index, m.index + m[0].length - 1, verb === 'REQUEST' ? null : verb, client.baseURL);
+  }
+  for (const [name, wrapper] of wrappers) {
+    for (const call of safe.matchAll(new RegExp(String.raw`(?<![\w$.]|function\s)(?:this\.)?${name.replace(/\$/g, '\\$')}\s*\(`, 'g'))) {
+      add(call.index, call.index + call[0].length - 1, null, null, wrapper);
+    }
   }
 }
 
@@ -1454,6 +1560,7 @@ export function hasCrossTierPattern(content: string): boolean {
 
 export async function crossTierEdges(ctx: ResolutionContext, onYield: MaybeYield): Promise<Edge[]> {
   const routes = httpRoutes(ctx);
+  const restKeys = routes.some((r) => r.segs[0] === 'wp-json') ? restUrlKeys(ctx) : new Map<string, string>();
   const httpSites: HttpSite[] = [];
   const producers: QueueProducer[] = [];
   const consumers: QueueConsumer[] = [];
@@ -1477,7 +1584,7 @@ export async function crossTierEdges(ctx: ResolutionContext, onYield: MaybeYield
       cache.set(file, facts);
     }
     if (!facts) continue;
-    if (wantsHttp) collectHttpSites(ctx, facts, httpSites, cache);
+    if (wantsHttp) collectHttpSites(ctx, facts, httpSites, cache, restKeys);
     if (wantsQueue) collectQueue(ctx, facts, producers, consumers, cache);
     if (wantsEvents) collectEvents(ctx, facts, dispatches, handlers, cache);
   }

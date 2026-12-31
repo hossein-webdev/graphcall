@@ -3165,7 +3165,12 @@ for (const direction of ['callers', 'callees'] as const) {
             if (ambiguous) {
               console.log(chalk.bold(`\n${title} of "${symbol}" — ${groups.length} distinct definitions (narrow with --file):`));
             }
-            for (const { group, nodes, edges, recursive } of collected) {
+            // Definitions with something to list first: ninety empty ones bury the one that has it.
+            const empty = collected.filter(({ group, nodes }) => nodes.length === 0 && !switchedOff(group, 0));
+            const fold = empty.length > 5 ? new Set(empty) : null;
+            for (const entry of [...collected].sort((a, b) => Number(a.nodes.length === 0) - Number(b.nodes.length === 0))) {
+              if (fold?.has(entry)) continue;
+              const { group, nodes, edges, recursive } = entry;
               const limited = nodes.slice(0, limit);
               const total = nodes.length;
               const truncated = total > limit;
@@ -3190,6 +3195,10 @@ for (const direction of ['callers', 'callees'] as const) {
                 console.log();
               }
               if (truncated) console.log(chalk.dim(`Showing ${limited.length} of ${total}; pass --limit to widen.`));
+            }
+            if (fold) {
+              const where = empty.slice(0, 10).map(({ group }) => `${group[0]!.filePath}:${group[0]!.startLine}`).join(', ');
+              console.log(chalk.dim(`\n${empty.length} definitions with no ${direction}: ${where}${empty.length > 10 ? `, +${empty.length - 10} more` : ''}`));
             }
             if (incomplete) warn(incomplete.message);
           }

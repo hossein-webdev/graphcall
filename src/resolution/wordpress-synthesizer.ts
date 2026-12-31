@@ -29,8 +29,9 @@ import type { ResolutionContext } from './types';
 import type { MaybeYield } from './cooperative-yield';
 import { stripCommentsForRegex } from './strip-comments';
 import { argumentsAt } from './call-arguments';
-import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, closureNodeId, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, phpConstants, phpString, restRoutes, tableNodeId, tableUses, type DataAccess } from './frameworks/wordpress';
+import { DATA_HINT, DISPATCH, PHP_FILE, REGISTER, callRe, closureNodeId, codeCalls, controlUses, cronUses, dataNodeId, dataUses, hookNodeId, phpConstants, phpString, restRoutes, TABLE_HINT, tableNodeId, tableUses, type DataAccess } from './frameworks/wordpress';
 import { enclosingFn, makeLineAt } from './synth-utils';
+import { ownDefinitions, standInFiles, type OwnDefinitions } from './wordpress-stand-ins';
 import { loadKeyMethods } from '../project-config';
 import { APP_KEY_PREFIX } from '../utils';
 import { appKeyId, appKeyUses } from './frameworks/laravel-keys';
@@ -122,6 +123,8 @@ interface PhpFile {
   safe: string;
   nodes: Node[];
   lineOf: (idx: number) => number;
+  /** Whether a file is a test script that stands in for WordPress and for parts of the plugin. */
+  own: OwnDefinitions;
 }
 
 /** The function a line runs in, or the file itself for top-level code. */
@@ -150,15 +153,18 @@ function methodOf(ctx: ResolutionContext, cls: Node, name: string): Node | null 
 const STRING_CALLABLE = /^['"]\\?(?:([A-Za-z_][\w\\]*)::)?([A-Za-z_]\w*)['"]$/;
 const ARRAY_CALLABLE = /^(?:\[|array\s*\()\s*(\$this|__CLASS__|(?:\\?[\w\\]+)::class|['"][\w\\]+['"])\s*,\s*['"](\w+)['"]\s*,?\s*[\])]$/;
 
-/** The project function or method a callable argument names; null unless exactly one. */
 /** `my_guard('render_card', …)`: a helper wrapping the callback, named by its first argument. */
 const WRAPPED_CALLABLE = /^(?!array\s*\()(?:\$this->|[\w\\]+::)?\\?[\w\\]+\s*\(\s*('[\w:]+'|"[\w:]+")\s*[,)]/;
 
+/** The one definition a name written in `php` means: the file's own, else the only one that is no test script's stand-in. */
+const meant = (php: PhpFile, found: Node[]): Node | null =>
+  only(found.filter((n) => n.filePath === php.file)) ?? php.own.pick(found) ?? only(found);
+
+/** The project function or method a callable argument names; null unless exactly one. */
 function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: number): Node | null {
   const str = STRING_CALLABLE.exec(arg);
   if (str && !str[1]) {
-    const found = ctx.getNodesByName(str[2]!).filter((n) => n.kind === 'function' && n.language === 'php');
-    return only(found.filter((n) => n.filePath === php.file)) ?? only(found);
+    return meant(php, ctx.getNodesByName(str[2]!).filter((n) => n.kind === 'function' && n.language === 'php'));
   }
   const arr = str ? null : ARRAY_CALLABLE.exec(arg);
   if (!str && !arr) {
@@ -172,7 +178,7 @@ function callableNode(ctx: ResolutionContext, php: PhpFile, arg: string, line: n
     cls = classAt(php.nodes, line);
   } else {
     const name = receiver.replace(/::class$|['"]/g, '').split('\\').pop()!;
-    cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
+    cls = meant(php, ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
   }
   return cls ? methodOf(ctx, cls, method) : null;
 }
@@ -200,6 +206,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     data.get(pair)!.uses.push([line, access]);
   };
 
+  const own = ownDefinitions(standInFiles((file) => ctx.getNodesInFile(file)), () => ctx.getAllFiles());
   const keyMethods = loadKeyMethods(ctx.getProjectRoot());
   let scanned = 0;
   let files: ReadonlySet<string> | undefined;
@@ -209,9 +216,9 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     const content = ctx.readFile(file);
     if (!content) continue;
     const appUses = appKeyUses(content, keyMethods);
-    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b|\bwpdb\b/.test(content) || DATA_HINT.test(content))) continue;
+    if (!(appUses.length || /add_action|add_filter|do_action|apply_filters|wp_(?:un)?schedule|_scheduled|register_rest_route|_template|get_settings|register(?:_widget_type)?\s*\(\s*new\b/.test(content) || TABLE_HINT.test(content) || DATA_HINT.test(content))) continue;
     const safe = stripCommentsForRegex(content, 'php');
-    const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1) };
+    const php: PhpFile = { file, safe, nodes: ctx.getNodesInFile(file), lineOf: makeLineAt(safe, 1), own };
     const constants = phpConstants(safe);
     let functions: Map<string, Node> | null = null;
     const closureOf = (id: string | null): Node | undefined =>
@@ -261,7 +268,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     }
     for (const m of safe.matchAll(WIDGET)) {
       const name = m[2]!.split('\\').pop()!;
-      const cls = only(ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
+      const cls = meant(php, ctx.getNodesByName(name).filter((n) => n.kind === 'class' && n.language === 'php'));
       if (!cls) continue;
       const controls = methodOf(ctx, cls, 'register_controls') ?? methodOf(ctx, cls, '_register_controls');
       // `->register(new X)` registers many things; a widget is the one with controls.
@@ -275,7 +282,7 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     }
     for (const route of restRoutes(safe)) {
       const node = php.nodes.find(
-        (n) => n.kind === 'route' && n.startLine === route.line && n.name === `${route.method} ${route.path}`,
+        (n) => n.kind === 'route' && n.startLine === route.line && n.qualifiedName === `${file}::${route.method}:${route.path}`,
       );
       if (!node) continue;
       for (const written of route.callbacks) {
@@ -322,7 +329,10 @@ export async function wordpressEdges(ctx: ResolutionContext, onYield: MaybeYield
     const node = ctx.getNodesByName(hook).find((n) => n.id === hookNodeId(hook));
     if (node) add(source, node, kind, line, { synthesizedBy: 'wp-data', event: hook, store: 'hook', access, registeredAt: at });
   };
-  for (const { hook, source, line, at } of listeners) named(hook, source, 'references', line, 'listens to', at);
+  // The edge's line is one of the listener's file; `registeredAt` says where it is registered.
+  for (const { hook, source, line, at } of listeners) {
+    named(hook, source, 'references', at === `${source.filePath}:${line}` ? line : source.startLine, 'listens to', at);
+  }
   for (const { hook, source, line, access = 'fires' } of dispatches) {
     named(hook, source, 'calls', line, access);
     for (const { target, at } of (hooks.get(hook) ?? []).slice(0, MAX_PER_NAME)) {

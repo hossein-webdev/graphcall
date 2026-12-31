@@ -6,6 +6,7 @@
 import fs from 'fs';
 import type GraphCall from '../index';
 import { isTestFile } from '../search/query-utils';
+import { sourceStandsInForWordPress } from '../resolution/wordpress-stand-ins';
 import { DISPATCH, PHP_FILE, REGISTER, callRe, codeCalls, restEndpoints } from '../resolution/frameworks/wordpress';
 import { stripCommentsForRegex } from '../resolution/strip-comments';
 import { argumentsAt } from '../resolution/call-arguments';
@@ -138,7 +139,7 @@ const literalStart = (arg: string): string => /^(['"])([^'"{$]*)/.exec(arg)?.[2]
 function ownPrefixes(cg: GraphCall, sources: ReadonlyMap<string, string>): Set<string> {
   const counts = new Map<string, number>();
   for (const node of [...cg.getNodesByKind('function'), ...cg.getNodesByKind('class')]) {
-    if (!sources.has(node.filePath) || !node.name.includes('_')) continue;
+    if (!sources.has(node.filePath) || !node.name.includes('_') || node.name.startsWith('{')) continue;
     const word = firstWord(node.name);
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
@@ -179,7 +180,7 @@ export function buildWpReport(cg: GraphCall, options: WpReportOptions = {}): WpR
       // Gone since it was indexed.
     }
   }
-  const code = [...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path));
+  const code = [...all].filter(([path]) => !isTestFile(path) && !isVendoredPath(path) && !sourceStandsInForWordPress(path, all.get(path)!));
   // A repository can hold another app beside the plugin; only WordPress code is judged.
   const roots = wordpressRoots(root, code.map(([path]) => path));
   const inWordPress = (file: string): boolean => !roots.length || roots.some((dir) => !dir || file.startsWith(`${dir}/`));
